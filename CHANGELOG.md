@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.6.1 — Staying Down
+
+- **DeD Downed hardening.** The downed stay in the bleedout pose for the whole encounter (the engine's own bleedout
+  state holds the pose; no stand-and-fall loop, no companions back up mid-fight, no deaths a second after a down).
+  Enemies stop attacking the downed party. Death alternatives (Respawn) are handed back cleanly.
+- **The struggle.** With Baka Interactions, a victim's first scene in an encounter comes after a struggle (QTE for the
+  player) and a chokedown. Winning keeps you down and blocks that enemy's escalations (scene, strip, tattoo, makeup,
+  execute); robbery and threats stay, and every other enemy still takes its turn before the fade.
+- **Decisions.** "Least chance for each outcome" (default 20%; not applied to leaving); arousal (OSL Aroused / SexLab
+  Aroused) raises the scene chance. Guards never rob and arrest instead of the fade. Creatures can down you and may pick
+  a companion. Special places: stay alive and nobody moves, or regular death.
+- **Spoken lines.** The winners speak (SkyrimNet direct narration) on the struggle, its result, robbery, threats,
+  strip, tattoo, makeup and execute; a companion speaks on waking, or the player has a thought. Each has a switch in the
+  new collapsible "Spoken lines" settings section.
+- **Robbery.** A report on waking (the DeD menu's Robbed page, or once out of combat if the encounter ends without the
+  fade); a thief quest with map markers (up to four; the oldest is released and fails); thieves keep the goods.
+- **The "after".** A linger before the fade, one continuous image-space blackout with 3 s of black, a slow wake-up;
+  the party wakes away from the victors in the same worldspace; victors leave to a camp of their kind, a bandit camp or
+  a dungeon. The camera and controls are restored after the fade.
+- **Companions.** Held down until the fade; a potion from the downed menu; DeD supersedes Press E to Heal Followers
+  during downs and offers the same without it; a companion walks over to revive you.
+- **Cum v2.** Per-actor tracking (up to 8), Cum Lasts (1-60 min of play), the SexLab decal held for the whole timer,
+  removal by swimming, rain / snow (not under a roof or seated), Bathing in Skyrim, SexLab / SLACS / SkyrimNet-SexLab
+  cleans; the Clean up tab and cloth wipe with animation; the NPC WipeCum action; an Extra Decal Source (OCum or a
+  SlaveTats cum pack); futa sources through OStim (TNG / SoS). Fixed: DeD-drawn OCum decals on the vagina, rectum and
+  butt never appeared.
+- **Fill Her Up.** Per-orifice tracking, oral counted toward fullness, silent digestion and absorption, FHU's own
+  maximum inflation.
+- **SlaveTats.** Bathing in Skyrim dirt and cum-pack decals are not treated as tattoos.
+- **Fixes.** The DeD menu opens reliably under Papyrus load.
+- **Known issue.** Crawling while downed does not move you yet (the engine ignores movement in the bleedout state).
+
 ## v0.6.0 — Beaten, Not Dead
 
 DeD Downed replaces Acheron. Includes everything from 0.5.0, which was never released on its own.

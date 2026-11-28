@@ -20,6 +20,9 @@
     {% endif %}
 [ end state ]
 
+{# S363 (F13): with one downed target there is nothing to choose - a one-option choice question fails the template;
+   DeDDowned.dll then takes the first target. #}
+{% if targets|length > 1 %}
 [ question target choice ]
     Who does {{ decnpc(victor).name }} turn to?
     [ criteria ]
@@ -27,6 +30,7 @@
     {% endfor %}
     [ end criteria ]
 [ end question ]
+{% endif %}
 
 [ question action choice ]
     What does {{ decnpc(victor).name }} do with the helpless player {% if again %}next{% else %}now{% endif %}, true to their character and to how they feel about the player in `companion`? Most companions simply help; some may want to get even, act on a desire, or show who is in charge.

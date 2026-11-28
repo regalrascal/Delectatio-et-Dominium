@@ -244,6 +244,7 @@ Int _tiedHoursOID = -1
 ; REV-63 detection + inflation triggers (own pages since REV-80: Cum Effects / Fill Her Up)
 Int _cumDetectOID = -1
 Int _decalOID = -1     ; REV-134d: Decal Source Selection dropdown (retires the _slProxyOID toggle)
+Int _cumExtraOID = -1  ; S365 P4: Extra Decal Source (places the main source cannot draw)
 Int _fhuAwareOID = -1
 ; REV-153: Follow-up Prompt on the Fill Her Up page (the REV-134f pattern
 ; applied to FHU; label/tooltip DRAFT per the user's exchange shape -- "a
@@ -385,6 +386,7 @@ Int _cumFollowUpOID = -1
 ; REV-161 4.4: the cum ambient cadence slider (key SNBaka.CumAmbientCadence,
 ; default 60s = the REV-122 historic cadence; the accept re-arms the rule live).
 Int _cumAmbCadOID = -1
+Int _cumLifeOID = -1    ; S365 leg 2: Cum Lasts (minutes, SNBaka.CumLifetimeMin)
 ; S354 (DeD Downed A5b): the REV-68 Acheron Bridge settings are gone with the bridge (S353).
 ; acheron-stale-pacify-sweep spec (REV-186 production) — the manual release valve for stuck pacified
 ; actors: the spec's cadenced sweep was scrapped by user ruling (upstream fix owns prevention), so
@@ -432,6 +434,7 @@ Event OnConfigInit()
     ; marker + the one greppable line. Grep "[SNBaka] MCM canary" in Papyrus.0.log.
     StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.MCMDeD.v1", 1)
     _RegisterDeDKeys()
+    _RegisterReviveEvent()   ; S363 (DeD Downed revive R2): a new game gets it too
     Debug.Trace("[SNBaka] MCM canary: Delectatio et Dominium registered (v" + GetVersion() + ", pages=" + Pages.Length + " [incl Acheron + SlaveTats], Main=" + Main + ")")
 EndEvent
 
@@ -453,6 +456,72 @@ Event OnGameReload()
         Main.Setup()
     EndIf
     _RegisterDeDKeys()
+    _RegisterReviveEvent()   ; S363 (DeD Downed revive R2)
+EndEvent
+
+; S363 (DeD Downed revive, user rules R1-R6): DeDDowned.dll sends DeD_ReviveApproach (sender = the companion) when a
+; companion breaks off to get the downed player back up. The walk is the engine's own PathToReference (a latent call);
+; DeDDowned.dll watches the distance and does the kneel and the potion / spell once the companion is beside the player.
+Function _RegisterReviveEvent()
+    RegisterForModEvent("DeD_ReviveApproach", "OnDeDReviveApproach")
+    RegisterForModEvent("DeD_ThiefShow", "OnDeDThiefShow")         ; S363 K4 / D-K6
+    RegisterForModEvent("DeD_ThiefRelease", "OnDeDThiefRelease")   ; S363 K4
+EndFunction
+
+; S363 (DeD Downed K4 / D-K6): DeDDowned.dll holds each robber in an alias of DeD_DownedThieves (DeD_Framework.esp
+; 0x806, aliases Thief0..3; objective i targets alias i) so the thief is persistent. These two events show the
+; objective (the map marker) once the player comes to, and complete / hide it and clear the alias when it is over.
+Quest Function _ThiefQuest()
+    Return Game.GetFormFromFile(0x806, "DeD_Framework.esp") as Quest
+EndFunction
+
+Event OnDeDThiefShow(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Quest q = _ThiefQuest()
+    Int slot = afNumArg as Int
+    If !q || slot < 0 || slot > 3
+        Debug.Trace("[DeD_MCM] thief show: no DeD_DownedThieves quest or bad slot " + slot + " -- S363")
+        Return
+    EndIf
+    If !q.IsRunning()
+        q.Start()
+    EndIf
+    q.SetObjectiveCompleted(slot, False)
+    q.SetObjectiveFailed(slot, False)   ; S363 E13: a slot reused after a failed recovery
+    q.SetObjectiveDisplayed(slot, True)
+    q.SetActive(True)
+    Debug.Trace("[DeD_MCM] thief show: objective " + slot + " displayed for " + akSender + " -- S363")
+EndEvent
+
+Event OnDeDThiefRelease(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Quest q = _ThiefQuest()
+    Int slot = afNumArg as Int
+    If !q || slot < 0 || slot > 3
+        Debug.Trace("[DeD_MCM] thief release: no DeD_DownedThieves quest or bad slot " + slot + " -- S363")
+        Return
+    EndIf
+    If asStrArg == "done"
+        q.SetObjectiveCompleted(slot, True)
+    ElseIf asStrArg == "failed"   ; S363 E13: the oldest hold made room for a new thief - the recovery failed
+        q.SetObjectiveFailed(slot, True)
+    Else
+        q.SetObjectiveDisplayed(slot, False)
+    EndIf
+    ReferenceAlias ra = q.GetAlias(slot) as ReferenceAlias
+    If ra && asStrArg != "failed"   ; S363 E13: on "failed" DeDDowned.dll has already forced the new thief into this alias
+        ra.Clear()
+    EndIf
+    Debug.Trace("[DeD_MCM] thief release: objective " + slot + " " + asStrArg + ", alias cleared -- S363")
+EndEvent
+
+Event OnDeDReviveApproach(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor c = akSender as Actor
+    Actor p = Game.GetPlayer()
+    If !c || c.IsDead() || c == p
+        Return
+    EndIf
+    Debug.Trace("[DeD_MCM] revive approach: " + c.GetDisplayName() + " paths to the player -- S363")
+    Bool arrived = c.PathToReference(p, 1.0)
+    Debug.Trace("[DeD_MCM] revive approach: " + c.GetDisplayName() + " PathToReference returned " + arrived + " -- S363")
 EndEvent
 
 ; ============================================================================
@@ -465,7 +534,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.0"   ; S355: 0.6.0 = DeD Downed replaces Acheron (REV-201)
+    Return "0.6.1"   ; S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -1205,8 +1274,10 @@ Event OnPageReset(String page)
             _cumDetectOID = AddToggleOption("Cum Cues Module Toggle", Main.bCumDetectionEnabled)
             If Main.bCumDetectionEnabled
                 _decalOID = AddMenuOption("Decal Source Selection", _decalSourceLabel())
+                _cumExtraOID = AddMenuOption("Extra Decal Source", _cumExtraLabel())
             Else
                 _decalOID = AddMenuOption("Decal Source Selection", _decalSourceLabel(), OPTION_FLAG_DISABLED)
+                _cumExtraOID = AddMenuOption("Extra Decal Source", _cumExtraLabel(), OPTION_FLAG_DISABLED)
             EndIf
             If Main.bCumDetectionEnabled
                 _moreCumOID = AddToggleOption("More Cum", Main.bMoreCumEnabled)
@@ -1217,17 +1288,21 @@ Event OnPageReset(String page)
                 ; REV-161 4.4: the ambient cadence slider (label = register DRAFT;
                 ; key SNBaka.CumAmbientCadence, default 60s = the historic cadence).
                 _cumAmbCadOID = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), "{0}s")
+                _cumLifeOID = AddSliderOption("Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), "{0} min")
             Else
                 _moreCumOID = AddToggleOption("More Cum", Main.bMoreCumEnabled, OPTION_FLAG_DISABLED)
                 _cumFollowUpOID = AddToggleOption("Follow-up Prompt", Main.bCumFollowUpNarration, OPTION_FLAG_DISABLED)
                 _cumAmbCadOID = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), "{0}s", OPTION_FLAG_DISABLED)
+                _cumLifeOID = AddSliderOption("Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), "{0} min", OPTION_FLAG_DISABLED)
             EndIf
         Else
             _cumDetectOID = AddToggleOption("Cum Cues (OCum not installed)", False, OPTION_FLAG_DISABLED)
             _decalOID     = -1
+            _cumExtraOID  = -1
             _moreCumOID   = -1
             _cumFollowUpOID = -1
             _cumAmbCadOID   = -1
+            _cumLifeOID     = -1
         EndIf
     ElseIf page == "Fill Her Up" && Main
         ; REV-80: promoted from the dissolved Plugins page (one integration,
@@ -1969,7 +2044,17 @@ Int Function _decalSourceMenuIndex(Int source)
 EndFunction
 
 Event OnOptionMenuOpen(Int option)
-    If option == _decalOID
+    If option == _cumExtraOID
+        ; S365 P4: Extra Decal Source (index 0 Auto, 1 Off, 2 OCum, 3 SlaveTats -> key -1 / 0 / 1 / 2)
+        String[] xs = New String[4]
+        xs[0] = "Auto"
+        xs[1] = "Off"
+        xs[2] = "OCum"
+        xs[3] = "SlaveTats"
+        SetMenuDialogOptions(xs)
+        SetMenuDialogStartIndex(StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1) + 1)
+        SetMenuDialogDefaultIndex(0)
+    ElseIf option == _decalOID
         ; REV-134d: the Decal Source Selection dropdown -- available sources
         ; only (presence-gated); start at the current selection's position;
         ; default = the first available source (0/OCum when present,
@@ -2053,7 +2138,13 @@ Event OnOptionMenuOpen(Int option)
 EndEvent
 
 Event OnOptionMenuAccept(Int option, Int index)
-    If option == _decalOID
+    If option == _cumExtraOID
+        If index >= 0 && index <= 3
+            StorageUtil.SetIntValue(None, "SNBaka.CumExtraSource", index - 1)
+            SetMenuOptionValue(_cumExtraOID, _cumExtraLabel())
+            Debug.Trace("[SNBaka] MCM: cum extra decal source = " + (index - 1) + " (S365 P4)")
+        EndIf
+    ElseIf option == _decalOID
         ; REV-134d: map the accepted menu index back through the available-
         ; values array (absent sources were never offered, so the index is
         ; always in range); write the motherboard property (save-persisted,
@@ -2640,6 +2731,11 @@ Event OnOptionSliderOpen(Int option)
         SetSliderDialogDefaultValue(60.0)
         SetSliderDialogRange(15.0, 240.0)
         SetSliderDialogInterval(5.0)
+    ElseIf option == _cumLifeOID
+        SetSliderDialogStartValue(StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0))
+        SetSliderDialogDefaultValue(10.0)
+        SetSliderDialogRange(1.0, 60.0)
+        SetSliderDialogInterval(1.0)
     ElseIf option == _stAmbFloorOID
         SetSliderDialogStartValue(StorageUtil.GetFloatValue(Game.GetPlayer(), "SNBaka.ST.AmbientFloor", 600.0))
         SetSliderDialogDefaultValue(600.0)
@@ -2791,11 +2887,17 @@ Event OnOptionSliderAccept(Int option, Float value)
     ElseIf option == _cumAmbCadOID
         StorageUtil.SetFloatValue(None, "SNBaka.CumAmbientCadence", value)
         If Main && Main._OCumInstalled() && Main.bCumDetectionEnabled
-            DeDService.RemoveTimerRule("cum", "ambient")
-            DeDService.AddTimerRule("cum", "ambient", value, 1, None, "cum.present", 600.0, "sdb_cum_ambient_due")
+            SNBaka_CumDetectionModule.RearmAmbientRule()    ; S365 leg 2: the module's one arm site
             Debug.Trace("[SNBaka] MCM: cum ambient rule re-armed at " + value + "s cadence (REV-161 4.4)")
         EndIf
         SetSliderOptionValue(_cumAmbCadOID, value, "{0}s")
+    ElseIf option == _cumLifeOID
+        StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", value)
+        If Main && Main._OCumInstalled() && Main.bCumDetectionEnabled
+            SNBaka_CumDetectionModule.RearmAmbientRule()
+        EndIf
+        Debug.Trace("[SNBaka] MCM: cum lasts " + value + " min (S365 leg 2)")
+        SetSliderOptionValue(_cumLifeOID, value, "{0} min")
     ElseIf option == _stAmbFloorOID
         StorageUtil.SetFloatValue(Game.GetPlayer(), "SNBaka.ST.AmbientFloor", value)
         SetSliderOptionValue(_stAmbFloorOID, value, "{0}s")
@@ -3500,9 +3602,11 @@ String Function _PanelCumGroups()
     EndIf
     String r = _pT("cum.enable", "Cum Cues Module Toggle", Main.bCumDetectionEnabled, "Enable/disable the SkyrimNet cum detection cues created by this module.")
     r += "," + _pC("cum.decal", "Decal Source Selection", _decalSourceMenuIndex(Main.iDecalSource), _decalSourceNames(), "Pick the cum decal source for this module to apply and track.")
+    r += "," + _pC("cum.extra", "Extra Decal Source", StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1) + 1, _cumExtraNames(), "Draws the places the main decal source cannot (belly, thighs, butt, face) from a second source.")
     r += "," + _pT("cum.more", "More Cum", Main.bMoreCumEnabled, "Adds additional location friendly cum decals on orgasm events.")
     r += "," + _pT("cum.followup", "Follow-up Prompt", Main.bCumFollowUpNarration, "Additional direct narration for cum application events")
     r += "," + _pS("cum.ambcad", "Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), 15.0, 240.0, 5.0, "s")
+    r += "," + _pS("cum.life", "Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), 1.0, 60.0, 1.0, " min")
     Return _pG("Cum Detection (OCum / SexLab)", r, False)
 EndFunction
 
@@ -3750,6 +3854,11 @@ Bool Function _PanelApply(String k, String v)
             Return False
         EndIf
         Main.iDecalSource = vals[i]
+    ElseIf k == "cum.extra"
+        If i < 0 || i > 3
+            Return False
+        EndIf
+        StorageUtil.SetIntValue(None, "SNBaka.CumExtraSource", i - 1)
     ElseIf k == "cum.more"
         Main.bMoreCumEnabled = b
     ElseIf k == "cum.followup"
@@ -3757,8 +3866,12 @@ Bool Function _PanelApply(String k, String v)
     ElseIf k == "cum.ambcad"
         StorageUtil.SetFloatValue(None, "SNBaka.CumAmbientCadence", f)
         If Main._OCumInstalled() && Main.bCumDetectionEnabled
-            DeDService.RemoveTimerRule("cum", "ambient")
-            DeDService.AddTimerRule("cum", "ambient", f, 1, None, "cum.present", 600.0, "sdb_cum_ambient_due")
+            SNBaka_CumDetectionModule.RearmAmbientRule()    ; S365 leg 2
+        EndIf
+    ElseIf k == "cum.life"
+        StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", f)
+        If Main._OCumInstalled() && Main.bCumDetectionEnabled
+            SNBaka_CumDetectionModule.RearmAmbientRule()
         EndIf
     Else
         Return False
@@ -3767,6 +3880,28 @@ Bool Function _PanelApply(String k, String v)
 EndFunction
 
 ; The MCM menu handlers' clamp: an out-of-range index falls back to the row's default.
+; S365 P4: the Extra Decal Source label (key SNBaka.CumExtraSource: -1 auto, 0 off, 1 OCum, 2 SlaveTats).
+String Function _cumExtraLabel()
+    Int k = StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1)
+    If k == 0
+        Return "Off"
+    ElseIf k == 1
+        Return "OCum"
+    ElseIf k == 2
+        Return "SlaveTats"
+    EndIf
+    Return "Auto"
+EndFunction
+
+String[] Function _cumExtraNames()
+    String[] xs = New String[4]
+    xs[0] = "Auto"
+    xs[1] = "Off"
+    xs[2] = "OCum"
+    xs[3] = "SlaveTats"
+    Return xs
+EndFunction
+
 Int Function _pClamp(Int aiIndex, Int aiMax, Int aiDefault)
     If aiIndex < 0 || aiIndex > aiMax
         Return aiDefault

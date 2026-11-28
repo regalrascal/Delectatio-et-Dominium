@@ -237,6 +237,37 @@ static void SyncPanelPower()
         panel && power ? "granted" : "withheld", removed);
 }
 
+// S363 (LOG ONLY): the intermittent "DeD menu does not open" report. The DeD power's effect script runs in Papyrus
+// (DeD_PanelPowerEffect, a 0-duration fire-and-forget effect); under a backed-up script VM its OnEffectStart can be
+// dropped. This logs the cast as the engine sees it, so a native line with no matching Papyrus "DeD power cast"
+// trace proves the drop.
+struct PowerCastSink : RE::BSTEventSink<RE::TESSpellCastEvent>
+{
+    static PowerCastSink* GetSingleton() { static PowerCastSink s; return &s; }
+    RE::BSEventNotifyControl ProcessEvent(const RE::TESSpellCastEvent* a_ev, RE::BSTEventSource<RE::TESSpellCastEvent>*) override
+    {
+        if (!a_ev || !a_ev->object || !a_ev->object->IsPlayerRef()) return RE::BSEventNotifyControl::kContinue;
+        static RE::FormID power = 0;
+        if (!power) {
+            if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+                if (auto* sp = dh->LookupForm<RE::SpellItem>(0x802, "DeD_Framework.esp")) power = sp->GetFormID();
+            }
+        }
+        if (power && a_ev->spell == power) {
+            SKSE::log::info("[DeDService][PANEL] DIAG DeD power cast seen natively (spell {:08X}); the Papyrus "
+                            "'DeD power cast' trace should follow.", a_ev->spell);
+            // S363 F10: open now, natively, with no Papyrus hop (a backed-up script VM can drop the power's 0-duration
+            // effect script); the effect script's own open is skipped for 5 s (PanelHost::PowerOpenedRecently)
+            SKSE::GetTaskInterface()->AddTask([]() {
+                DeD::PanelHost::NotePowerOpen();
+                const bool ok = DeD::PanelHost::GetSingleton().Open(RE::PlayerCharacter::GetSingleton());
+                SKSE::log::info("[DeDService][PANEL] F10 native open from the DeD power: {}.", ok ? "opened" : "refused / nothing to open");
+            });
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+
 SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
     SetupLog();
@@ -263,6 +294,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
         case SKSE::MessagingInterface::kDataLoaded:
             RE::BSInputDeviceManager::GetSingleton()->AddEventSink(ServiceDriveSink::GetSingleton());
             SKSE::log::info("[DeDService] scheduler drive registered (input sink).");
+            RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESSpellCastEvent>(PowerCastSink::GetSingleton());
+            SKSE::log::info("[DeDService][PANEL] DIAG power cast sink registered (S363).");
             {
                 // REV-187 / spec Component 1 gate: resolve DDNG presence once, at
                 // kDataLoaded. Absent -> the guard sink is never armed (zero behavior

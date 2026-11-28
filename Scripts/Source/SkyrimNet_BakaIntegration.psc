@@ -5111,7 +5111,12 @@ Function _OnVictimWon(Actor akWinner, Actor akLoser)
     StorageUtil.SetIntValue(akWinner,    "SNBaka.OnGround", 0)
     StorageUtil.SetStringValue(akWinner, "SNBaka.DownPose", "")
     StorageUtil.SetIntValue(akWinner,    "SNBaka.Captive",  0)
-    If _DDActive() && DeDService.GetDownedPhase(akWinner) != 0   ; S343: the winner is free at once
+    If StorageUtil.GetIntValue(akWinner, "SNBaka.DDEncStruggle", 0) == 1
+        ; S363 V1 (user ruling S1; test 13: the S343 release stood the player up mid-encounter, ended it with no fade and
+        ; restarted the fight): in a DeD Downed encounter the winner STAYS DOWN - DeDDowned blocks that victor's
+        ; escalations and the encounter goes on to its fade.
+        Debug.Trace("[SNBaka][DOWNED] struggle won: " + akWinner.GetDisplayName() + " stays down (DeD encounter, S1) -- S363 V1")
+    ElseIf _DDActive() && DeDService.GetDownedPhase(akWinner) != 0   ; S343: the winner is free at once
         DeDService.ReleaseActor(akWinner)
         Debug.Trace("[SNBaka][DOWNED] struggle won: " + akWinner.GetDisplayName() + " released by DeD Downed -- S343")
     EndIf
@@ -10339,14 +10344,18 @@ Function HelpUp_Execute(Actor akInitiator, Actor akTarget)
         EndIf
     EndIf
     If akInitiator == PlayerRef && PlayerRef.IsInCombat() && _DDActive()   ; S344 (D-A46 / D-A50): healing in a fight
-        Int healUsed = DeDService.UseHelpUpHealing(PlayerRef)
+        ; S363 (user ruling, after LoreRim's Press E to Heal Followers): the potion goes to the downed person, who drinks
+        ; it; its heal plays out and DeDDowned.dll stands them up once their health passes 30%. A weak potion leaves them
+        ; down for another try. No lift here.
+        Int healUsed = DeDService.GiveHelpUpHealing(PlayerRef, akTarget)
         If healUsed == 0
             Debug.Notification("You need a health potion to help someone up in a fight, or heal them with a spell.")
             Debug.Trace("[SNBaka][DOWNED] Help Up refused in combat: no healing -- S344")
             Return
         EndIf
-        Debug.Notification("You use " + DeDService.GetHelpUpHealingName() + " to get " + akTarget.GetDisplayName() + " back on their feet.")
-        Debug.Trace("[SNBaka][DOWNED] Help Up in combat: " + DeDService.GetHelpUpHealingName() + " (" + healUsed + ") on " + akTarget.GetDisplayName() + " -- S344")
+        Debug.Notification("You give " + DeDService.GetHelpUpHealingName() + " to " + akTarget.GetDisplayName() + ".")
+        Debug.Trace("[SNBaka][DOWNED] Help Up in combat: " + DeDService.GetHelpUpHealingName() + " given to " + akTarget.GetDisplayName() + " - the heal plays out, up at 30% health -- S363")
+        Return
     EndIf
     _Log("[SNBaka] HelpUp_Execute: " + akInitiator.GetDisplayName() + " helps up " + akTarget.GetDisplayName())
     SkyrimNetApi.RegisterEvent("baka_release", \
@@ -14008,12 +14017,24 @@ Function _RegisterModEvents()
     RegisterForModEvent("DeD_DownedVictorAct",        "OnDeDVictorAct")
     RegisterForModEvent("HookAnimationEnd",           "OnSLAnimationEnd")
     RegisterForModEvent("sr.inflater.start",          "OnFHUStartSignal")
+    ; S365 leg 1 (F3): FHU's absorb broadcast (AbsorptionQueued, parameterless) -- drops right after it are
+    ; quiet absorption, not an expel.
+    RegisterForModEvent("sr.inflater.absorb",         "OnFHUAbsorbSignal")
     ; REV-117 cum-v2: the P+ push-time location signal (SexLabApplyCumFX,
     ; 3-push ModEvent: TargetRef, SourceRef, aiType) and the DLL's ambient
     ; timer callback (4-slot service shape). Both idled harmlessly when absent
     ; (vanilla SL never sends the former; the DLL absent = no timer emission).
     RegisterForModEvent("SexLabApplyCumFX",           "OnSLApplyCumFX")
     RegisterForModEvent("sdb_cum_ambient_due",        "OnCumAmbientDue")
+    ; S365 leg 2 (audit C5/C8): other mods' cum clears (P+ SexLabClearCum per type; SLACS Sexlab_ClearCum) and
+    ; Bathing in Skyrim's baths. Idle when the sender is absent.
+    RegisterForModEvent("SexLabClearCum",             "OnSexLabClearCum")
+    RegisterForModEvent("Sexlab_ClearCum",            "OnSLACSClearCum")
+    RegisterForModEvent("SexLabApplyCum",             "OnSexLabApplyCum")    ; S365 G1: re-hold after P+ stamps
+    If Game.IsPluginInstalled("Bathing in Skyrim.esp")
+        RegisterForModEvent("BiS_WashActorFinish",    "OnBiSWashFinish")
+        RegisterForModEvent("BiS_CleanActorDirt",     "OnBiSCleanDirt")
+    EndIf
     ; REV-133c Task 2.3: the bath-completion surface -- SLACS-2's
     ; Dirty_BathingQuest fires DnB_CleanActorDirt with the bathing actor as
     ; the single Form push (source-verified: SLACS_2_SCO_v079_5
@@ -15430,12 +15451,106 @@ Event OnDeDVictorTurn(String asEventName, String asStrArg, Float afNumArg, Form 
         i += 1
     EndWhile
     StorageUtil.FormListClear(PlayerRef, "SNBaka.DDTurnVictors")
-    Int tid = _StartSexScene(actors, target, actors[1], "", "aggressive")
-    Debug.Trace("[SNBaka][DOWNED] encounter turn: " + names + " with " + target.GetDisplayName() + " -> scene " + tid + " -- S347")
-    If tid >= 0
-        SkyrimNetApi.RegisterEvent("baka_sexlab_trigger", names + " take the beaten " + target.GetDisplayName() + " where they lie.", actors[1], target)
+    ; S363 (DeD Downed flow, user rulings R1-R3): "struggle|n" = this victim's first scene this encounter - the struggle
+    ; and the chokedown come first; "sex|n" = straight to the scene
+    If StringUtil.Find(asStrArg, "struggle") == 0 && actors[1]
+        _DeDEncounterStruggle(actors, target, names)
+        Return
     EndIf
+    _DeDEncounterScene(actors, target, names)
 EndEvent
+
+; S363 (DeD Downed flow): the victors' aggressive scene on the downed victim (the S347 turn, now shared)
+Function _DeDEncounterScene(Actor[] akActors, Actor akTarget, String asNames)
+    Int tid = _StartSexScene(akActors, akTarget, akActors[1], "", "aggressive")
+    Debug.Trace("[SNBaka][DOWNED] encounter turn: " + asNames + " with " + akTarget.GetDisplayName() + " -> scene " + tid + " -- S347 / S363")
+    If tid >= 0
+        SkyrimNetApi.RegisterEvent("baka_sexlab_trigger", asNames + " take the beaten " + akTarget.GetDisplayName() + " where they lie.", akActors[1], akTarget)
+    EndIf
+EndFunction
+
+; S363 (DeD Downed flow, user rulings R1-R3): exactly one Baka struggle and chokedown before a victim's first scene in a
+; DeD encounter. The struggle is Baka's 5-stage grapple with the victim's QTE (the player plays it when the player is
+; the victim, R2). A victim who wins breaks free; otherwise the chokedown (Baka's strangle pair, as _DoEscalation)
+; and then the aggressive scene with every victor of the turn. DeDDowned.dll is told the result (DeD_DownedStruggle,
+; sender = the victim: won / escaped / direct). Not _DoEscalation itself: that opens the Magelight encounter wizard for
+; a player victim and runs _Recover (a get-up) first.
+Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames)
+    Actor victor = akActors[1]
+    Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + victor.GetDisplayName() + " grapples " + akTarget.GetDisplayName() + " -- S363")
+    If _ChildBoundaryRefused(victor, akTarget, "DeDEncounterStruggle") || !LockBoth(victor, akTarget)
+        Debug.Trace("[SNBaka][DOWNED] encounter struggle: refused / no lock - straight to the scene -- S363")
+        akTarget.SendModEvent("DeD_DownedStruggle", "direct")
+        _DeDEncounterScene(akActors, akTarget, asNames)
+        Return
+    EndIf
+    RecordAnimation(victor, "Struggle", akTarget.GetDisplayName())
+    RecordAnimation(akTarget, "Struggle", victor.GetDisplayName())
+    _CueOngoing("baka_forced", victor.GetDisplayName() + " grapples the beaten " + akTarget.GetDisplayName() + " - the stronger will decides the terms.", victor, akTarget)
+    _StartTears(akTarget)
+    If bExpressionsEnabled
+        _ApplyMoodExpression(akTarget, "afraid")
+    EndIf
+    String[] a1 = new String[5]
+    String[] a2 = new String[5]
+    a1[0] = "Babo_Struggle_S01_A02"
+    a1[1] = "Babo_Struggle_S02_A02"
+    a1[2] = "Babo_Struggle_S03_A02"
+    a1[3] = "Babo_Struggle_S04_A02"
+    a1[4] = "Babo_Struggle_S05_A02"
+    a2[0] = "Babo_Struggle_S01_A01"
+    a2[1] = "Babo_Struggle_S02_A01"
+    a2[2] = "Babo_Struggle_S03_A01"
+    a2[3] = "Babo_Struggle_S04_A01"
+    a2[4] = "Babo_Struggle_S05_A01"
+    Float yFront = fStruggleSep_NPC
+    If akTarget == PlayerRef
+        yFront = fStruggleSep_PCVic
+    EndIf
+    StorageUtil.SetIntValue(akTarget, "SNBaka.DDEncStruggle", 1)   ; S363 V1: a win keeps them down (_OnVictimWon)
+    PlayPairedSequence(victor, akTarget, fStruggleLeft, yFront, 0.0, a1, a2, fSequenceStageTimer, True)
+    StorageUtil.UnsetIntValue(akTarget, "SNBaka.DDEncStruggle")
+    _bQTEDefeated = False
+    If _bAELVictimEscaped
+        Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + akTarget.GetDisplayName() + " broke free -- S363")
+        _CueResistOutcome("baka_forced", victor, akTarget)
+        If bExpressionsEnabled
+            _ClearExpression(akTarget)
+        EndIf
+        UnlockBoth(victor, akTarget)
+        akTarget.SendModEvent("DeD_DownedStruggle", "escaped")
+        Return
+    EndIf
+    akTarget.SendModEvent("DeD_DownedStruggle", "won")
+    ; the chokedown: Baka's strangle pair over the beaten victim (the _DoEscalation placement and animations)
+    Float angZ = akTarget.GetAngleZ()
+    Float defDist = fEscalDist_NPC
+    If akTarget == PlayerRef
+        defDist = fEscalDist_PCVic
+    EndIf
+    Float ox   = SNBakaUI.GetOffset("Escalation", "x", 0.0)
+    Float oy   = SNBakaUI.GetOffset("Escalation", "y", defDist)
+    Float oz   = SNBakaUI.GetOffset("Escalation", "z", 0.0)
+    Float orot = SNBakaUI.GetOffset("Escalation", "rot", 180.0)
+    Float offX = (oy * Math.Sin(angZ)) + (ox * Math.Cos(angZ))
+    Float offY = (oy * Math.Cos(angZ)) - (ox * Math.Sin(angZ))
+    victor.MoveTo(akTarget, offX, offY, 0.0, False)
+    Utility.Wait(0.1)
+    victor.SetPosition(victor.GetPositionX(), victor.GetPositionY(), akTarget.GetPositionZ() + oz)
+    victor.SetAngle(0.0, 0.0, angZ + orot)
+    akTarget.SetAngle(0.0, 0.0, angZ)
+    Debug.SendAnimationEvent(victor, "Babo_DefeatResist_A2_S1")
+    Debug.SendAnimationEvent(akTarget, "Babo_DefeatResist_A1_S1")
+    _StartTears(akTarget)
+    SkyrimNetApi.RegisterEvent("baka_escalate", victor.GetDisplayName() + " pins the beaten " + akTarget.GetDisplayName() + " by the throat and chokes the last fight out of them.", victor, akTarget)
+    _WaitOrAbort(victor, akTarget, 8.0)
+    Debug.SendAnimationEvent(victor, "IdleForceDefaultState")
+    Debug.SendAnimationEvent(akTarget, "IdleForceDefaultState")
+    Utility.Wait(0.5)
+    UnlockBoth(victor, akTarget)
+    Debug.Trace("[SNBaka][DOWNED] encounter struggle: chokedown done - the scene -- S363")
+    _DeDEncounterScene(akActors, akTarget, asNames)
+EndFunction
 
 Event OnSLAnimationStart(Int aiThreadID, Bool abHasPlayer)
     _HandOffClaimThread(aiThreadID)   ; S333
@@ -15627,6 +15742,37 @@ Event OnFHUStartSignal()
     SNBaka_FHUInflationModule.HandleFHUStartSignal(Self)
 EndEvent
 
+; S365 leg 1 (F3): sr.inflater.absorb is parameterless (sr_inflateQuest.AbsorptionQueued). Module-owned body.
+Event OnFHUAbsorbSignal()
+    SNBaka_FHUInflationModule.HandleFHUAbsorbSignal(Self)
+EndEvent
+
+; S365 leg 2: cum clears by other mods + baths (bodies module-owned, SNBaka_CumDetectionModule).
+; P+ sslActorLibrary.RemoveCumFx: PushForm(target), PushInt(type).
+Event OnSexLabClearCum(Form akActor, Int aiType)
+    SNBaka_CumDetectionModule.HandleSexLabClearCum(Self, akActor, aiType)
+EndEvent
+
+; SLACS_CumEffectHandler.OnUpdate: PushForm(actor).
+; S365 G1: P+ sslActorLibrary.AddCumFx: PushForm(actor), PushInt(type) -- sent right after P+ writes its stamp.
+Event OnSexLabApplyCum(Form akActor, Int aiType)
+    SNBaka_CumDetectionModule.HandleSexLabApplyCum(Self, akActor, aiType)
+EndEvent
+
+Event OnSLACSClearCum(Form akActor)
+    SNBaka_CumDetectionModule.HandleSLACSClearCum(Self, akActor)
+EndEvent
+
+; Bathing in Skyrim: BiS_WashActorFinish(Form actor, Form washProp, Bool fullClean) and
+; BiS_CleanActorDirt(Form actor, Float timeToClean, Float interval, Bool usedSoap) (SADirt_Bridge / SLACS_Main shapes).
+Event OnBiSWashFinish(Form akActor, Form akWashProp, Bool abFullClean)
+    SNBaka_CumDetectionModule.HandleBathWash(Self, akActor, "Bathing in Skyrim wash")
+EndEvent
+
+Event OnBiSCleanDirt(Form akActor, Float afTimeToClean, Float afInterval, Bool abUsedSoap)
+    SNBaka_CumDetectionModule.HandleBathWash(Self, akActor, "Bathing in Skyrim clean")
+EndEvent
+
 Function _PollFHULevels()
     ; REV-96 Task 2: body MOVED VERBATIM to SNBaka_FHUInflationModule.PollLevels.
     SNBaka_FHUInflationModule.PollLevels(Self)
@@ -15643,6 +15789,40 @@ EndFunction
 Event OnOStimActorOrgasm(String eventName, String SceneID, Float OrgasmThreadID, Form OrgasmedActor)
     SNBaka_FHUInflationModule.HandleOStimOrgasm(Self, eventName, SceneID, OrgasmThreadID, OrgasmedActor)
 EndEvent
+
+; --- S365 leg 2: WipeCum (external YAML actions/WipeCum.yaml; placeholder text, register entry 95) ---
+; The speaker wipes cum off themselves or off the player with a cloth from their OWN inventory (consumed).
+; Eligibility (eligibilityFunctionName): not downed, restrained or mid scene; the module checks the cloth and
+; that someone in reach is marked. asTarget "self" | "player" (trimmed, rule 9).
+Bool Function WipeCum_IsEligible(Actor akActor)
+    If !bEnabled || !bCumDetectionEnabled || !akActor
+        Return False
+    EndIf
+    If _IsDownedAny(akActor) || IsInSexAnimation(akActor) || DeDService.IsRestrained(akActor)
+        Return False
+    EndIf
+    Return SNBaka_CumDetectionModule.NpcCanWipe(akActor)
+EndFunction
+
+Function WipeCum_Execute(Actor akSpeaker, String asTarget, String asPart, String asStyle)
+    If !akSpeaker || !WipeCum_IsEligible(akSpeaker)
+        Debug.Trace("[SNBaka] WipeCum REFUSE [not eligible]: " + akSpeaker + " (S365 leg 2)")
+        Return
+    EndIf
+    String tgt = SNBaka_CumDetectionModule._CTrim(asTarget)
+    Actor t = akSpeaker
+    If tgt == "player" || tgt == "you" || tgt == PlayerRef.GetDisplayName()
+        t = PlayerRef
+    ElseIf !SNBaka_CumDetectionModule._IsMarked(akSpeaker) && SNBaka_CumDetectionModule._IsMarked(PlayerRef)
+        t = PlayerRef    ; "self" asked but only the player is marked
+    EndIf
+    If t == PlayerRef && akSpeaker.GetDistance(PlayerRef) > 1500.0
+        Debug.Trace("[SNBaka] WipeCum REFUSE [player out of reach]: " + akSpeaker.GetDisplayName() + " (S365 leg 2)")
+        Return
+    EndIf
+    String why = SNBaka_CumDetectionModule.WipeCum(akSpeaker, t, asPart, asStyle)
+    Debug.Trace("[SNBaka] WipeCum_Execute: " + akSpeaker.GetDisplayName() + " -> " + t.GetDisplayName() + " part='" + asPart + "' result='" + why + "' (S365 leg 2)")
+EndFunction
 
 ; --- S316 makeup lanes: ApplyMakeup (external YAML actions/ApplyMakeup.yaml; placeholder text, register entry 60) ---
 ; The speaker makes up a willing target (an NPC, or the player). Never on a downed target (the

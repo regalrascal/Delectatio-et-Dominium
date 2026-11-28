@@ -1,4 +1,5 @@
 #include "HitEventSink.h"
+#include "DeDDowned_API.h"   // S363 G5: DeD Downed owns second blows while it runs
 
 using namespace std::literals;
 
@@ -41,6 +42,17 @@ RE::BSEventNotifyControl HitEventSink::ProcessEvent(const RE::TESHitEvent* a_eve
     const bool isDefeated =
         (s_defeatedKW && target->HasKeyword(s_defeatedKW)) ||
         target->AsActorState()->GetLifeState() == RE::ACTOR_LIFE_STATE::kBleedout;
+    // S363 (DeD Downed hardening G5): while the DeD Downed module runs it owns downs and second blows (grace,
+    // "Downed people are protected", companions). This Acheron-era path executed anyone in the engine's bleedout on a
+    // weapon hit and bypassed those rules (smoke test: a mage downed and inside DeD's grace window was killed here).
+    if (isDefeated && target != player) {
+        const auto* dd = DeDDowned::RequestApi1();
+        if (dd && dd->IsModuleActive && dd->IsModuleActive()) {
+            SKSE::log::info("HitEventSink: DeD Downed active -- no bleedout execution on '{}' (DeD decides the blow) -- S363",
+                            target->GetDisplayFullName());
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    }
     if (isDefeated && target != player) {
         // Diagnostic: log EVERY hit that reaches a defeated body, filter outcome or not -- if the
         // user whacks a downed victim and these lines don't appear, the hit events are being

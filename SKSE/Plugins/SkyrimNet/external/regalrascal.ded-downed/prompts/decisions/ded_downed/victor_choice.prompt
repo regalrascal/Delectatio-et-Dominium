@@ -21,6 +21,9 @@
     {% endif %}
 [ end state ]
 
+{# S363 (F13): with one downed target there is nothing to choose - a one-option choice question fails the template;
+   DeDDowned.dll then takes the first target. #}
+{% if targets|length > 1 %}
 [ question target choice ]
     Which of the people in `downed` does {{ decnpc(victor).name }} turn to{% if again %} next{% endif %}? Judge from `victor`: who they want, resent or have business with.
     [ criteria ]
@@ -28,6 +31,7 @@
     {% endfor %}
     [ end criteria ]
 [ end question ]
+{% endif %}
 
 [ question action choice ]
     What does {{ decnpc(victor).name }} do to that person {% if again %}next, after what they have already done{% else %}now{% endif %}, true to their character in `victor` (an enemy who just won, not a friend)?

@@ -237,6 +237,10 @@ namespace DeD
 			SKSE::log::info("[DeDService][PANEL] OpenPanel: the panel view is not available.");
 			return false;
 		}
+		if (PanelHost::PowerOpenedRecently(5.0f)) {   // S363 F10: the power already opened it natively
+			SKSE::log::info("[DeDService][PANEL] OpenPanel (Papyrus) skipped: the DeD power opened the panel natively just now (F10).");
+			return true;
+		}
 		const std::uint32_t casterId = a_caster ? a_caster->GetFormID() : 0;
 		SKSE::GetTaskInterface()->AddTask([casterId]() {
 			auto* caster = casterId ? RE::TESForm::LookupByID<RE::Actor>(casterId) : nullptr;
@@ -312,7 +316,35 @@ namespace DeD
 	static std::int32_t DeD_UseHelpUpHealing(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().HelpUpHealing(Id(a), true); }
 	static std::int32_t DeD_HasHelpUpHealing(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().HelpUpHealing(Id(a), false); }
 	static std::string DeD_GetHelpUpHealingName(RE::StaticFunctionTag*) { return DeD::Downed::GetSingleton().LastHealingUsed(); }
+	// S363: the helper's potion goes to the downed target, who drinks it (the heal plays out; up at 30%)
+	static std::int32_t DeD_GiveHelpUpHealing(RE::StaticFunctionTag*, RE::Actor* h, RE::Actor* t) { return DeD::Downed::GetSingleton().GiveHealing(Id(h), Id(t)); }
 	static RE::TESIdleForm* DeD_DownedKillMove(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().KillMoveFor(a); }
+
+	// S365 G2 (the cum module's rain / snow rule; audit spec 7.5 / pending-s365 README): anything solid straight
+	// above the actor's head within 2,000 units (a line-of-sight ray: statics, buildings, rock overhangs, trees)
+	// means sheltered. An interior is always sheltered. Not callable from tasklets: it runs with the main thread.
+	static bool DeD_IsUnderRoof(RE::StaticFunctionTag*, RE::Actor* a)
+	{
+		if (!a || !a->Is3DLoaded()) return false;
+		auto* cell = a->GetParentCell();
+		if (!cell) return false;
+		if (cell->IsInteriorCell()) return true;
+		auto* world = cell->GetbhkWorld();
+		if (!world) return false;
+		const float s = RE::bhkWorld::GetWorldScale();
+		RE::NiPoint3 from = a->GetPosition();
+		from.z += a->GetHeight() + 16.0f;   // above the head: the actor's own capsule is not hit
+		RE::NiPoint3 to = from;
+		to.z += 2000.0f;
+		RE::bhkPickData pick;
+		pick.rayInput.from = RE::hkVector4(from.x * s, from.y * s, from.z * s, 0.0f);
+		pick.rayInput.to = RE::hkVector4(to.x * s, to.y * s, to.z * s, 0.0f);
+		RE::CFilter filter{};
+		filter.SetCollisionLayer(RE::COL_LAYER::kLOS);
+		pick.rayInput.filterInfo = filter;
+		world->PickObject(pick);
+		return pick.rayOutput.HasHit();
+	}
 	static void DeD_AllowDownedTalk(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().AllowTalk(Id(a)); }
 	// A4 leg 4d (S349): restraints with an end (Baka Tie Up's hours), the assault reset (D-A53)
 	static void DeD_RestrainFor(RE::StaticFunctionTag*, RE::Actor* a, float hours, std::string src) { if (a) DeD::Downed::GetSingleton().SetRestrained(Id(a), true, src, hours); }
@@ -404,11 +436,13 @@ namespace DeD
 		a_vm->RegisterFunction("UseHelpUpHealing", kScriptName, DeD_UseHelpUpHealing);
 		a_vm->RegisterFunction("HasHelpUpHealing", kScriptName, DeD_HasHelpUpHealing);
 		a_vm->RegisterFunction("GetHelpUpHealingName", kScriptName, DeD_GetHelpUpHealingName);
+		a_vm->RegisterFunction("GiveHelpUpHealing", kScriptName, DeD_GiveHelpUpHealing);   // S363
 		a_vm->RegisterFunction("DownedKillMove", kScriptName, DeD_DownedKillMove);
+		a_vm->RegisterFunction("IsUnderRoof", kScriptName, DeD_IsUnderRoof);   // S365 G2
 		a_vm->RegisterFunction("AllowDownedTalk", kScriptName, DeD_AllowDownedTalk);
 		a_vm->RegisterFunction("RestrainFor", kScriptName, DeD_RestrainFor);
 		a_vm->RegisterFunction("ResetDowned", kScriptName, DeD_ResetDowned);
-		SKSE::log::info("[DeDService] Papyrus functions registered (60).");
+		SKSE::log::info("[DeDService] Papyrus functions registered (62).");
 		return true;
 	}
 }

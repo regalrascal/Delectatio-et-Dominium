@@ -130,6 +130,7 @@ EndFunction
 ; stamp, and the load-time latch resets already clear the owning flows.
 ; Documented degradation; polish note in cum-effects.md REV-122.
 Function ClampStaleRTStamps(SkyrimNet_BakaIntegration akHost) Global
+    RebasePlayClock()    ; S365 leg 2: the play clock credits nothing for the load gap
     Float nowRT = Utility.GetCurrentRealTime()
     Int clamped = 0
     ; None-keyed shared cum-cue cooldown stamp (the two read sites: _FireCumCue
@@ -166,10 +167,18 @@ Function ClampStaleRTStamps(SkyrimNet_BakaIntegration akHost) Global
     EndIf
 EndFunction
 
-; REV-122: cum visual/state lifetime, seconds (10 min, matrix of record).
-; Named constant -- every expiry site reads this one function.
+; S365 leg 2 (audit C4, user ruling): the cum lifetime is the user's setting -- minutes, 1-60, default 10
+; (key SNBaka.CumLifetimeMin; DeD_MCM "Cum Lasts" + the panel settings row). Measured on the PLAY CLOCK
+; (_PlayClock below: real play seconds, saved with the game, so sleeping / waiting / fast travel do not use it
+; up and a relaunch does not reset it). Every expiry site reads this one function.
 Float Function _CumLifetimeSec() Global
-    Return 600.0
+    Float m = StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0)
+    If m < 1.0
+        m = 1.0
+    ElseIf m > 60.0
+        m = 60.0
+    EndIf
+    Return m * 60.0
 EndFunction
 
 ; ---- REV-117: DeDService presence probe + cum.* state family ----
@@ -208,13 +217,21 @@ Function ArmStateLayer(SkyrimNet_BakaIntegration akHost) Global
     ; sender-None callback leg.
     DeDService.RegisterState("cum", "expires_rt", 1, True, "0.0")
     DeDService.RegisterState("cum", "wearer", 4, True, "")
+    ; S365 leg 2: the rule predicate (non-actor-keyed; TRUE while anyone is tracked) + the host pointer for
+    ; the panel / NPC-action wipe path (the SNBaka.FHU.Host precedent).
+    DeDService.RegisterState("cum", "any", 3, False, "false")
+    StorageUtil.SetFormValue(None, "SNBaka.Cum.Host", akHost)
     ; ambient: cadence 60s (REV-122; was 120s -- first maintenance/expiry tick
     ; lands at 60s), class-1 (STATE_BOOL_TRUE on cum.present),
     ; failsafe 600s, callback sdb_cum_ambient_due (4-slot ModEvent shape).
     ; REV-161 4.4: the cadence is MCM-settable (key SNBaka.CumAmbientCadence,
     ; DEFAULT 60s = the historic cadence; read at every arm/re-arm -- the MCM
     ; slider accept re-arms the rule with the new value).
-    DeDService.AddTimerRule("cum", "ambient", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), 1, None, "cum.present", 600.0, "sdb_cum_ambient_due")
+    ; S365 leg 2: Remove + Add (a cosave-restored rule from before leg 2 still carries the cum.present
+    ; predicate and the 600 s failsafe; AddTimerRule alone is key-deduped and would keep it).
+    _AdoptLegacyWearer()    ; S365 R3
+    RearmAmbientRule()
+    DeDService.SetStateBool(None, "cum.any", StorageUtil.FormListCount(None, "SNBaka.CumMarked") > 0)
     ; REV-129: get_ded_cum decorator -- MODULE-OWNED per cum-effects.md REV-128
     ; 1.1(a) + the §138 ownership ruling (module-specific state schema = module
     ; logic). Registered at arm so it rides every arm/re-arm pass (idempotent,
@@ -227,7 +244,7 @@ Function ArmStateLayer(SkyrimNet_BakaIntegration akHost) Global
     ; operators. Same arm-site idempotence as get_ded_cum above.
     Int rcDedCumAny = SkyrimNetApi.RegisterDecorator("get_ded_cum_any", "SNBaka_CumDetectionModule", "GetDedCumAny")
     akHost._Log("[SNBaka] decorator register: get_ded_cum_any rc=" + rcDedCumAny + " (REV-132b)")
-    akHost._Log("[SNBaka] cum-v2 state layer armed: cum.* registered + ambient rule (60s/class-1/600s failsafe; REV-122)")
+    akHost._Log("[SNBaka] cum-v2 state layer armed: cum.* registered + ambient rule (cadence / class-1 on cum.any / failsafe = lifetime + 2 cadences; S365 leg 2)")
 EndFunction
 
 ; Single write point for every cum application signal (OCum events, P+ listener,
@@ -316,20 +333,23 @@ Function _WriteCumState(SkyrimNet_BakaIntegration akHost, Actor akTarget, String
         EndIf
         StorageUtil.StringListAdd(akTarget, "DeD_Cum_Locations", asLocation, False)
     EndIf
-    DeDService.SetStateFloat(akTarget, "cum.last_applied_rt", Utility.GetCurrentRealTime())
+    Float pcNow = _AdvancePlayClock()    ; S365 leg 2 / R4: stamps are play-clock seconds
+    DeDService.SetStateFloat(akTarget, "cum.last_applied_rt", pcNow)
     ; REV-122: expiry + wearer cache. Every application signal REFRESHES the
     ; deadline (latest-write-wins, matching how OCum re-entries extend the
     ; visual), and re-points the cache at the latest wearer.
-    Float expiresRT = Utility.GetCurrentRealTime() + _CumLifetimeSec()
+    Float expiresRT = pcNow + _CumLifetimeSec()
     DeDService.SetStateFloat(akTarget, "cum.expires_rt", expiresRT)
     DeDService.SetStateFormID(akTarget, "cum.wearer", akTarget)
     StorageUtil.SetFormValue(None, "SNBaka.CumWearer", akTarget)
+    _Track(akTarget)    ; S365 leg 2 (C3): per-actor tracking
+    _HoldSexLabDecal(akTarget)    ; S365 G1: hold from the first moment (P2's SexLabApplyCum listener re-holds)
     ; REV-132b: bio-fragment windowing (cum-prompt-spec.md §3.1, the 0171
     ; SADirt_PromptShow precedent): the show window REOPENS immediately on
     ; every application so state updates land in the next bio render without
     ; hygiene-style repetition; the ambient maintenance pass (60s tick)
     ; advances the open/close cadence (~1 min open per ~10 min marked).
-    StorageUtil.SetFloatValue(akTarget, "DeD_Cum_PromptShowUntil", Utility.GetCurrentRealTime() + 60.0)
+    StorageUtil.SetFloatValue(akTarget, "DeD_Cum_PromptShowUntil", pcNow + 60.0)
     StorageUtil.SetFloatValue(akTarget, "DeD_Cum_PromptNextOpenRT", 0.0)
     StorageUtil.SetIntValue(akTarget, "DeD_Cum_PromptShow", 1)
     ; REV-122: visual drive per tier matrix. "ocum" = their ApplyCum already
@@ -376,6 +396,7 @@ Function _WriteCumState(SkyrimNet_BakaIntegration akHost, Actor akTarget, String
             While i < areas.Length
                 If areas[i] != ""
                     _ApplyCumVisual(akTarget, areas[i], lane)
+                    _AddLocation(akTarget, areas[i])    ; S365 R1
                     If extraList != ""
                         extraList = extraList + "+"
                     EndIf
@@ -392,7 +413,9 @@ Function _WriteCumState(SkyrimNet_BakaIntegration akHost, Actor akTarget, String
     ; AddTimerRule is key-deduped (Scheduler.cpp L66), so this is a no-op while
     ; the rule lives -- the re-arm only lands after a failsafe disarm.
     ; REV-161 4.4: the re-arm reads the MCM cadence key (default 60s).
-    DeDService.AddTimerRule("cum", "ambient", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), 1, None, "cum.present", 600.0, "sdb_cum_ambient_due")
+    ; S365 leg 2 (C2): re-armed on EVERY application, so the failsafe runs from the LAST one.
+    RearmAmbientRule()
+    Debug.Trace("[SNBaka] cum marked: " + akTarget.GetDisplayName() + " at " + asLocation + " (" + asSource + "), clears in " + (_CumLifetimeSec() as Int) + "s of play (S365 leg 2)")
 EndFunction
 
 ; ---- CUM DETECTION (OCum / OStim side) ----
@@ -420,6 +443,10 @@ Function HandleOCumApplied(SkyrimNet_BakaIntegration akHost, Form akOrgasmer, Fo
         Return
     EndIf
     Actor target = akTarget as Actor
+    If _InRedraw(target, asArea)    ; S365 R2: per area -- a real second area of the same climax still lands
+        Debug.Trace("[SNBaka] OnOCumApplied: redraw echo for " + target.GetDisplayName() + " -- not a new application (S365 leg 2)")
+        Return
+    EndIf
     ; REV-65 full-payload sentinel: reception verified at the ARGUMENT level.
     akHost._Log("[SNBaka] OnOCumApplied: orgasmer=" + orgasmer.GetDisplayName() + " target=" + (target as Form) + " amount=" + afAmountML + "ml area=" + asArea + " sceneID=" + asSceneID)
     ; REV-112: the Area string now reaches the fire path (location-variant
@@ -430,7 +457,7 @@ Function HandleOCumApplied(SkyrimNet_BakaIntegration akHost, Form akOrgasmer, Fo
     ; non-futa source does not own our cues OR our state -- her application is
     ; SN-SexLab's lane entirely. Validated BEFORE the state write (REV-117's
     ; write-before-cue order is superseded here: her event writes nothing).
-    If !_EventSourceOwnsCum(akHost, orgasmer)
+    If !orgasmer    ; S365 G3: OCum sends only for male / futa orgasmers (!OStim.IsFemale) -- trusted
         Return
     EndIf
     _WriteCumState(akHost, target, asArea, "ocum")
@@ -449,11 +476,15 @@ Function HandleOCumAppliedNPCScene(SkyrimNet_BakaIntegration akHost, Form akOrga
         Return
     EndIf
     Actor target = akTarget as Actor
+    If _InRedraw(target, asArea)    ; S365 R2: per area -- a real second area of the same climax still lands
+        Debug.Trace("[SNBaka] OnOCumApplied: redraw echo for " + target.GetDisplayName() + " -- not a new application (S365 leg 2)")
+        Return
+    EndIf
     akHost._Log("[SNBaka] OnOCumApplied [npc-scene]: orgasmer=" + orgasmer.GetDisplayName() + " target=" + (target as Form) + " thread=" + aiThreadID + " amount=" + afAmountML + "ml area=" + asArea + " sceneID=" + asSceneID)
     ; REV-112: Area reaches the fire path here too (location-variant dispatch).
     ; REV-126: event-level source enforcement BEFORE the state write (same as
     ; the 5-arg handler -- the 6-arg payload is likewise per-event Orgasmer).
-    If !_EventSourceOwnsCum(akHost, orgasmer)
+    If !orgasmer    ; S365 G3: OCum sends only for male / futa orgasmers (!OStim.IsFemale) -- trusted
         Return
     EndIf
     _WriteCumState(akHost, target, asArea, "ocum")
@@ -527,7 +558,7 @@ EndFunction
 ; on a female non-futa source. None sources return False silently (the
 ; reconciliation leg's honest-skip case -- handled by its own logging).
 Bool Function _EventSourceOwnsCum(SkyrimNet_BakaIntegration akHost, Actor akSource) Global
-    If akSource && SkyrimNet_BakaIntegration._SexOf(akSource) == 0
+    If akSource && _HasSchlong(akSource)    ; S365 G3: futas (TNG / SoS via OStim, P+ override) own cum too
         Return True
     EndIf
     If akSource
@@ -558,7 +589,7 @@ Function _FireCumCue(SkyrimNet_BakaIntegration akHost, Actor orgasmer, Actor tar
     ; here means a path was missed (or the reconciliation leg's honest None).
     ; The sentinel is the REV-126 ownership wording (state: declined events
     ; write nothing upstream).
-    If !orgasmer || SkyrimNet_BakaIntegration._SexOf(orgasmer) != 0
+    If !orgasmer    ; S365 G3: every caller validates its own source (trusted senders / _HasSchlong)
         akHost._Log("[SNBaka] _FireCumCue: female-source event declined (SN-SL lane) (REV-126 backstop)")
         Return
     EndIf
@@ -702,7 +733,7 @@ Function HandleSLStageEnd(SkyrimNet_BakaIntegration akHost, Int aiThreadID, Bool
     ; REV-118 source-validation, REV-126 wording: the proxy's lead actor is the
     ; resolved source; female non-futa lead -> declined (SN-SL lane -- no cue;
     ; no state was written on this fallback path).
-    If !lead || SkyrimNet_BakaIntegration._SexOf(lead) != 0
+    If !lead || !_HasSchlong(lead)    ; S365 G3
         akHost._Log("[SNBaka] OnSLStageEnd: female-source event declined (SN-SL lane) (REV-126)")
         Return
     EndIf
@@ -734,7 +765,7 @@ Actor Function _ResolveThreadSource(Actor[] akPositions) Global
     Int i = 0
     While i < akPositions.Length
         Actor a = akPositions[i]
-        If a && SkyrimNet_BakaIntegration._SexOf(a) == 0
+        If a && _HasSchlong(a)    ; S365 G3
             Return a
         EndIf
         i += 1
@@ -790,7 +821,7 @@ Function HandleSLApplyCumFX(SkyrimNet_BakaIntegration akHost, Form akTarget, For
     ; (sslActorAlias.psc L921-923, _sex != 1 && _sex != 4), so this is
     ; defense-in-depth against a stray/foreign delivery -- but a female-source
     ; event is declined here too: cue AND state write (SN-SL lane).
-    If !_EventSourceOwnsCum(akHost, source)
+    If !source    ; S365 G3: P+ fires ApplyCumFX only for male / futa sources (sslActorAlias) -- trusted
         Return
     EndIf
     _WriteCumState(akHost, target, loc, "sexlab_pplus")
@@ -851,10 +882,11 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
                 ; and the cue double-fire is eaten by the shared 15s window.
                 ; REV-133c: area routed through _LocationNoun (our literals ->
                 ; OCum's own nouns; OCum's own nouns pass through unchanged).
-                String ocumArea = _LocationNoun(asLocation)
+                String ocumArea = _OCumArea(asLocation)    ; S365 R9
                 If ocumArea == ""
                     ocumArea = asLocation
                 EndIf
+                _MarkOCumDrive(akTarget, ocumArea)    ; S365 R2
                 male.ApplyCum(akTarget, akTarget, ocumArea, 1, 1.0, "", 0)
                 Return
             EndIf
@@ -883,13 +915,18 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
                 ; Replace-not-stack (symmetric): if OCum textures are on the
                 ; wearer (stack case), drop them first -- SLACS becomes the sole
                 ; visual authority for SL scenes (REV-133c matrix).
-                If Installed()
+                If Installed() && _ExtraSource() != 1    ; S365 G4: OCum extras share the body with SexLab's decal
                     OCumScript main = _OCumMain()
                     If main
                         main.CleanCumTexturesFromActor(akTarget)
                     EndIf
                 EndIf
                 sl.ActorLib.AddCum(akTarget, flagVag, flagOral, flagAnal)
+            ElseIf (asLocation == "chest" || asLocation == "hands" || asLocation == "feet") && _SLACSPresent()
+                ; S365 leg 2: SLACS draws breast / hand / foot overlays.
+                _SLACSAddCum(akTarget, False, False, False, asLocation == "chest", asLocation == "hands", asLocation == "feet")
+            Else
+                _ApplyExtraDecal(akTarget, asLocation)    ; S365 G4: belly / thighs / butt / face ...
             EndIf
         EndIf
         ; SL present but ActorLib unresolvable: state-only degradation.
@@ -899,10 +936,11 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
     If Installed()
         OCumMaleScript male = _OCumMale()
         If male
-            String ocumArea = _LocationNoun(asLocation)
+            String ocumArea = _OCumArea(asLocation)    ; S365 R9
             If ocumArea == ""
                 ocumArea = asLocation
             EndIf
+            _MarkOCumDrive(akTarget, ocumArea)    ; S365 R2
             male.ApplyCum(akTarget, akTarget, ocumArea, 1, 1.0, "", 0)
         EndIf
     EndIf
@@ -915,6 +953,29 @@ Function _ClearCumVisual(Actor akTarget) Global
     If !akTarget
         Return
     EndIf
+    StorageUtil.SetFloatValue(akTarget, "DeD_Cum_SelfClearRT", Utility.GetCurrentRealTime())    ; S365 echo guard
+    If _SLACSPresent()
+        ; S365 leg 2 (C9): SLACS clears its own overlays only on its Sexlab_ClearCum event.
+        Int hc = ModEvent.Create("Sexlab_ClearCum")
+        If hc
+            ModEvent.PushForm(hc, akTarget)
+            ModEvent.Send(hc)
+        EndIf
+    EndIf
+    ; S365 G4: DeD's own SlaveTats cum decals + the OCum-extras flag.
+    Int nst = StorageUtil.StringListCount(akTarget, "DeD_Cum_STApplied")
+    If nst > 0 && SNBaka_SlaveTatsModule.Installed()
+        Int ist = 0
+        While ist < nst
+            String[] pst = PapyrusUtil.StringSplit(StorageUtil.StringListGet(akTarget, "DeD_Cum_STApplied", ist), "|")
+            If pst.Length == 2
+                SlaveTats.simple_remove_tattoo(akTarget, pst[0], pst[1], ist == nst - 1, True)
+            EndIf
+            ist += 1
+        EndWhile
+    EndIf
+    StorageUtil.StringListClear(akTarget, "DeD_Cum_STApplied")
+    StorageUtil.UnsetIntValue(akTarget, "DeD_Cum_OCumDrawn")
     If Installed()
         OCumScript main = _OCumMain()
         If main
@@ -942,179 +1003,75 @@ EndFunction
 ; touches nothing -- the singular-wearer state model). Registration is
 ; presence-gated on the motherboard (Game.IsPluginInstalled("SLACS_2_Plus_SCO.esp")).
 Function HandleBathClean(SkyrimNet_BakaIntegration akHost, Form akBathing) Global
-    If !akHost.bEnabled || !akHost.bCumDetectionEnabled
-        Return
-    EndIf
-    Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
-    If !wearer || akBathing != (wearer as Form)
-        Return    ; not the wearer of record: the bath touches no cum state
-    EndIf
-    akHost._Log("[SNBaka] DnB_CleanActorDirt: bath-completion clear (wearer=" + wearer.GetDisplayName() + ", visual + state, REV-133c)")
-    _ClearCumVisual(wearer)
-    DeDService.ClearActorState(wearer, "cum")
-    StorageUtil.UnsetIntValue(wearer, "DeD_Cum_PromptShow")
-    StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptShowUntil")
-    StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT")
-    StorageUtil.StringListClear(wearer, "DeD_Cum_Locations")
-    StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
+    ; S365 leg 2: any tracked actor, not only the wearer of record.
+    HandleBathWash(akHost, akBathing, "Dirt and Blood")
 EndFunction
 
 OCumMaleScript Function _OCumMale() Global
     Return Quest.GetQuest("OCumMaleQuest") as OCumMaleScript
 EndFunction
 
-; Ambient timer handler: sdb_cum_ambient_due arrives as the standard 4-slot
-; ModEvent shape (eventName, strArg, numArg, sender) -- numArg 1 = failsafe
-; expired, 0 = due tick. Scheduler.cpp emits with sender=None (rule ticks are
-; not actor-addressed, L124/L149), so the wearer is recovered from the
-; REV-122 cache (None-keyed StorageUtil form pointer, mirrored by the
-; DeDService type-4 "cum.wearer" row) and the ambient cue stays subjectless.
-; REV-122 REWRITE: the tick is now (in order) failsafe-clear -> expiry-clear
-; -> maintenance refresh -> ambient cue. The failsafe used to be skip-only
-; (REV-117/120) which orphaned the visual past lifetime.
+; Ambient timer handler: sdb_cum_ambient_due, the standard 4-slot ModEvent shape -- numArg 1 = failsafe
+; expired, 0 = due tick; sender None (rule ticks are not actor-addressed).
+; S365 LEG 2 REWRITE: the tick walks EVERY tracked actor (newest last): dead / no longer marked -> drop;
+; swimming / rain / snow -> clear (C6/C7); play-clock expiry -> clear; else maintenance (OCum recast + the
+; SexLab P+ hold) and the prompt window. Then one subjectless ambient cue about the most recent marked actor.
+; The failsafe (lifetime + 2 cadences after the LAST application) clears everyone left.
 Function HandleCumAmbientDue(SkyrimNet_BakaIntegration akHost, Float afNumArg, Form akSender) Global
     If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !DeD_ServicePresent()
         Return
     EndIf
-    Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
+    _AdoptLegacyWearer()
     If afNumArg >= 1.0
-        ; 600s failsafe: rule starved/misarmed past its window -- clear BOTH
-        ; the visual and the state (REV-122; was skip-only).
-        akHost._Log("[SNBaka] sdb_cum_ambient_due: failsafe-expired tick (numArg=" + afNumArg + ") -- clearing visual + state (REV-122)")
-        If wearer
-            _ClearCumVisual(wearer)
-            DeDService.ClearActorState(wearer, "cum")
-            ; REV-132b: windowing keys ride the same clear (else a stale
-            ; show flag survives the state clear into the next marked period).
-            StorageUtil.UnsetIntValue(wearer, "DeD_Cum_PromptShow")
-            StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptShowUntil")
-            StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT")
-            ; REV-133: the accumulated location set rides the same clear.
-            StorageUtil.StringListClear(wearer, "DeD_Cum_Locations")
-        EndIf
-        StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
+        Debug.Trace("[SNBaka] sdb_cum_ambient_due: failsafe tick (numArg=" + afNumArg + ") -- clearing every tracked actor (S365 leg 2)")
+        _ClearAll("failsafe")
         Return
     EndIf
-    If !wearer
-        Return    ; nothing cached: no state to maintain (or pre-REV-122 state)
-    EndIf
-    ; REV-133c Task 2.3 (ruled): BATH/WATER CLEARING, leg 1 -- SWIMMING.
-    ; Swimming = full immersion -- the visual + state clear TOGETHER on the
-    ; next ambient tick (swimming-only degradation; no timer chain of its
-    ; own). Leg 2 -- the bath-completion surface -- is the presence-gated
-    ; DnB_CleanActorDirt listener (HandleBathClean below; SLACS-2 verified
-    ; installed: SLACS_2_Plus_SCO.esp). BiS Renewed's own quest is NOT in
-    ; the LoreRim modlist (the SLACS-2 quest is the same surface family and
-    ; IS the one present) -- the listener never fires if the plugin is absent.
-    If wearer.IsSwimming()
-        akHost._Log("[SNBaka] sdb_cum_ambient_due: wearer swimming -- bath clear, visual + state (REV-133c)")
-        _ClearCumVisual(wearer)
-        DeDService.ClearActorState(wearer, "cum")
-        StorageUtil.UnsetIntValue(wearer, "DeD_Cum_PromptShow")
-        StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptShowUntil")
-        StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT")
-        StorageUtil.StringListClear(wearer, "DeD_Cum_Locations")
-        StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
-        Return
-    EndIf
-    ; Expiry: lifetime clock (cum.expires_rt, refreshed by every application
-    ; signal) -- clear BOTH systems' visuals + the state, drop the cache.
-    If Utility.GetCurrentRealTime() >= DeDService.GetStateFloat(wearer, "cum.expires_rt", 0.0)
-        akHost._Log("[SNBaka] sdb_cum_ambient_due: cum lifetime expired (wearer=" + wearer.GetDisplayName() + ") -- clearing visual + state (REV-122)")
-        _ClearCumVisual(wearer)
-        DeDService.ClearActorState(wearer, "cum")
-        ; REV-132b: windowing keys ride the same clear (see failsafe leg).
-        StorageUtil.UnsetIntValue(wearer, "DeD_Cum_PromptShow")
-        StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptShowUntil")
-        StorageUtil.UnsetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT")
-        ; REV-133: the accumulated location set rides the same clear.
-        StorageUtil.StringListClear(wearer, "DeD_Cum_Locations")
-        StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
-        Return
-    EndIf
-    ; Maintenance refresh: keep the visual authoritative for the remaining
-    ; lifetime. OCum tier: recast OCumSpell on the wearer -- their own cleanup
-    ; timer (MCM default 5min) is SHORTER than our 10-min lifetime; the recast
-    ; resets its duration so OnEffectFinish never cleans early (their own
-    ; in-scene re-cast pattern, OCumEffect.psc L12). SLACS tier: nothing to do
-    ; (persist-until-dispelled; re-calling AddCum would ESCALATE the texture
-    ; tier -- never done). State-only tier: nothing to do.
-    String src = DeDService.GetStateString(wearer, "cum.last_source", "")
-    If src == "ocum" && Installed()
-        OCumMaleScript male = _OCumMale()
-        If male && male.OCumSpell
-            male.OCumSpell.Cast(wearer)
+    Float pc = _AdvancePlayClock()    ; S365 R4
+    Int i = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
+    While i > 0
+        i -= 1
+        Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", i) as Actor
+        If !a
+            StorageUtil.FormListRemoveAt(None, "SNBaka.CumMarked", i)
+        ElseIf a.IsDead() || !DeDService.GetStateBool(a, "cum.present", False)
+            _ClearActor(a, "dead or no longer marked")
         Else
-            OCumScript main = _OCumMain()
-            If main && main.OCumSpell
-                main.OCumSpell.Cast(wearer)
+            String wash = _WashReason(a)
+            If wash == "rain" || wash == "snow"
+                ; S365 G2: one wet tick may be a doorway or a roof edge -- wait for a second one in a row.
+                Int wet = StorageUtil.GetIntValue(a, "DeD_Cum_WetTicks", 0) + 1
+                StorageUtil.SetIntValue(a, "DeD_Cum_WetTicks", wet)
+                If wet < 2
+                    Debug.Trace("[SNBaka] cum: " + a.GetDisplayName() + " in the " + wash + " (tick " + wet + " of 2) (S365 G2)")
+                    wash = ""
+                EndIf
+            Else
+                StorageUtil.UnsetIntValue(a, "DeD_Cum_WetTicks")
+            EndIf
+            If wash != ""
+                _ClearActor(a, wash)
+            ElseIf pc >= _ExpiresOf(a)
+                _ClearActor(a, "timer ran out")
+            Else
+                _Maintain(a)
+                _AdvanceWindow(a, pc)
             EndIf
         EndIf
+    EndWhile
+    If StorageUtil.FormListCount(None, "SNBaka.CumMarked") == 0
+        DeDService.SetStateBool(None, "cum.any", False)
+        StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
+        Return
     EndIf
-    ; REV-132b: windowing advance (cum-prompt-spec.md §3.1): ~1 min open per
-    ; ~10 min of marked time (the 0171 SADirt_PromptShow precedent). Tick
-    ; logic: inside the open window -> show=1; window closed -> show=0 and arm
-    ; the next open at +9 min; next-open due -> reopen for 60s. Every
-    ; application REOPENS immediately (_WriteCumState) so state updates land.
-    Float winNow = Utility.GetCurrentRealTime()
-    Float winShowUntil = StorageUtil.GetFloatValue(wearer, "DeD_Cum_PromptShowUntil", 0.0)
-    Float winNextOpen = StorageUtil.GetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT", 0.0)
-    If winNow < winShowUntil
-        StorageUtil.SetIntValue(wearer, "DeD_Cum_PromptShow", 1)
-    ElseIf winNextOpen > 0.0 && winNow >= winNextOpen
-        StorageUtil.SetFloatValue(wearer, "DeD_Cum_PromptShowUntil", winNow + 60.0)
-        StorageUtil.SetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT", 0.0)
-        StorageUtil.SetIntValue(wearer, "DeD_Cum_PromptShow", 1)
-    Else
-        If winNextOpen == 0.0
-            StorageUtil.SetFloatValue(wearer, "DeD_Cum_PromptNextOpenRT", winNow + 540.0)
-        EndIf
-        StorageUtil.SetIntValue(wearer, "DeD_Cum_PromptShow", 0)
-    EndIf
-    ; REV-134a THE RESTORE (2026-10-20, the regression's fix): the ambient
-    ; RegisterEvent call is RESTORED as the ONLY emission. The REV-133c
-    ; conservative ruling's dependency read was INVERTED -- the
-    ; misdiagnosis, on record, caught by the user's dogfood: the
-    ; RegisterEvent call IS load-bearing (the trigger-engine's native bus
-    ; entry, SkyrimNetApi.psc -- RegisterEvent(eventType, content,
-    ; originatorActor, targetActor)), and the emitter-less yaml does NOT
-    ; fire (REV-133b's own evidence; the orphan question answered by
-    ; regression, not by SN-team follow-up). The restored shape is the
-    ; design of record: P2 class -- trigger-bus semantics (waits its turn,
-    ; merges, budget-counted; the Conversation_System doc's emission-class
-    ; table) -- with NO DirectNarration machinery anywhere in the ambient
-    ; chain (stays dead). The yaml (sdb_cum_ambient.yaml) is inert by this
-    ; same evidence -- RETAINED verbatim as inert documentation (its
-    ; response.content = the approved cue-guidance text; non-role recorded
-    ; in cum-effects.md REV-134a + PROJECT_STATE §148).
-    ; Ambient cue (unchanged REV-117 behavior): sender=None -> subjectless;
-    ; the narrator applies it to whoever the moment fits.
+    Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
     Actor narrTarget = akSender as Actor
-    ; REV-133 (Task 3.1, cum-prompt-spec.md s9): the ambient cue is
-    ; PRE-SHAPED per-fire in Papyrus from the phrase pieces -- wearer-naming,
-    ; freshness-banded (<600 fresh / <3600 dried / else faded -- the 0175 band
-    ; matrix of record), location-aware (the accumulated set, plain-English
-    ; join) -- ALL PLAIN TEXT, zero template syntax, so it cannot inherit the
-    ; beta-28 response-content render failure class (the .cpp:372 receipts).
-    ; Wording posture: the "Nearby characters notice that ..." prefix is
-    ; register entry 19's ruled wording of record (kept verbatim); the
-    ; name/freshness/location insertions are STRATEGIST DRAFT and ride the
-    ; entry-26 batch (the user rules the phrase family once). The subjectless
-    ; base (entry 19 verbatim, "someone is covered in cum ...") remains the
-    ; no-wearer / no-pieces fallback -- the ruled text is always reachable.
+    ; REV-133 pre-shaped ambient cue (entry 19 prefix + entry-26 pieces), REV-134a: RegisterEvent is the only
+    ; emission (P2 trigger-bus class).
     String desc = _AmbientDesc(wearer)
-    akHost._Log("[SNBaka] sdb_cum_ambient_due: ambient cue fired (sender=" + akSender + "; maintenance pass done, src=" + src + "; emission restored REV-134a)")
+    akHost._Log("[SNBaka] sdb_cum_ambient_due: ambient cue fired (sender=" + akSender + "; " + StorageUtil.FormListCount(None, "SNBaka.CumMarked") + " tracked; S365 leg 2)")
     SkyrimNetApi.RegisterEvent("sdb_cum_ambient", desc, narrTarget, None)
-    ; REV-134f (user-ruled dogfood 2026-10-21): Follow-up Prompt -- the direct
-    ; narration is now a SEPARATE, MCM-gated surface. The narration yaml
-    ; (sdb_cum_ambient_narr.yaml, register entry-22 ruled text verbatim) matches
-    ; the sdb_cum_ambient_narr event type ONLY, so the cue (mandatory, above)
-    ; and the narration (optional, Cum Effects MCM "Follow-up Prompt") are
-    ; fully separable. Default OFF = cue-only, per the REV-134d anatomy
-    ; verdict; the stale overwrite-overlay sdb_cum_ambient.yaml that kept
-    ; narrating un-gated after that verdict was the live leg of this fix
-    ; (deleted from the modlist overlay this rev). The follow-up event's own
-    ; desc is a plain marker (the rendered text lives in the yaml).
+    ; REV-134f: the MCM-gated follow-up narration (separate event type; plain marker desc).
     If akHost.bCumFollowUpNarration
         akHost._Log("[SNBaka] sdb_cum_ambient_due: follow-up prompt ON -- narration event fired (REV-134f)")
         SkyrimNetApi.RegisterEvent("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", narrTarget, None)
@@ -1180,7 +1137,7 @@ String Function _AmbientDesc(Actor wearer) Global
     ; Freshness band (the 0175 matrix of record; applied_rt==0 = not-yet-set ->
     ; fresh band, the s9 null contract's never-null default).
     Float appliedRT = DeDService.GetStateFloat(wearer, "cum.last_applied_rt", 0.0)
-    Int fresh = (Utility.GetCurrentRealTime() - appliedRT) as Int
+    Int fresh = (_PlayClock() - appliedRT) as Int    ; S365 leg 2: play clock
     If fresh < 0
         fresh = 0
     EndIf
@@ -1210,26 +1167,793 @@ String Function _AmbientDesc(Actor wearer) Global
     Return desc
 EndFunction
 
-; ---- REV-129: get_ded_cum DECORATOR (module-owned; REV-128 1.1(a) as-built) ----
-; Returns the WEARER-OF-RECORD cum facts as JSON for trigger response
-; templates. Wearer-keyed: resolves the wearer regardless of the passed
-; actor (the state layer carries a singular wearer), with "self" carrying
-; the direction bit. Unmarked or expired world: {"present": false}.
-; Consumers of record: the tick's RegisterEvent("sdb_cum_ambient") emission
-; (RESTORED REV-134a -- the only fire source; P2 trigger-bus class) and the
-; staged prompt fragments (0175/0520)
-; (wearer-naming + freshness class; the documented originator_uuid arg).
-; sdb_cum_ambient.yaml: INERT by the REV-134a regression evidence (an
-; emitter-less yaml does not fire) -- retained verbatim as inert
-; documentation only.
+; ==================================================================
+; S365 LEG 2 (audit C1-C11, rulings of record: docs/specs/module-audit-s365.md section 7)
+; ==================================================================
+; Per-actor tracking: SNBaka.CumMarked (None-keyed form list, recency order, cap 8 -- the oldest is cleared when
+; a 9th is marked). SNBaka.CumWearer stays the most recent marked actor (the ambient cue + panel default).
+; The ambient rule's predicate is the non-actor-keyed Bool cum.any (TRUE while the list is non-empty), so stale
+; per-actor cum.present rows from older saves can no longer hold the rule on. The rule is re-armed on EVERY
+; application (failsafe = lifetime + 2 cadences after the LAST one), so a fresh application always gets its
+; full timer (C2). cum.last_applied_rt / cum.expires_rt now hold PLAY-CLOCK seconds (names kept for the cosave).
+; Sentinels are unconditional Debug.Trace lines tagged (S365 leg 2).
+
+Float Function _PlayClock() Global
+    ; S365 R4: read-only (base + this session's real time since the last advance)
+    Float now = Utility.GetCurrentRealTime()
+    Float lastRT = StorageUtil.GetFloatValue(None, "DeD.PlayClockRT", -1.0)
+    Float base = StorageUtil.GetFloatValue(None, "DeD.PlayClock", 0.0)
+    If lastRT >= 0.0 && now > lastRT
+        Return base + (now - lastRT)
+    EndIf
+    Return base
+EndFunction
+
+; S365 R4: the only writer (the tick + each application), so the saved base is never more than one cadence old.
+Float Function _AdvancePlayClock() Global
+    Float pc = _PlayClock()
+    StorageUtil.SetFloatValue(None, "DeD.PlayClock", pc)
+    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", Utility.GetCurrentRealTime())
+    Return pc
+EndFunction
+
+; Load-time: the real-time clock restarted (or a different save loaded) -- credit nothing for the gap.
+Function RebasePlayClock() Global
+    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", Utility.GetCurrentRealTime())
+EndFunction
+
+Float Function _CumCadence() Global
+    Return StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0)
+EndFunction
+
+; The one arm site for the ambient rule (ArmStateLayer, every application, the MCM / panel sliders).
+Function RearmAmbientRule() Global
+    If !DeD_ServicePresent()
+        Return
+    EndIf
+    DeDService.RemoveTimerRule("cum", "ambient")
+    DeDService.AddTimerRule("cum", "ambient", _CumCadence(), 1, None, "cum.any", _CumLifetimeSec() + 2.0 * _CumCadence(), "sdb_cum_ambient_due")
+EndFunction
+
+Bool Function _IsTracked(Actor a) Global
+    Return a && StorageUtil.FormListFind(None, "SNBaka.CumMarked", a) >= 0
+EndFunction
+
+Bool Function _IsMarked(Actor a) Global
+    Return _IsTracked(a) && DeDService.GetStateBool(a, "cum.present", False)
+EndFunction
+
+Function _Track(Actor a) Global
+    StorageUtil.FormListRemove(None, "SNBaka.CumMarked", a, True)
+    StorageUtil.FormListAdd(None, "SNBaka.CumMarked", a, False)
+    Int guard = 0
+    While StorageUtil.FormListCount(None, "SNBaka.CumMarked") > 8 && guard < 16
+        Actor old = StorageUtil.FormListGet(None, "SNBaka.CumMarked", 0) as Actor
+        If old && old != a
+            _ClearActor(old, "evicted (a ninth actor was marked)")
+        Else
+            StorageUtil.FormListRemoveAt(None, "SNBaka.CumMarked", 0)
+        EndIf
+        guard += 1
+    EndWhile
+    DeDService.SetStateBool(None, "cum.any", True)
+EndFunction
+
+; One actor's full clear: both visual lanes, the state rows, the prompt-window keys, the location list, the
+; tracking entry; the wearer pointer moves to the next most recent actor.
+Function _ClearActor(Actor a, String asReason) Global
+    If !a
+        Return
+    EndIf
+    _ClearCumVisual(a)
+    DeDService.ClearActorState(a, "cum")
+    StorageUtil.UnsetIntValue(a, "DeD_Cum_PromptShow")
+    StorageUtil.UnsetFloatValue(a, "DeD_Cum_PromptShowUntil")
+    StorageUtil.UnsetFloatValue(a, "DeD_Cum_PromptNextOpenRT")
+    StorageUtil.StringListClear(a, "DeD_Cum_Locations")
+    StorageUtil.FormListRemove(None, "SNBaka.CumMarked", a, True)
+    Int n = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
+    If StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) == (a as Form)
+        If n > 0
+            StorageUtil.SetFormValue(None, "SNBaka.CumWearer", StorageUtil.FormListGet(None, "SNBaka.CumMarked", n - 1))
+        Else
+            StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
+        EndIf
+    EndIf
+    If n == 0
+        DeDService.SetStateBool(None, "cum.any", False)
+    EndIf
+    Debug.Trace("[SNBaka] cum cleared: " + a.GetDisplayName() + " -- " + asReason + " (visual + state; " + n + " still tracked) (S365 leg 2)")
+EndFunction
+
+Function _ClearAll(String asReason) Global
+    Int i = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
+    While i > 0
+        i -= 1
+        Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", i) as Actor
+        If a
+            _ClearActor(a, asReason)
+        Else
+            StorageUtil.FormListRemoveAt(None, "SNBaka.CumMarked", i)
+        EndIf
+    EndWhile
+    StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
+    If DeD_ServicePresent()
+        DeDService.SetStateBool(None, "cum.any", False)
+    EndIf
+EndFunction
+
+; Upgrade path (once): a save from before leg 2 has a single wearer pointer and real-time stamps.
+Function _AdoptLegacyWearer() Global
+    If StorageUtil.GetIntValue(None, "SNBaka.CumS365Adopted", 0) == 1
+        Return
+    EndIf
+    StorageUtil.SetIntValue(None, "SNBaka.CumS365Adopted", 1)
+    Actor w = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
+    If w && !w.IsDead() && DeDService.GetStateBool(w, "cum.present", False) && !_IsTracked(w)
+        Float pc = _PlayClock()
+        DeDService.SetStateFloat(w, "cum.last_applied_rt", pc)
+        DeDService.SetStateFloat(w, "cum.expires_rt", pc + _CumLifetimeSec())
+        _Track(w)
+        Debug.Trace("[SNBaka] cum S365 upgrade: legacy wearer " + w.GetDisplayName() + " adopted into per-actor tracking (S365 leg 2)")
+    EndIf
+EndFunction
+
+; ---- removal: water and weather ----
+; Swimming anywhere; rain or snow (weather classification 2 / 3) on a loaded actor in an exterior cell. S365 G2:
+; under a roof outdoors (DeDService.IsUnderRoof, a ray up from the head) stays dry (ruling R2: rain + snow,
+; exterior only -- the SLACS rule).
+String Function _WashReason(Actor a) Global
+    If !a
+        Return ""
+    EndIf
+    If a.IsSwimming()
+        Return "swimming"
+    EndIf
+    If a.Is3DLoaded() && !a.IsInInterior() && a.GetSitState() == 0    ; S365 G2: seated = assumed sheltered
+        Weather w = Weather.GetCurrentWeather()
+        If w
+            Int c = w.GetClassification()
+            If (c == 2 || c == 3) && DeDService.IsUnderRoof(a)    ; S365 G2: sheltered
+                Return ""
+            EndIf
+            If c == 2
+                Return "rain"
+            ElseIf c == 3
+                Return "snow"
+            EndIf
+        EndIf
+    EndIf
+    Return ""
+EndFunction
+
+; ---- C1: hold the SexLab P+ decal for DeD's whole timer ----
+; P+ (sslActorCumEffect.OnUpdate) removes each applied cum type once (GetCurrentGameRealTime - its
+; SexLabLastAppliedTime<type> stamp) > fCumTimer (default 120 s). Refreshing the stamps on every tick keeps it on
+; without re-applying (a re-AddCum would escalate the texture tier). Limit: a fCumTimer shorter than the tick
+; cadence used to let P+ remove it between ticks; S365 G1: the stamp is written into the FUTURE (now + DeD's remaining
+; time), so P+ only removes it fCumTimer after DeD's own expiry -- and DeD clears first.
+Function _HoldSexLabDecal(Actor a) Global
+    If !a || !SkyrimNet_BakaSL.Installed() || SkyrimNet_BakaSL._PplusDetected() != 1
+        Return
+    EndIf
+    Int n = StorageUtil.IntListCount(a, "SexLabAppliedTextureList")
+    If n <= 0
+        Return
+    EndIf
+    Float remain = _ExpiresOf(a) - _PlayClock()
+    If remain < 0.0
+        remain = 0.0
+    EndIf
+    Float t = SexLabUtil.GetCurrentGameRealTime() + remain    ; S365 G1
+    Int i = 0
+    While i < n
+        StorageUtil.SetFloatValue(a, "SexLabLastAppliedTime" + StorageUtil.IntListGet(a, "SexLabAppliedTextureList", i), t)
+        i += 1
+    EndWhile
+EndFunction
+
+; ---- SLACS (SLACS_2_Plus_SCO): its own overlays, its own ModEvents ----
+Bool Function _SLACSPresent() Global
+    Return Game.IsPluginInstalled("SLACS_2_Plus_SCO.esp")
+EndFunction
+
+; SLACS_Main registers Sexlab_AddCum -> AddCum(Form, Bool vaginal, oral, anal, breast, hand, foot, Actor source).
+Function _SLACSAddCum(Actor a, Bool abVag, Bool abOral, Bool abAnal, Bool abBreast, Bool abHand, Bool abFoot) Global
+    If !a || !_SLACSPresent()
+        Return
+    EndIf
+    Int h = ModEvent.Create("Sexlab_AddCum")
+    If h
+        ModEvent.PushForm(h, a)
+        ModEvent.PushBool(h, abVag)
+        ModEvent.PushBool(h, abOral)
+        ModEvent.PushBool(h, abAnal)
+        ModEvent.PushBool(h, abBreast)
+        ModEvent.PushBool(h, abHand)
+        ModEvent.PushBool(h, abFoot)
+        ModEvent.PushForm(h, None)
+        ModEvent.Send(h)
+    EndIf
+EndFunction
+
+; Redraw SLACS's overlays for the locations DeD still tracks (after SLACS's own timer cleared them).
+Function _SLACSRedraw(Actor a) Global
+    Bool v = StorageUtil.StringListFind(a, "DeD_Cum_Locations", "vagina") >= 0
+    Bool o = StorageUtil.StringListFind(a, "DeD_Cum_Locations", "mouth") >= 0 || StorageUtil.StringListFind(a, "DeD_Cum_Locations", "throat") >= 0 || StorageUtil.StringListFind(a, "DeD_Cum_Locations", "face") >= 0
+    Bool an = StorageUtil.StringListFind(a, "DeD_Cum_Locations", "rectum") >= 0
+    Bool b = StorageUtil.StringListFind(a, "DeD_Cum_Locations", "chest") >= 0
+    Bool hd = StorageUtil.StringListFind(a, "DeD_Cum_Locations", "hands") >= 0
+    Bool f = StorageUtil.StringListFind(a, "DeD_Cum_Locations", "feet") >= 0
+    If v || o || an || b || hd || f
+        StorageUtil.SetFloatValue(a, "DeD_Cum_RedrawRT", Utility.GetCurrentRealTime())
+        _SLACSAddCum(a, v, o, an, b, hd, f)
+        Debug.Trace("[SNBaka] cum SLACS redraw: " + a.GetDisplayName() + " (SLACS timer ran out, DeD timer still running) (S365 leg 2)")
+    EndIf
+EndFunction
+
+; Echo guards (both read real time within one session only; a negative delta = a stale stamp = no guard).
+Bool Function _RecentRT(Actor a, String asKey, Float afWindow) Global
+    Float d = Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(a, asKey, -9999.0)
+    Return d >= 0.0 && d < afWindow
+EndFunction
+
+; ---- C8: other mods' clears ----
+; P+ SexLabClearCum(Form actor, Int type): its timer, its swim clean, SkyrimNet-SexLab's clean action, any
+; ClearCum caller. Reconcile after the sender settles (SkyrimNet-SexLab clears everything, then re-adds the
+; places left) instead of mirroring events one by one.
+Function HandleSexLabClearCum(SkyrimNet_BakaIntegration akHost, Form akActor, Int aiType) Global
+    Actor a = akActor as Actor
+    If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled || !_IsTracked(a)
+        Return
+    EndIf
+    If _RecentRT(a, "DeD_Cum_SelfClearRT", 3.0) || _RecentRT(a, "DeD_Cum_RedrawRT", 3.0)
+        Return    ; our own clear / redraw echo
+    EndIf
+    If StorageUtil.GetIntValue(a, "DeD_Cum_ReconcilePending", 0) == 1
+        Return
+    EndIf
+    StorageUtil.SetIntValue(a, "DeD_Cum_ReconcilePending", 1)
+    Utility.Wait(1.5)
+    StorageUtil.UnsetIntValue(a, "DeD_Cum_ReconcilePending")
+    If !_IsTracked(a)
+        Return
+    EndIf
+    String wash = _WashReason(a)
+    If wash != ""
+        _ClearActor(a, wash + " (SexLab cleaned it)")
+        Return
+    EndIf
+    If StorageUtil.IntListCount(a, "SexLabAppliedTextureList") <= 0
+        _ClearActor(a, "cleaned off by another mod (SexLab clear, type " + aiType + ")")
+        Return
+    EndIf
+    Bool hasV = StorageUtil.IntListFind(a, "SexLabAppliedTextureList", 0) >= 0
+    Bool hasA = StorageUtil.IntListFind(a, "SexLabAppliedTextureList", 1) >= 0
+    Bool hasO = StorageUtil.IntListFind(a, "SexLabAppliedTextureList", 2) >= 0
+    Int i = StorageUtil.StringListCount(a, "DeD_Cum_Locations")
+    Int dropped = 0
+    While i > 0
+        i -= 1
+        String loc = StorageUtil.StringListGet(a, "DeD_Cum_Locations", i)
+        If (loc == "vagina" && !hasV) || (loc == "rectum" && !hasA) || ((loc == "mouth" || loc == "throat") && !hasO)
+            StorageUtil.StringListRemoveAt(a, "DeD_Cum_Locations", i)
+            dropped += 1
+        EndIf
+    EndWhile
+    Debug.Trace("[SNBaka] cum reconcile: " + a.GetDisplayName() + " SexLab clear -- " + dropped + " place(s) dropped, SexLab still shows V=" + hasV + " A=" + hasA + " O=" + hasO + " (S365 leg 2)")
+EndFunction
+
+; SLACS Sexlab_ClearCum(Form actor): its timer, rain or swim clean (SLACS_CumEffectHandler.OnUpdate).
+Function HandleSLACSClearCum(SkyrimNet_BakaIntegration akHost, Form akActor) Global
+    Actor a = akActor as Actor
+    If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled || !_IsTracked(a)
+        Return
+    EndIf
+    If _RecentRT(a, "DeD_Cum_SelfClearRT", 3.0)
+        Return    ; our own clear's echo
+    EndIf
+    Utility.Wait(0.5)
+    If !_IsTracked(a)
+        Return
+    EndIf
+    String wash = _WashReason(a)
+    If wash != ""
+        _ClearActor(a, wash + " (SLACS cleaned it)")
+        Return
+    EndIf
+    _SLACSRedraw(a)    ; SLACS's own timer: ours still runs (ruling R1)
+EndFunction
+
+; Bathing in Skyrim (BiS_WashActorFinish / BiS_CleanActorDirt) and Dirt and Blood (DnB_CleanActorDirt).
+Function HandleBathWash(SkyrimNet_BakaIntegration akHost, Form akActor, String asSource) Global
+    Actor a = akActor as Actor
+    If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled || !_IsTracked(a)
+        Return
+    EndIf
+    _ClearActor(a, "bathed (" + asSource + ")")
+EndFunction
+
+; ---- C11: the cloth ----
+; DeD_CumCloths.json (SKSE\Plugins\StorageUtilData, PapyrusUtil JSON): stringList "cloths" of "Plugin|0xFormID".
+; Defaults when the file is missing or empty: the vanilla Linen Wrap (Skyrim.esm 0x034CD6) and Bathing in
+; Skyrim's Wash Rag (mzinWashRag, Bathing in Skyrim.esp 0x00004C).
+Int Function _HexToInt(String s) Global
+    String digits = "0123456789abcdef"
+    Int n = StringUtil.GetLength(s)
+    Int i = 0
+    If n > 1 && (StringUtil.Substring(s, 0, 2) == "0x")
+        i = 2
+    EndIf
+    Int v = 0
+    While i < n
+        Int d = StringUtil.Find(digits, StringUtil.GetNthChar(s, i))
+        If d < 0
+            Return v
+        EndIf
+        v = v * 16 + (d % 16)
+        i += 1
+    EndWhile
+    Return v
+EndFunction
+
+Form Function _ClothFrom(String asPlugin, Int aiFormID) Global
+    If asPlugin == "" || !Game.IsPluginInstalled(asPlugin)
+        Return None
+    EndIf
+    Return Game.GetFormFromFile(aiFormID, asPlugin)
+EndFunction
+
+Form Function _FindCloth(Actor akHolder) Global
+    If !akHolder
+        Return None
+    EndIf
+    Int n = JsonUtil.StringListCount("DeD_CumCloths.json", "cloths")
+    Int i = 0
+    While i < n
+        String[] p = PapyrusUtil.StringSplit(JsonUtil.StringListGet("DeD_CumCloths.json", "cloths", i), "|")
+        If p.Length == 2
+            Form f = _ClothFrom(_CTrim(p[0]), _HexToInt(_CTrim(p[1])))
+            If f && akHolder.GetItemCount(f) > 0
+                Return f
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    If n <= 0
+        Form lw = _ClothFrom("Skyrim.esm", 0x034CD6)
+        If lw && akHolder.GetItemCount(lw) > 0
+            Return lw
+        EndIf
+        Form wr = _ClothFrom("Bathing in Skyrim.esp", 0x00004C)
+        If wr && akHolder.GetItemCount(wr) > 0
+            Return wr
+        EndIf
+    EndIf
+    Return None
+EndFunction
+
+String Function _CTrim(String s) Global
+    Int n = StringUtil.GetLength(s)
+    Int a = 0
+    While a < n && _IsBlank(StringUtil.GetNthChar(s, a))
+        a += 1
+    EndWhile
+    Int b = n
+    While b > a && _IsBlank(StringUtil.GetNthChar(s, b - 1))
+        b -= 1
+    EndWhile
+    If b <= a
+        Return ""
+    EndIf
+    Return StringUtil.Substring(s, a, b - a)
+EndFunction
+
+Bool Function _IsBlank(String c) Global
+    Return c == " " || c == "\t" || c == "\n" || c == StringUtil.AsChar(13)
+EndFunction
+
+; SkyrimNet-SexLab sync (ruling R4): their record ends with ours. Their places: mouth / pussy / ass / all.
+Function _SyncSNSexLab(Actor a, String asPart) Global
+    If !a || !Game.IsPluginInstalled("SkyrimNet_SexLab.esp")
+        Return
+    EndIf
+    String sn = ""
+    If asPart == "all"
+        sn = "all"
+    ElseIf asPart == "vagina"
+        sn = "pussy"
+    ElseIf asPart == "rectum" || asPart == "butt"
+        sn = "ass"
+    ElseIf asPart == "mouth" || asPart == "throat"
+        sn = "mouth"
+    EndIf
+    If sn == ""
+        Return
+    EndIf
+    If SkyrimNet_SexLab_Decorators.CumParts(a) == ""
+        Return
+    EndIf
+    String left = SkyrimNet_SexLab_Decorators.CumClear(a, sn)
+    Debug.Trace("[SNBaka] cum wipe: SkyrimNet-SexLab record cleared (" + sn + ") for " + a.GetDisplayName() + ", their places left: '" + left + "' (S365 leg 2)")
+EndFunction
+
+String Function _WipeStyle(Actor akWiper, Actor akTarget, String asStyle) Global
+    String s = _CTrim(asStyle)
+    If s == "roughly" || s == "normally" || s == "gently"
+        Return s
+    EndIf
+    If akWiper != akTarget && akWiper.IsHostileToActor(akTarget)
+        Return "roughly"
+    EndIf
+    Return "gently"
+EndFunction
+
+; The one wipe routine (the panel tile and the NPC action). Returns "" on success, else the refusal reason.
+; asPart: "all" or one marked location (SkyrimNet-SexLab words pussy / ass accepted); unknown -> "all".
+String Function WipeCum(Actor akWiper, Actor akTarget, String asPart, String asStyle) Global
+    If !akWiper || !akTarget
+        Return "no one to wipe"
+    EndIf
+    If !_IsMarked(akTarget)
+        Debug.Trace("[SNBaka] cum wipe REFUSED: " + akTarget.GetDisplayName() + " has no cum on them (S365 leg 2)")
+        Return "there is no cum to wipe off"
+    EndIf
+    Form cloth = _FindCloth(akWiper)
+    If !cloth
+        Debug.Trace("[SNBaka] cum wipe REFUSED: " + akWiper.GetDisplayName() + " carries no cloth (S365 leg 2)")
+        Return "needs a Linen Wrap or a wash rag"
+    EndIf
+    String part = _CTrim(asPart)
+    If part == "pussy"
+        part = "vagina"
+    ElseIf part == "ass"
+        part = "rectum"
+    EndIf
+    If part == "" || (part != "all" && StorageUtil.StringListFind(akTarget, "DeD_Cum_Locations", part) < 0)
+        part = "all"
+    EndIf
+    If akWiper != akTarget && akWiper != Game.GetPlayer() && akWiper.GetDistance(akTarget) > 150.0
+        akWiper.PathToReference(akTarget, 0.6)    ; S365 R10 (latent: returns on arrival or failure)
+        If akWiper.GetDistance(akTarget) > 250.0
+            Debug.Trace("[SNBaka] cum wipe REFUSED: " + akWiper.GetDisplayName() + " could not reach " + akTarget.GetDisplayName() + " (S365 R10)")
+            Return "could not reach " + akTarget.GetDisplayName()
+        EndIf
+    EndIf
+    akWiper.RemoveItem(cloth, 1, True)
+    String style = _WipeStyle(akWiper, akTarget, asStyle)
+    _PlayWipeAnim(akWiper, akTarget)    ; S365 W1 (the decal clears mid-motion)
+    String where = "body"
+    If part != "all"
+        where = _LocationNoun(part)
+        If where == ""
+            where = part
+        EndIf
+        StorageUtil.StringListRemove(akTarget, "DeD_Cum_Locations", part, True)
+    EndIf
+    If part == "all" || StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations") == 0
+        _ClearActor(akTarget, "wiped off with a " + cloth.GetName() + " by " + akWiper.GetDisplayName())
+    Else
+        ; Neither OCum nor SexLab can clear one place: clear the visual, then redraw what is left.
+        _ClearCumVisual(akTarget)
+        SkyrimNet_BakaIntegration host = StorageUtil.GetFormValue(None, "SNBaka.Cum.Host", None) as SkyrimNet_BakaIntegration
+        String lane = DeDService.GetStateString(akTarget, "cum.last_source", "")
+        If host
+            lane = _SelectedDecalLane(host, lane)
+        EndIf
+        StorageUtil.SetFloatValue(akTarget, "DeD_Cum_RedrawRT", Utility.GetCurrentRealTime())
+        Int i = 0
+        Int n = StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations")
+        Bool slacsLane = lane == "slacs" && _SLACSPresent()
+        While i < n
+            String rl = StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", i)
+            If !(slacsLane && (rl == "chest" || rl == "hands" || rl == "feet"))
+                _ApplyCumVisual(akTarget, rl, lane)
+            EndIf
+            i += 1
+        EndWhile
+        If slacsLane
+            _SLACSRedraw(akTarget)    ; S365 R8
+        EndIf
+        DeDService.SetStateString(akTarget, "cum.last_location", StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", n - 1))
+        Debug.Trace("[SNBaka] cum wipe: " + akTarget.GetDisplayName() + " " + part + " wiped, " + n + " place(s) redrawn via lane " + lane + " (S365 leg 2)")
+    EndIf
+    _SyncSNSexLab(akTarget, part)
+    ; Narration (register entry 95, DRAFT -- penned in testing).
+    String desc
+    If akWiper == akTarget
+        desc = akWiper.GetDisplayName() + " " + style + " wipes the cum from their own " + where + " with a " + cloth.GetName() + "."
+    Else
+        desc = akWiper.GetDisplayName() + " " + style + " wipes the cum from " + akTarget.GetDisplayName() + "'s " + where + " with a " + cloth.GetName() + "."
+    EndIf
+    Actor listener = akTarget
+    If listener == akWiper
+        listener = None
+    EndIf
+    SkyrimNetApi.RegisterEvent("sdb_cum_wiped", desc, akWiper, listener)
+    _EndWipeAnim(akWiper)
+    Debug.Trace("[SNBaka] cum wipe DONE: " + akWiper.GetDisplayName() + " -> " + akTarget.GetDisplayName() + " part=" + part + " style=" + style + " cloth=" + cloth.GetName() + " (S365 leg 2)")
+    Return ""
+EndFunction
+
+; NPC action eligibility (WipeCum.yaml, via SkyrimNet_BakaIntegration.WipeCum_IsEligible): the speaker carries a
+; cloth and either they or the nearby player is marked. Cheap tests first.
+Bool Function NpcCanWipe(Actor akNpc) Global
+    Actor p = Game.GetPlayer()
+    If !akNpc || akNpc == p || akNpc.IsDead() || akNpc.IsInCombat()
+        Return False
+    EndIf
+    Bool selfMarked = _IsMarked(akNpc)
+    Bool playerNear = _IsMarked(p) && akNpc.GetParentCell() == p.GetParentCell() && akNpc.GetDistance(p) < 1500.0
+    If !selfMarked && !playerNear
+        Return False
+    EndIf
+    Return _FindCloth(akNpc) != None
+EndFunction
+
+; Redraw echo: our own OCum redraw re-emits ocum_applied_cum -- never re-written as a new application.
+Bool Function _InRedraw(Actor a, String asArea) Global
+    Return a && _RecentRT(a, "DeD_Cum_RedrawRT." + asArea, 3.0)
+EndFunction
+
+; The per-actor maintenance pass: OCum's own cleanup timer refresh (REV-122) + the SexLab P+ hold (C1).
+Function _Maintain(Actor a) Global
+    String src = DeDService.GetStateString(a, "cum.last_source", "")
+    If (src == "ocum" || StorageUtil.GetIntValue(a, "DeD_Cum_OCumDrawn", 0) == 1) && Installed()    ; S365 R7
+        OCumMaleScript male = _OCumMale()
+        If male && male.OCumSpell
+            male.OCumSpell.Cast(a)
+        Else
+            OCumScript main = _OCumMain()
+            If main && main.OCumSpell
+                main.OCumSpell.Cast(a)
+            EndIf
+        EndIf
+    EndIf
+    _HoldSexLabDecal(a)
+EndFunction
+
+; REV-132b bio-fragment windowing (~1 min open per ~10 min of marked time), per actor, on the play clock.
+Function _AdvanceWindow(Actor a, Float afPC) Global
+    Float showUntil = StorageUtil.GetFloatValue(a, "DeD_Cum_PromptShowUntil", 0.0)
+    Float nextOpen = StorageUtil.GetFloatValue(a, "DeD_Cum_PromptNextOpenRT", 0.0)
+    If afPC < showUntil
+        StorageUtil.SetIntValue(a, "DeD_Cum_PromptShow", 1)
+    ElseIf nextOpen > 0.0 && afPC >= nextOpen
+        StorageUtil.SetFloatValue(a, "DeD_Cum_PromptShowUntil", afPC + 60.0)
+        StorageUtil.SetFloatValue(a, "DeD_Cum_PromptNextOpenRT", 0.0)
+        StorageUtil.SetIntValue(a, "DeD_Cum_PromptShow", 1)
+    Else
+        If nextOpen == 0.0
+            StorageUtil.SetFloatValue(a, "DeD_Cum_PromptNextOpenRT", afPC + 540.0)
+        EndIf
+        StorageUtil.SetIntValue(a, "DeD_Cum_PromptShow", 0)
+    EndIf
+EndFunction
+
+; The marked actor nearest akObserver in their cell (akObserver themself when marked); None when nobody.
+Actor Function _NearestMarked(Actor akObserver) Global
+    If !akObserver
+        Return None
+    EndIf
+    If _IsMarked(akObserver)
+        Return akObserver
+    EndIf
+    Cell c = akObserver.GetParentCell()
+    If !c
+        Return None
+    EndIf
+    Actor best = None
+    Float bestD = -1.0
+    Int i = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
+    While i > 0
+        i -= 1
+        Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", i) as Actor
+        If a && a != akObserver && !a.IsDead() && a.GetParentCell() == c && DeDService.GetStateBool(a, "cum.present", False)
+            Float d = a.GetDistance(akObserver)
+            If bestD < 0.0 || d < bestD
+                best = a
+                bestD = d
+            EndIf
+        EndIf
+    EndWhile
+    Return best
+EndFunction
+
+; ==================================================================
+; S365 pending P1 (G3 / G4 / W1 / the P+ AddCum re-hold)
+; ==================================================================
+
+; G3: does this actor have a schlong? Male base sex; OStim's in-scene OStimSchlongifiedFaction (OStim.esp 0x000E9C,
+; "supports both SoS and TNG"); OStim's HasSchlong; P+'s effective gender (GenderFaction override == male).
+Bool Function _HasSchlong(Actor a) Global
+    If !a
+        Return False
+    EndIf
+    If SkyrimNet_BakaIntegration._SexOf(a) == 0
+        Return True
+    EndIf
+    If Game.IsPluginInstalled("OStim.esp")
+        Faction sf = Game.GetFormFromFile(0x000E9C, "OStim.esp") as Faction
+        If sf && a.IsInFaction(sf)
+            Return True
+        EndIf
+        If OActorUtil.HasSchlong(a)
+            Return True
+        EndIf
+    EndIf
+    If SkyrimNet_BakaSL.Installed() && SkyrimNet_BakaSL._PplusDetected() == 1
+        SexLabFramework sl = SkyrimNet_BakaSL._SL()
+        If sl && sl.GetGender(a) == 0
+            Return True
+        EndIf
+    EndIf
+    Return False
+EndFunction
+
+; R9: DeD place literal -> OCum's own ApplyCum area literal (OCumMaleScript.ApplyCum dispatch).
+String Function _OCumArea(String asLocation) Global
+    If asLocation == "pussy" || asLocation == "vulva"
+        Return "vagina"
+    ElseIf asLocation == "ass" || asLocation == "anal"
+        Return "rectum"
+    ElseIf asLocation == "back"
+        Return "butt"
+    ElseIf asLocation == "neck"
+        Return "chest"
+    EndIf
+    Return asLocation
+EndFunction
+
+; R1: unique-append a place to the actor's location list (recency order, cap 6 -- the _WriteCumState rule).
+Function _AddLocation(Actor a, String asLocation) Global
+    If !a || asLocation == ""
+        Return
+    EndIf
+    If StorageUtil.StringListFind(a, "DeD_Cum_Locations", asLocation) >= 0
+        StorageUtil.StringListRemove(a, "DeD_Cum_Locations", asLocation, True)
+    ElseIf StorageUtil.StringListCount(a, "DeD_Cum_Locations") >= 6
+        StorageUtil.StringListRemoveAt(a, "DeD_Cum_Locations", 0)
+    EndIf
+    StorageUtil.StringListAdd(a, "DeD_Cum_Locations", asLocation, False)
+EndFunction
+
+; R2: DeD is about to drive OCum on this actor -- the echo of THIS area is ours; the actor is OCum-drawn.
+Function _MarkOCumDrive(Actor a, String asArea) Global
+    StorageUtil.SetFloatValue(a, "DeD_Cum_RedrawRT." + asArea, Utility.GetCurrentRealTime())
+    StorageUtil.SetIntValue(a, "DeD_Cum_OCumDrawn", 1)
+EndFunction
+
+; R5: expiry is always last application + the CURRENT lifetime, so a "Cum Lasts" change applies to everyone at once.
+Float Function _ExpiresOf(Actor a) Global
+    Float applied = DeDService.GetStateFloat(a, "cum.last_applied_rt", 0.0)
+    If applied <= 0.0
+        Return 0.0
+    EndIf
+    Return applied + _CumLifetimeSec()
+EndFunction
+
+; G4: the extra decal source. Key SNBaka.CumExtraSource: 0 off, 1 OCum, 2 SlaveTats cum pack; unset / -1 = auto
+; (OCum when installed, else SlaveTats when installed, else off). Setting UI = pending P4 (DeD_MCM).
+Int Function _ExtraSource() Global
+    Int k = StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1)
+    If k == 1 && !Installed()
+        k = -1
+    ElseIf k == 2 && !SNBaka_SlaveTatsModule.Installed()
+        k = -1
+    EndIf
+    If k >= 0
+        Return k
+    EndIf
+    If Installed()
+        Return 1
+    ElseIf SNBaka_SlaveTatsModule.Installed()
+        Return 2
+    EndIf
+    Return 0
+EndFunction
+
+; SlaveTats pick per place: DeD_CumDecals.json (StorageUtilData, PapyrusUtil JSON: "string" map place ->
+; "Section|Name"), else the TSS5062 "sperm" pack defaults. "" = no decal for that place.
+String Function _STDecalFor(String asLocation) Global
+    String v = JsonUtil.GetStringValue("DeD_CumDecals.json", asLocation, "")
+    If v != ""
+        Return v
+    EndIf
+    If asLocation == "belly" || asLocation == "thighs" || asLocation == "vagina"
+        Return "Groin sperm|CumVaginal"
+    ElseIf asLocation == "butt" || asLocation == "rectum"
+        Return "Ass sperm|CumAnal"
+    ElseIf asLocation == "chest"
+        Return "Chest sperm|CumOral"
+    ElseIf asLocation == "face" || asLocation == "mouth" || asLocation == "throat"
+        Return "Facial sperm|Facial"
+    EndIf
+    Return ""
+EndFunction
+
+Function _ApplyExtraDecal(Actor akTarget, String asLocation) Global
+    Int src = _ExtraSource()
+    If src == 1
+        OCumMaleScript male = _OCumMale()
+        If male
+            _MarkOCumDrive(akTarget, asLocation)    ; our drive, not a climax (R2)
+            male.ApplyCum(akTarget, akTarget, asLocation, 1, 1.0, "", 0)
+            Debug.Trace("[SNBaka] cum extra decal: " + asLocation + " on " + akTarget.GetDisplayName() + " via OCum (S365 G4)")
+            Return
+        EndIf
+    ElseIf src == 2
+        String pick = _STDecalFor(asLocation)
+        If pick != "" && StorageUtil.StringListFind(akTarget, "DeD_Cum_STApplied", pick) < 0
+            String[] p = PapyrusUtil.StringSplit(pick, "|")
+            If p.Length == 2 && SlaveTats.simple_add_tattoo(akTarget, p[0], p[1], 0, True, True, 1.0)
+                StorageUtil.StringListAdd(akTarget, "DeD_Cum_STApplied", pick, False)
+                Debug.Trace("[SNBaka] cum extra decal: " + asLocation + " on " + akTarget.GetDisplayName() + " via SlaveTats " + pick + " (S365 G4)")
+                Return
+            EndIf
+            Debug.Trace("[SNBaka] cum extra decal: SlaveTats " + pick + " not available (pack not installed?) (S365 G4)")
+        EndIf
+    EndIf
+    Debug.Trace("[SNBaka] cum extra decal: " + asLocation + " stays state-only on " + akTarget.GetDisplayName() + " (source " + src + ") (S365 G4)")
+EndFunction
+
+; P2 listener body: P+ AddCumFx just wrote its stamp -- re-hold it for a tracked actor.
+Function HandleSexLabApplyCum(SkyrimNet_BakaIntegration akHost, Form akActor, Int aiType) Global
+    Actor a = akActor as Actor
+    If a && akHost.bEnabled && akHost.bCumDetectionEnabled && _IsTracked(a)
+        _HoldSexLabDecal(a)
+    EndIf
+EndFunction
+
+; W1: the wipe animation. Self-wipe: Bathing in Skyrim's cloth wash (an FNIS sequence with the wash-rag prop; the
+; looping second stage is stopped after one pass). Wiping someone else, or no BiS: vanilla IdleWipeBrow
+; (Skyrim.esm 0x0977EC). Skipped in combat, mounted, swimming or seated.
+Function _PlayWipeAnim(Actor akWiper, Actor akTarget) Global
+    If !akWiper || akWiper.IsInCombat() || akWiper.IsOnMount() || akWiper.IsSwimming() || akWiper.GetSitState() != 0
+        Return
+    EndIf
+    StorageUtil.UnsetIntValue(akWiper, "DeD_Cum_WipeAnim")
+    If akWiper == akTarget && Game.IsPluginInstalled("Bathing in Skyrim.esp")
+        String ev = "mzinBatheA" + Utility.RandomInt(1, 3) + "_S1_Cloth"
+        If SkyrimNet_BakaIntegration._SexOf(akWiper) == 0
+            ev = "mzinBatheMA" + Utility.RandomInt(1, 3) + "_S1_Cloth"
+        EndIf
+        Debug.SendAnimationEvent(akWiper, ev)
+        StorageUtil.SetIntValue(akWiper, "DeD_Cum_WipeAnim", 1)
+        Debug.Trace("[SNBaka] cum wipe anim: " + ev + " on " + akWiper.GetDisplayName() + " (S365 W1)")
+        Utility.Wait(4.0)
+        Return
+    EndIf
+    Idle wb = Game.GetFormFromFile(0x0977EC, "Skyrim.esm") as Idle
+    If wb && akWiper.PlayIdle(wb)
+        Debug.Trace("[SNBaka] cum wipe anim: IdleWipeBrow on " + akWiper.GetDisplayName() + " (S365 W1)")
+        Utility.Wait(2.0)
+    EndIf
+EndFunction
+
+Function _EndWipeAnim(Actor akWiper) Global
+    If akWiper && StorageUtil.GetIntValue(akWiper, "DeD_Cum_WipeAnim", 0) == 1
+        Utility.Wait(3.0)
+        Debug.SendAnimationEvent(akWiper, "IdleForceDefaultState")
+        StorageUtil.UnsetIntValue(akWiper, "DeD_Cum_WipeAnim")
+    EndIf
+EndFunction
+
+; ---- REV-129 / REV-132b decorators; S365 LEG 2: PER ACTOR ----
+; get_ded_cum(actor): the subject's own facts when they are marked ("self": true), else the nearest marked actor
+; in the subject's cell ("self": false); {"present": false} when nobody. Same fields as before (applied_rt is
+; play-clock seconds now; freshness_s / expires_in_s are play-clock deltas). Null contract unchanged.
 String Function GetDedCum(Actor akActor) Global
-    Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
+    If !DeD_ServicePresent()
+        Return "{\"present\": false}"
+    EndIf
+    Actor wearer = _NearestMarked(akActor)
     If !wearer
         Return "{\"present\": false}"
     EndIf
-    Float now = Utility.GetCurrentRealTime()
-    Float expiresRT = DeDService.GetStateFloat(wearer, "cum.expires_rt", 0.0)
-    If expiresRT > 0.0 && now >= expiresRT
+    Float now = _PlayClock()
+    Float expires = _ExpiresOf(wearer)
+    If expires > 0.0 && now >= expires
         Return "{\"present\": false}"
     EndIf
     String wearerName = wearer.GetDisplayName()
@@ -1237,20 +1961,16 @@ String Function GetDedCum(Actor akActor) Global
         wearerName = "the cum soaked person"
     EndIf
     Bool isSelf = (akActor == wearer)
-    String loc = DeDService.GetStateString(wearer, "cum.last_location", "")
     String src = DeDService.GetStateString(wearer, "cum.last_source", "")
-    Float appliedRT = DeDService.GetStateFloat(wearer, "cum.last_applied_rt", 0.0)
-    Int freshness = (now - appliedRT) as Int
+    Float applied = DeDService.GetStateFloat(wearer, "cum.last_applied_rt", 0.0)
+    Int freshness = (now - applied) as Int
     If freshness < 0
         freshness = 0
     EndIf
-    Int expiresIn = (expiresRT - now) as Int
-    ; REV-133 (the null contract, cum-prompt-spec.md s9): "locations" reads the
-    ; ACCUMULATED DeD_Cum_Locations string list -- always a well-formed JSON
-    ; array (possibly empty, never null), unique, recency-ordered, capped at 6.
-    ; freshness_s is an Int >= 0 (never null; not-yet-set -> 0 = fresh band).
-    ; source may be "" when a write path skipped the source arg (documented:
-    ; "" = unknown source; fragments must not branch on it being non-empty).
+    Int expiresIn = (expires - now) as Int
+    If expiresIn < 0
+        expiresIn = 0
+    EndIf
     String locArr = "["
     Int nLoc = StorageUtil.StringListCount(wearer, "DeD_Cum_Locations")
     Int iLoc = 0
@@ -1264,31 +1984,23 @@ String Function GetDedCum(Actor akActor) Global
     locArr = locArr + "]"
     String s = "{\"present\": true, \"wearer_name\": \"" + wearerName + "\", \"self\": " + isSelf
     s += ", \"locations\": " + locArr + ", \"source\": \"" + src + "\""
-    s += ", \"applied_rt\": " + appliedRT + ", \"freshness_s\": " + freshness + ", \"expires_in_s\": " + expiresIn + "}"
+    s += ", \"applied_rt\": " + applied + ", \"freshness_s\": " + freshness + ", \"expires_in_s\": " + expiresIn + "}"
     Return s
 EndFunction
 
-; ---- REV-132b: get_ded_cum_any DECORATOR (module-owned companion; cum-prompt-spec.md §3.3) ----
-; The witness-eligibility read: {"any": true, "nearest": "<name>"} when the
-; wearer of record is marked, unexpired, and shares the observer's cell (or
-; IS the observer); {"any": false} otherwise. Deliberately minimal -- rule
-; operators get eligibility + the nearest name, never the full state JSON
-; (the speaker/target rule, prompts-and-decorators.md L57, applies: the
-; observer is always the actor in scope, compliant by construction).
+; get_ded_cum_any(observer): {"any": true, "nearest": "<name>"} when the observer or someone in their cell is
+; marked; {"any": false} otherwise.
 String Function GetDedCumAny(Actor akObserver) Global
-    Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
+    If !DeD_ServicePresent()
+        Return "{\"any\": false}"
+    EndIf
+    Actor wearer = _NearestMarked(akObserver)
     If !wearer
         Return "{\"any\": false}"
     EndIf
-    Float now = Utility.GetCurrentRealTime()
-    Float expiresRT = DeDService.GetStateFloat(wearer, "cum.expires_rt", 0.0)
-    If expiresRT > 0.0 && now >= expiresRT
+    Float expires = _ExpiresOf(wearer)
+    If expires > 0.0 && _PlayClock() >= expires
         Return "{\"any\": false}"
-    EndIf
-    If akObserver != wearer
-        If !akObserver || !wearer.GetParentCell() || akObserver.GetParentCell() != wearer.GetParentCell()
-            Return "{\"any\": false}"
-        EndIf
     EndIf
     String nearest = wearer.GetDisplayName()
     If nearest == ""
@@ -1337,13 +2049,25 @@ EndFunction
 
 Function PanelMsg(String asKind, String asSection, String asTab, String asPick, String asKey, String asValue, Actor akTarget) Global
     Actor p = Game.GetPlayer()
-    Debug.Trace("[SNBaka][CUM][PANEL] " + asKind + " section=" + asSection + " pick=" + asPick)
+    Debug.Trace("[SNBaka][CUM][PANEL] " + asKind + " section=" + asSection + " tab=" + asTab + " pick=" + asPick)
     If asKind == "closed"
         StorageUtil.UnsetFormValue(p, "SNBaka.Cum.P.Subject")
+        StorageUtil.UnsetStringValue(p, "SNBaka.Cum.P.Note")
         Return
     EndIf
-    If asKind == "act" && asPick == "wearer"
-        StorageUtil.SetFormValue(p, "SNBaka.Cum.P.Subject", StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None))
+    If asTab != ""
+        StorageUtil.SetStringValue(p, "SNBaka.Cum.P.Tab", asTab)
+    EndIf
+    If asKind == "act" && StringUtil.Find(asPick, "who:") == 0
+        StorageUtil.SetFormValue(p, "SNBaka.Cum.P.Subject", StorageUtil.FormListGet(None, "SNBaka.CumMarked", StringUtil.Substring(asPick, 4) as Int))
+    ElseIf asKind == "act" && StringUtil.Find(asPick, "wipe:") == 0
+        Actor subj = _PanelSubject(akTarget)
+        String why = WipeCum(p, subj, StringUtil.Substring(asPick, 5), "")
+        If why != ""
+            StorageUtil.SetStringValue(p, "SNBaka.Cum.P.Note", "Can't wipe: " + why)
+        Else
+            StorageUtil.SetStringValue(p, "SNBaka.Cum.P.Note", "Wiped clean")
+        EndIf
     EndIf
     If asKind == "req" || asKind == "act"
         DeDService.PanelPush("cum", _PanelStatusJson(akTarget))
@@ -1360,7 +2084,7 @@ String Function _Minutes(Float afSeconds) Global
     Return m + " minutes"
 EndFunction
 
-String Function _PanelStatusJson(Actor akTarget) Global
+Actor Function _PanelSubject(Actor akTarget) Global
     Actor p = Game.GetPlayer()
     Actor subj = StorageUtil.GetFormValue(p, "SNBaka.Cum.P.Subject", None) as Actor
     If !subj
@@ -1369,15 +2093,28 @@ String Function _PanelStatusJson(Actor akTarget) Global
     If !subj
         subj = p
     EndIf
+    Return subj
+EndFunction
+
+; Status tab: the subject's state + every tracked actor (tap to view). Clean up tab (S365 leg 2, C11): wipe
+; tiles for the subject's marked places, dimmed with the reason when the player has no cloth. Placeholder text
+; (register entry 95). ASCII.
+String Function _PanelStatusJson(Actor akTarget) Global
+    Actor p = Game.GetPlayer()
+    Actor subj = _PanelSubject(akTarget)
+    String tab = StorageUtil.GetStringValue(p, "SNBaka.Cum.P.Tab", "status")
+    If tab != "clean"
+        tab = "status"
+    EndIf
     String name = subj.GetDisplayName()
     If subj == p
         name = "Yourself"
     EndIf
-    Bool present = DeDService.GetStateBool(subj, "cum.present", False)
+    Bool present = _IsMarked(subj)
+    Float now = _PlayClock()
     String chips = "{\"label\":\"No cum\"}"
     String status = "nothing applied right now"
     If present
-        Float now = Utility.GetCurrentRealTime()
         chips = "{\"label\":\"Cum present\",\"tone\":\"red\"}"
         Int n = StorageUtil.StringListCount(subj, "DeD_Cum_Locations")
         Int i = 0
@@ -1385,14 +2122,8 @@ String Function _PanelStatusJson(Actor akTarget) Global
             chips += ",{\"label\":" + _CQ(StorageUtil.StringListGet(subj, "DeD_Cum_Locations", i)) + "}"
             i += 1
         EndWhile
-        If n == 0
-            String loc = DeDService.GetStateString(subj, "cum.last_location", "")
-            If loc != ""
-                chips += ",{\"label\":" + _CQ(loc) + "}"
-            EndIf
-        EndIf
         status = "applied " + _Minutes(now - DeDService.GetStateFloat(subj, "cum.last_applied_rt", now)) + " ago"
-        Float exp = DeDService.GetStateFloat(subj, "cum.expires_rt", 0.0)
+        Float exp = _ExpiresOf(subj)
         If exp > now
             status += ", clears in " + _Minutes(exp - now)
         EndIf
@@ -1401,20 +2132,60 @@ String Function _PanelStatusJson(Actor akTarget) Global
             status += " (source: " + src + ")"
         EndIf
     EndIf
-    String items = ""
-    Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
-    If wearer
-        items = "{\"id\":\"wearer\",\"label\":" + _CQ("Current wearer: " + wearer.GetDisplayName()) + ",\"stay\":true"
-        If wearer == subj
-            items += ",\"state\":\"on\""
-        EndIf
-        items += "}"
+    String note = StorageUtil.GetStringValue(p, "SNBaka.Cum.P.Note", "")
+    If note != ""
+        status = note + " - " + status
+        StorageUtil.UnsetStringValue(p, "SNBaka.Cum.P.Note")
     EndIf
-    String out = "{\"module\":\"cum\",\"section\":\"main\",\"tab\":\"status\",\"layout\":\"list\",\"tabs\":[{\"id\":\"status\",\"label\":\"Status\"}]"
+    String items = ""
+    String notice = ""
+    If tab == "status"
+        Int t = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
+        Int j = t
+        While j > 0
+            j -= 1
+            Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", j) as Actor
+            If a
+                If items != ""
+                    items += ","
+                EndIf
+                items += "{\"id\":\"who:" + j + "\",\"label\":" + _CQ(a.GetDisplayName() + " - clears in " + _Minutes(_ExpiresOf(a) - now)) + ",\"stay\":true"
+                If a == subj
+                    items += ",\"state\":\"on\""
+                EndIf
+                items += "}"
+            EndIf
+        EndWhile
+        If items == ""
+            notice = "{\"title\":\"No one is tracked\",\"text\":\"No cum effect is being tracked right now.\"}"
+        EndIf
+    Else
+        If !present
+            notice = "{\"title\":\"Nothing to wipe\",\"text\":" + _CQ(name + " has no cum on them right now.") + "}"
+        Else
+            String dim = ""
+            If !_FindCloth(p)
+                dim = ",\"state\":\"dim\",\"reason\":\"You need a Linen Wrap or a wash rag\""
+            EndIf
+            items = "{\"id\":\"wipe:all\",\"label\":\"Wipe it all off\"" + dim + "}"
+            Int k = 0
+            Int nk = StorageUtil.StringListCount(subj, "DeD_Cum_Locations")
+            While k < nk
+                String loc = StorageUtil.StringListGet(subj, "DeD_Cum_Locations", k)
+                String noun = _LocationNoun(loc)
+                If noun == ""
+                    noun = loc
+                EndIf
+                items += ",{\"id\":\"wipe:" + loc + "\",\"label\":" + _CQ("Wipe the " + noun) + dim + "}"
+                k += 1
+            EndWhile
+        EndIf
+    EndIf
+    String out = "{\"module\":\"cum\",\"section\":\"main\",\"tab\":\"" + tab + "\",\"layout\":\"list\",\"tabs\":[{\"id\":\"status\",\"label\":\"Status\"},{\"id\":\"clean\",\"label\":\"Clean up\"}]"
     out += ",\"header\":{\"eyebrow\":\"Cum Management\",\"name\":" + _CQ(name) + ",\"status\":" + _CQ(status) + ",\"chips\":[" + chips + "]}"
     out += ",\"items\":[" + items + "]"
-    If items == ""
-        out += ",\"notice\":{\"title\":\"No one is tracked\",\"text\":\"No cum effect is being tracked right now.\"}"
+    If notice != ""
+        out += ",\"notice\":" + notice
     EndIf
     Return out + "}"
 EndFunction

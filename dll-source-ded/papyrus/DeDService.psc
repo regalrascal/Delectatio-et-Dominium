@@ -120,6 +120,9 @@ function SetAcheronProcessing(bool abProcessing) global native
 int function UseHelpUpHealing(Actor akHelper) global native
 int function HasHelpUpHealing(Actor akHelper) global native
 string function GetHelpUpHealingName() global native
+; S363 (user ruling): the helper's weakest health potion goes to akTarget, who drinks it - its heal plays out; the target
+; stands once real health passes 30% (DeDDowned.dll). 0 = no potion.
+int function GiveHelpUpHealing(Actor akHelper, Actor akTarget) global native
 Idle function DownedKillMove(Actor akCaster) global native
 function AllowDownedTalk(Actor akActor) global native
 ; A4 leg 4d (S349): RestrainFor = SetRestrained on, freed by itself after afGameHours of game time (Baka Tie Up; a
@@ -127,3 +130,7 @@ function AllowDownedTalk(Actor akActor) global native
 ; Recovering actor back to the start of Downed with a full timer (DeD_Downed strArg "reset:<asWhy>").
 function RestrainFor(Actor akActor, float afGameHours, string asSource) global native
 bool function ResetDowned(Actor akActor, string asWhy) global native
+
+; S365 G2: true when something solid is straight above akActor's head within 2,000 units (a roof, an overhang, a
+; tree), or akActor is in an interior. False when not loaded. The cum module's rain / snow rule.
+bool function IsUnderRoof(Actor akActor) global native

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -42,6 +43,14 @@ namespace DeD
 		// A4 leg 3 (S344): the downed menu's helpers (spec D-A46 / D-A47 / D-A50, section 10)
 		int HelpUpHealing(std::uint32_t a_helper, bool a_consume, std::string* a_used = nullptr);
 		std::string LastHealingUsed() const;
+		// S363 (user ruling: a potion's heal plays out): the helper's weakest health potion goes to the target, who drinks it
+		// (every effect, over its own duration). 1 = given, 0 = none. The target stands once real health passes 30%.
+		int GiveHealing(std::uint32_t a_helper, std::uint32_t a_target);
+		// S363 G2: true for a few seconds after GiveHealing handed a_target a potion (DeDDowned.dll lets that drink through
+		// while it blocks a downed actor's own potions).
+		bool HealingGivenRecently(std::uint32_t a_target) const;
+		// S363 H2: the potion GiveHealing last handed a_target within 120 s (0 = none): its effects count as a helper's heal.
+		std::uint32_t GivenPotion(std::uint32_t a_target) const;
 		RE::TESIdleForm* KillMoveFor(RE::Actor* a_caster);
 		void AllowTalk(std::uint32_t a_actor);
 		bool ConsumeTalkPass(std::uint32_t a_actor);
@@ -109,6 +118,8 @@ namespace DeD
 		std::unordered_map<std::string, float> m_settings;   // the module's settings (saved in DWND)
 		bool m_migrated = false;                             // spec 14 one-shot (saved in DWND)
 		std::string m_lastHealing;                           // S344: what the last Help Up used (for the notice)
+		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> m_givenAt;   // S363 G2: GiveHealing targets
+		std::unordered_map<std::uint32_t, std::uint32_t> m_givenPotion;                      // S363 H2: target -> potion
 		std::atomic<std::uint32_t> m_talkPass{ 0 };          // S344: one activation that opens dialogue
 	};
 }

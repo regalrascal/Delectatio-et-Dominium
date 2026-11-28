@@ -513,11 +513,9 @@ namespace DeD
 	// Help Up in combat (D-A46): the weakest health potion (D-A50: lowest gold value with a Restore Health effect, never
 	// food or poison; player-made potions only with "helpup.custompotions"). Healing spells are not a Help Up cost
 	// (S345, D-A60): casting one on the downed actor heals them, and DeDDowned.dll recovers them above 30% health.
-	int Downed::HelpUpHealing(std::uint32_t a_helper, bool a_consume, std::string* a_used)
+	// the helper's weakest health potion (Help Up cost, spec D-A46 / D-A50); custom potions only by setting
+	static RE::AlchemyItem* BestHealingPotion(RE::Actor* actor, bool allowCustom, std::int32_t* a_value)
 	{
-		auto* actor = a_helper ? RE::TESForm::LookupByID<RE::Actor>(a_helper) : nullptr;
-		if (!actor) return 0;
-		const bool allowCustom = GetSetting("helpup.custompotions", 0.0f) >= 0.5f;
 		RE::AlchemyItem* best = nullptr;
 		std::int32_t bestValue = 0;
 		const auto inv = actor->GetInventoryCounts([](RE::TESBoundObject& a_obj) { return a_obj.GetFormType() == RE::FormType::AlchemyItem; });
@@ -535,6 +533,16 @@ namespace DeD
 				bestValue = value;
 			}
 		}
+		if (a_value) *a_value = bestValue;
+		return best;
+	}
+
+	int Downed::HelpUpHealing(std::uint32_t a_helper, bool a_consume, std::string* a_used)
+	{
+		auto* actor = a_helper ? RE::TESForm::LookupByID<RE::Actor>(a_helper) : nullptr;
+		if (!actor) return 0;
+		std::int32_t bestValue = 0;
+		auto* best = BestHealingPotion(actor, GetSetting("helpup.custompotions", 0.0f) >= 0.5f, &bestValue);
 		if (best) {
 			const std::string name = best->GetName();
 			if (a_used) *a_used = name;
@@ -557,6 +565,61 @@ namespace DeD
 		// S345 (user, D-A60): no spell path here. A healing spell heals the downed actor for real; DeDDowned.dll
 		// recovers them once their health passes 30%.
 		return 0;
+	}
+
+	// S363 (user ruling, modelled on LoreRim's Press E to Heal Followers, which has the downed follower drink a copy of the
+	// player's best health potion): one potion moves from the helper to the target and the target drinks it, so its
+	// heal plays out (instant or over time). DeDDowned.dll stands the target up once real health passes 30%.
+	int Downed::GiveHealing(std::uint32_t a_helper, std::uint32_t a_target)
+	{
+		auto* helper = a_helper ? RE::TESForm::LookupByID<RE::Actor>(a_helper) : nullptr;
+		auto* target = a_target ? RE::TESForm::LookupByID<RE::Actor>(a_target) : nullptr;
+		if (!helper || !target || target->IsDead()) return 0;
+		std::int32_t value = 0;
+		auto* potion = BestHealingPotion(helper, GetSetting("helpup.custompotions", 0.0f) >= 0.5f, &value);
+		if (!potion) {
+			SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING {} -> {}: no health potion.", Who(a_helper), Who(a_target));
+			return 0;
+		}
+		const std::string name = potion->GetName();
+		{
+			std::lock_guard lk(m_mx);
+			m_lastHealing = name;
+		}
+		const auto itemId = potion->GetFormID();
+		{
+			std::lock_guard lk(m_mx);
+			m_givenAt[a_target] = std::chrono::steady_clock::now();   // S363 G2: this drink is allowed
+			m_givenPotion[a_target] = potion->GetFormID();               // S363 H2: its effects are a helper's heal
+		}
+		SKSE::GetTaskInterface()->AddTask([a_helper, a_target, itemId]() {
+			auto* h = RE::TESForm::LookupByID<RE::Actor>(a_helper);
+			auto* t = RE::TESForm::LookupByID<RE::Actor>(a_target);
+			auto* item = RE::TESForm::LookupByID<RE::AlchemyItem>(itemId);
+			if (!h || !t || !item) return;
+			if (h != t) h->RemoveItem(item, 1, RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, t);
+			RE::ActorEquipManager::GetSingleton()->EquipObject(t, item, nullptr, 1, nullptr, false, false, true, true);
+			SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING drink: {} drinks '{}' from {}.", Who(a_target), item->GetName(), Who(a_helper));
+		});
+		SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING {} gives '{}' (value {}) to {}: the heal plays out (S363).", Who(a_helper), name,
+			value, Who(a_target));
+		return 1;
+	}
+
+	bool Downed::HealingGivenRecently(std::uint32_t a_target) const
+	{
+		std::lock_guard lk(m_mx);
+		const auto it = m_givenAt.find(a_target);
+		return it != m_givenAt.end() && std::chrono::steady_clock::now() - it->second < std::chrono::seconds(5);
+	}
+
+	std::uint32_t Downed::GivenPotion(std::uint32_t a_target) const
+	{
+		std::lock_guard lk(m_mx);
+		const auto at = m_givenAt.find(a_target);
+		const auto it = m_givenPotion.find(a_target);
+		if (at == m_givenAt.end() || it == m_givenPotion.end()) return 0;
+		return std::chrono::steady_clock::now() - at->second < std::chrono::seconds(120) ? it->second : 0;
 	}
 
 	std::string Downed::LastHealingUsed() const
@@ -782,6 +845,9 @@ namespace DeD
 		void A_AddRobbed(std::uint32_t a, const char* l) { if (l) Downed::GetSingleton().AddRobbed(a, l); }
 		void A_SetNonViolent(std::uint32_t a, bool on) { Downed::GetSingleton().SetNonViolent(a, on); }
 		bool A_IsNonViolent(std::uint32_t a) { return Downed::GetSingleton().IsNonViolent(a); }
+		int A_GiveHealing(std::uint32_t h, std::uint32_t t) { return Downed::GetSingleton().GiveHealing(h, t); }
+		bool A_HealingGivenRecently(std::uint32_t t) { return Downed::GetSingleton().HealingGivenRecently(t); }
+		std::uint32_t A_GivenPotion(std::uint32_t t) { return Downed::GetSingleton().GivenPotion(t); }
 
 		const DeDDowned::Api1 kApi1{
 			DeDDowned::kApiVersion1,
@@ -792,7 +858,10 @@ namespace DeD
 			A_SetAcheronPresent, A_IsModuleActive,
 			A_HelpUpHealing, A_AllowTalk, A_ConsumeTalkPass,
 			A_ResetDowned, A_SetRestrained, A_IsRestrained, A_GetRestrainedSource, A_AddRobbed,
-			A_SetNonViolent, A_IsNonViolent
+			A_SetNonViolent, A_IsNonViolent,
+			A_GiveHealing,
+			A_HealingGivenRecently,
+			A_GivenPotion
 		};
 	}
 

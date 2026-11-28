@@ -810,6 +810,33 @@ Function Arm() Global
     Int rcFacts = SkyrimNetApi.RegisterDecorator("get_ded_marks", "SNBaka_SlaveTatsModule", "GetDedMarks")
     Int rcAny = SkyrimNetApi.RegisterDecorator("get_ded_marks_any", "SNBaka_SlaveTatsModule", "GetDedMarksAny")
     Debug.Trace("[SNBaka.ST] decorator register: get_ded_marks rc=" + rcFacts + " get_ded_marks_any rc=" + rcAny + " (REV-157)")
+    ; S365 P3: "not a mark" defaults, once per save -- Bathing in Skyrim's dirt overlays and the TSS5062 cum decals
+    ; are filed as makeup (every tattoo surface skips makeup) and switched off for both application methods (the
+    ; makeup lanes never pick them). The panel can change any of them afterwards.
+    Actor pst = Game.GetPlayer()
+    If StorageUtil.GetIntValue(pst, "SNBaka.ST.S365Defaults", 0) == 0
+        StorageUtil.SetIntValue(pst, "SNBaka.ST.S365Defaults", 1)
+        String[] nm = New String[11]
+        nm[0] = "Bathing In Skyrim"
+        nm[1] = "Facial sperm"
+        nm[2] = "Chest sperm"
+        nm[3] = "Groin sperm"
+        nm[4] = "Ass sperm"
+        nm[5] = "Body sperm"
+        nm[6] = "Facial sperm-heavy"
+        nm[7] = "Chest sperm-heavy"
+        nm[8] = "Groin sperm-heavy"
+        nm[9] = "Ass sperm-heavy"
+        nm[10] = "Body sperm-heavy"
+        Int i = 0
+        While i < nm.Length
+            StorageUtil.StringListAdd(pst, "SNBaka.ST.StyleMakeup", nm[i], False)
+            StorageUtil.StringListAdd(pst, "SNBaka.ST.Off.forced", nm[i], False)
+            StorageUtil.StringListAdd(pst, "SNBaka.ST.Off.voluntary", nm[i], False)
+            i += 1
+        EndWhile
+        Debug.Trace("[SNBaka.ST] S365 P3: not-a-mark defaults seeded (" + nm.Length + " sections: BiS dirt + TSS5062 cum decals)")
+    EndIf
 EndFunction
 
 ; ------------------------------------------------------------------

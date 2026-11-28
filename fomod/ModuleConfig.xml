@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.6.0)</moduleName>
+	<moduleName>Delectatio et Dominium (0.6.1)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -99,6 +99,8 @@ Requires Magelight UI 1.9.0 or newer, a separate download: every DeD menu runs o
 								<folder source="Magelight/DeD/views/baka" destination="Magelight/DeD/views/baka"/>
 								<file source="Magelight/DeD/modules/baka.json" destination="Magelight/DeD/modules/baka.json"/>
 								<file source="Magelight/DeD/modules/cum.json" destination="Magelight/DeD/modules/cum.json"/>
+								<!-- S365 leg 2: the cum module's cloth list (PapyrusUtil stringList "cloths"). -->
+								<file source="SKSE/Plugins/StorageUtilData/DeD_CumCloths.json" destination="SKSE/Plugins/StorageUtilData/DeD_CumCloths.json"/>
 								<!-- S317: the spank packs (SkyrimNet Spank heat marks, Spank That Ass) are Baka's own (user ruling S316). -->
 								<folder source="textures/actors/character/SlaveTats" destination="textures/actors/character/SlaveTats"/>
 							</files>

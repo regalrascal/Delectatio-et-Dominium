@@ -23,6 +23,11 @@ namespace DeD
 	public:
 		static PanelHost& GetSingleton();
 
+		// S363 F10 (the intermittent menu): the DeD power opens the panel natively from its cast event; the Papyrus
+		// effect script's own open is a fallback and is skipped when a native open happened within a_seconds.
+		static void NotePowerOpen();
+		static bool PowerOpenedRecently(float a_seconds);
+
 		// Any thread. Crosshair actor, else the nearest living (bleedout counts) actor within range.
 		static RE::Actor* PickTarget();
 

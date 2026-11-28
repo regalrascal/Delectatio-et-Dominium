@@ -239,41 +239,53 @@ EndFunction
 ; arm-time seed pass keeps baseline-only semantics so a stale inflated actor
 ; never fires a boot cue.
 Function PollLevels(SkyrimNet_BakaIntegration akHost, Bool abSeedPass = False) Global
+    ; S365 leg 1 (audit F1/F2/F3): the poll now tracks the TOTAL load (FHU's amount = vaginal + anal, plus oral --
+    ; FHU's own belly morph is amount + oral on one scale, sr_inflateQuest.ApplyBellyMorphs), writes the three
+    ; per-orifice caches EVERY pass (F1: they were never written, so the orifice word and every full deflate were
+    ; wrong), and passes FHU's digestion / absorption state so those quiet changes never read as fills or expels.
     Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
     If !fhq
         Return
     EndIf
+    sr_inflateQuest srq = fhq as sr_inflateQuest
+    Bool digestOn = False
+    If srq && srq.sr_OnEventAbsorbSpermOral
+        digestOn = srq.sr_OnEventAbsorbSpermOral.GetValue() == 1.0
+    EndIf
+    Float sinceAbsorb = Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.AbsorbRT", -9999.0)
+    Bool absorbWin = sinceAbsorb >= 0.0 && sinceAbsorb < 30.0
     Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
     Int i = 0
     While i < n
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
         If a
-            Float cur = StorageUtil.GetFloatValue(a, "sr.inflater.amount", 0.0)
             Float curV = StorageUtil.GetFloatValue(a, "sr.inflater.cum.vaginal", 0.0)
             Float curA = StorageUtil.GetFloatValue(a, "sr.inflater.cum.anal", 0.0)
             Float curO = StorageUtil.GetFloatValue(a, "sr.inflater.cum.oral", 0.0)
+            Float cur = _Fullness(a)
             String sId = a.GetFormID()
             Float last = StorageUtil.GetFloatValue(None, "SNBaka.FHULast." + sId, -1.0)
             Float lastV = StorageUtil.GetFloatValue(None, "SNBaka.FHULast.V." + sId, -1.0)
             Float lastA = StorageUtil.GetFloatValue(None, "SNBaka.FHULast.A." + sId, -1.0)
             Float lastO = StorageUtil.GetFloatValue(None, "SNBaka.FHULast.O." + sId, -1.0)
-            If last < 0.0 && !abSeedPass && cur > 0.0
-                ; REV-159 first-sighting on a LIVE poll: the one-shot write
-                ; contract means this actor was inflated between two ticks --
-                ; the full 0 -> cur jump IS the inflate event (see header).
-                ; Per-orifice "last" values pass 0.0 so _FireChange's delta
-                ; logic resolves the dominant orifice from the current loads.
-                _FireChange(akHost, a, 0.0, cur, 0.0, curV, 0.0, curA, 0.0, curO)
-                akHost._Log("[SNBaka] FHU first-sighting fire (REV-159): " + a.GetDisplayName() + " amount 0.0 -> " + cur + " (one-shot write contract, first inflation)")
-            ElseIf last >= 0.0 && Math.Abs(cur - last) > 0.001
-                _FireChange(akHost, a, last, cur, lastV, curV, lastA, curA, lastO, curO)
+            If last < 0.0
+                If !abSeedPass && cur > 0.0
+                    ; REV-159 first sighting on a LIVE poll (FHU's one-shot write): the full 0 -> cur jump is the event.
+                    _FireChange(akHost, a, 0.0, cur, 0.0, curV, 0.0, curA, 0.0, curO, digestOn, absorbWin)
+                    akHost._Log("[SNBaka] FHU first-sighting fire (REV-159): " + a.GetDisplayName() + " total 0.0 -> " + cur + " (S365: total = amount + oral)")
+                EndIf
+            ElseIf lastV < 0.0
+                ; S365 upgrade path: a save from before leg 1 has the total cache but no per-orifice baseline --
+                ; re-baseline silently once (no cue can be attributed honestly).
+                akHost._Log("[SNBaka] FHU S365 re-baseline: " + a.GetDisplayName() + " per-orifice caches seeded (V " + curV + " A " + curA + " O " + curO + "), no cue")
+            ElseIf Math.Abs(curV - lastV) > 0.001 || Math.Abs(curA - lastA) > 0.001 || Math.Abs(curO - lastO) > 0.001 || Math.Abs(cur - last) > 0.001
+                _FireChange(akHost, a, last, cur, lastV, curV, lastA, curA, lastO, curO, digestOn, absorbWin)
             EndIf
+            ; F1: all four caches, every pass
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast." + sId, cur)
-            If lastV >= 0.0
-                StorageUtil.SetFloatValue(None, "SNBaka.FHULast.V." + sId, curV)
-                StorageUtil.SetFloatValue(None, "SNBaka.FHULast.A." + sId, curA)
-                StorageUtil.SetFloatValue(None, "SNBaka.FHULast.O." + sId, curO)
-            EndIf
+            StorageUtil.SetFloatValue(None, "SNBaka.FHULast.V." + sId, curV)
+            StorageUtil.SetFloatValue(None, "SNBaka.FHULast.A." + sId, curA)
+            StorageUtil.SetFloatValue(None, "SNBaka.FHULast.O." + sId, curO)
             _CheckCreatureAmbient(akHost, a, cur, curV, curA, curO)
             _CheckAmbientExpose(akHost, a, cur)   ; REV-154: bystander reaction pass (30%/60% bands)
         EndIf
@@ -281,33 +293,82 @@ Function PollLevels(SkyrimNet_BakaIntegration akHost, Bool abSeedPass = False) G
     EndWhile
 EndFunction
 
-; REV-96: MOVED VERBATIM from the motherboard's _FireFHUChange.
-; REV-149: REWRITTEN -- orifice-aware instant inflate (context primary, captured
-; arousal secondary) + per-orifice deflate split (rulings (a)/(b)/(e) + the mid-rev
-; orifice-aware inflate ruling). DRAFT cue texts: sec.7 approval pending; wording
-; rule 3b-ii stands (never assert WHY -- no framework, source, or mechanism named).
+; S365 leg 1 (F2): the load DeD reasons about = FHU's amount (vaginal + anal) + oral, the same sum FHU's belly
+; morph shows (sr_inflateQuest.ApplyBellyMorphs: GetInflation + GetOralCum on one scale).
+Float Function _Fullness(Actor akActor) Global
+    If !akActor
+        Return 0.0
+    EndIf
+    Return StorageUtil.GetFloatValue(akActor, "sr.inflater.amount", 0.0) + StorageUtil.GetFloatValue(akActor, "sr.inflater.cum.oral", 0.0)
+EndFunction
+
+; S365 leg 1 (F3): FHU's absorb broadcast (sr_inflateQuest.AbsorptionQueued, sent right before its absorb threads
+; run). Vaginal / anal drops within 30 s of it are quiet absorption, not an expel.
+Function HandleFHUAbsorbSignal(SkyrimNet_BakaIntegration akHost) Global
+    If akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()
+        StorageUtil.SetFloatValue(None, "SNBaka.FHU.AbsorbRT", Utility.GetCurrentRealTime())
+        akHost._Log("[SNBaka] FHU absorb signal: sr.inflater.absorb received -- drops in the next 30s are absorption (S365 F3)")
+    EndIf
+EndFunction
+
+; REV-149 cue logic; S365 leg 1 REWRITE of the classification (F1/F2/F3). Per orifice: a rise is a fill, a drop
+; an expel, EXCEPT (a) Digest Sperm on (FHU global sr_OnEventAbsorbSpermOral = 1): an oral drop is digestion and an
+; anal rise in the same poll is the digestion transfer (DigestOral moves oral into the anal pool) -- both silent;
+; (b) inside the absorb window: vaginal / anal drops are absorption -- silent. Any remaining fill wins over drops
+; (the instant cue, orifice = the largest fill); else the largest drop is the expel cue. Wording rule 3b-ii stands.
 Function _FireChange(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afLast, Float afCur, \
-        Float afLastV, Float afCurV, Float afLastA, Float afCurA, Float afLastO, Float afCurO) Global
+        Float afLastV, Float afCurV, Float afLastA, Float afCurA, Float afLastO, Float afCurO, \
+        Bool abDigestOn = False, Bool abAbsorbWin = False) Global
     String sId = akActor.GetFormID()
-    If afCur > afLast
-        ; ---- INSTANT INFLATE: orifice = dominant cum.* delta ----
-        Float dV = afCurV - afLastV
-        Float dA = afCurA - afLastA
-        Float dO = afCurO - afLastO
-        Int orifice = 0
-        If dV >= dA && dV >= dO && dV > 0.0
-            orifice = 1
-        ElseIf dA >= dO && dA > 0.0
+    Float dV = afCurV - afLastV
+    Float dA = afCurA - afLastA
+    Float dO = afCurO - afLastO
+    Float fillV = 0.0
+    Float fillA = 0.0
+    Float fillO = 0.0
+    Float dropV = 0.0
+    Float dropA = 0.0
+    Float dropO = 0.0
+    If dV > 0.001
+        fillV = dV
+    ElseIf dV < -0.001
+        dropV = 0.0 - dV
+    EndIf
+    If dA > 0.001
+        fillA = dA
+    ElseIf dA < -0.001
+        dropA = 0.0 - dA
+    EndIf
+    If dO > 0.001
+        fillO = dO
+    ElseIf dO < -0.001
+        dropO = 0.0 - dO
+    EndIf
+    If abDigestOn && dropO > 0.0
+        If fillA > 0.0
+            akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " digestion transfer oral -" + dropO + " anal +" + fillA + " -- silent (S365 F2)")
+            fillA = 0.0
+        Else
+            akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " oral digestion -" + dropO + " -- silent (S365 F2)")
+        EndIf
+        dropO = 0.0
+    EndIf
+    If abAbsorbWin && (dropV > 0.0 || dropA > 0.0)
+        akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " absorption vaginal -" + dropV + " anal -" + dropA + " -- silent (S365 F3)")
+        dropV = 0.0
+        dropA = 0.0
+    EndIf
+    If fillV > 0.0 || fillA > 0.0 || fillO > 0.0
+        ; ---- INSTANT INFLATE: orifice = the largest fill ----
+        Int orifice = 1
+        If fillA > fillV && fillA >= fillO
             orifice = 2
-        ElseIf dO > 0.0
+        ElseIf fillO > fillV && fillO > fillA
             orifice = 3
         EndIf
-        String sOrifice = "none"
-        String sContainer = "belly"
-        If orifice == 1
-            sOrifice = "vaginal"
-            sContainer = "womb"
-        ElseIf orifice == 2
+        String sOrifice = "vaginal"
+        String sContainer = "womb"
+        If orifice == 2
             sOrifice = "anal"
             sContainer = "bowels"
         ElseIf orifice == 3
@@ -330,68 +391,42 @@ Function _FireChange(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afLa
         ElseIf tier == 1
             desc = desc + " A shiver of unease runs through them."
         EndIf
-        akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " amount " + afLast + " -> " + afCur + " -> sdb_fhu_inflate orifice " + sOrifice + " context " + sCtx + " arousal tier " + tier)
+        akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " (fill V " + fillV + " A " + fillA + " O " + fillO + ") -> sdb_fhu_inflate orifice " + sOrifice + " context " + sCtx + " arousal tier " + tier)
         SkyrimNetApi.RegisterEvent("sdb_fhu_inflate", desc, akActor, None)
-        ; REV-153 (Follow-up Prompt pattern, the REV-134f shape): the direct
-        ; narration is a SEPARATE, MCM-gated surface. The narration yaml
-        ; (sdb_fhu_inflate_narr.yaml, sec.7 DRAFT = register entry 33) matches
-        ; the sdb_fhu_inflate_narr event type ONLY, so the cue (mandatory,
-        ; above) and the narration (optional, Fill Her Up MCM "Follow-up
-        ; Prompt") are fully separable. Default OFF = cue-only. The follow-up
-        ; event's own desc is a plain marker (the rendered text lives in the
-        ; yaml); no template variables per the D8/sec.137 binding rule.
+        ; REV-153: the MCM-gated follow-up narration (separate event type; plain marker desc).
         If akHost.bFHUInflateNarration
             akHost._Log("[SNBaka] FHU inflate: follow-up prompt ON -- narration event fired (REV-153)")
             SkyrimNetApi.RegisterEvent("sdb_fhu_inflate_narr", "[sdb_fhu_inflate_narr] Follow-up narration moment for the inflation cue.", akActor, None)
         Else
             akHost._Log("[SNBaka] FHU inflate: follow-up prompt OFF -- narration skipped (REV-153)")
         EndIf
-    Else
-        ; ---- DEFLATE: per-orifice split (which cum.* float dropped) ----
-        Float dropV = afLastV - afCurV
-        Float dropA = afLastA - afCurA
-        Float dropO = afLastO - afCurO
-        Int orifice = 0
-        If dropV >= dropA && dropV >= dropO && dropV > 0.001
-            orifice = 1
-        ElseIf dropA >= dropO && dropA > 0.001
-            orifice = 2
-        ElseIf dropO > 0.001
-            orifice = 3
-        EndIf
-        If orifice == 0
-            ; No per-orifice delta above threshold: amount dropped, so something
-            ; left -- attribute to the dominant CURRENT load; if every orifice
-            ; reads zero this is an amount-only edge: silent skip, sentinel'd
-            ; (the generic deflate type is retired and never fires).
-            If afCurV <= 0.001 && afCurA <= 0.001 && afCurO <= 0.001
-                akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " amount " + afLast + " -> " + afCur + " -- deflate with no per-orifice signal, no cue (generic type retired)")
-                Return
-            EndIf
-            If afCurV >= afCurA && afCurV >= afCurO
-                orifice = 1
-            ElseIf afCurA >= afCurO
-                orifice = 2
-            Else
-                orifice = 3
-            EndIf
-            akHost._Log("[SNBaka] _FireFHUChange: deflate with no per-orifice delta above threshold -- attributed to dominant current orifice " + orifice)
-        EndIf
-        String evType
-        String desc
-        If orifice == 1
-            evType = "sdb_fhu_deflate_vaginal"
-            desc = akActor.GetDisplayName() + " is suddenly hit by an undeniable need to evacuate -- with legs squeezed together, the pressure pours out of them, leaving their womb lighter."
-        ElseIf orifice == 2
-            evType = "sdb_fhu_deflate_anal"
-            desc = akActor.GetDisplayName() + " can no longer hold it in -- they clench and helplessly let it out of their backside, relief and embarrassment mingling."
-        Else
-            evType = "sdb_fhu_deflate_oral"
-            desc = akActor.GetDisplayName() + " doubles over and brings up what was forced down their throat, eyes watering."
-        EndIf
-        akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " amount " + afLast + " -> " + afCur + " -> " + evType)
-        SkyrimNetApi.RegisterEvent(evType, desc, akActor, None)
+        Return
     EndIf
+    If dropV <= 0.0 && dropA <= 0.0 && dropO <= 0.0
+        akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " -- quiet change (digestion/absorption), no cue (S365)")
+        Return
+    EndIf
+    ; ---- DEFLATE: orifice = the largest drop (REV-149 per-orifice split) ----
+    Int orificeD = 1
+    If dropA > dropV && dropA >= dropO
+        orificeD = 2
+    ElseIf dropO > dropV && dropO > dropA
+        orificeD = 3
+    EndIf
+    String evType
+    String desc
+    If orificeD == 1
+        evType = "sdb_fhu_deflate_vaginal"
+        desc = akActor.GetDisplayName() + " is suddenly hit by an undeniable need to evacuate -- with legs squeezed together, the pressure pours out of them, leaving their womb lighter."
+    ElseIf orificeD == 2
+        evType = "sdb_fhu_deflate_anal"
+        desc = akActor.GetDisplayName() + " can no longer hold it in -- they clench and helplessly let it out of their backside, relief and embarrassment mingling."
+    Else
+        evType = "sdb_fhu_deflate_oral"
+        desc = akActor.GetDisplayName() + " doubles over and brings up what was forced down their throat, eyes watering."
+    EndIf
+    akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " (drop V " + dropV + " A " + dropA + " O " + dropO + ") -> " + evType)
+    SkyrimNetApi.RegisterEvent(evType, desc, akActor, None)
 EndFunction
 
 ; ---- REV-149 (d): CREATURE-CUM AMBIENT CUE ----
@@ -503,13 +538,15 @@ EndFunction
 ; source wordings are sec.7 DRAFTs (rev-154, register entry 34). All
 ; RegisterEvent descs ASCII (REV-146a rider).
 Float Function _FHUMaxInflation() Global
-    ; FHU's vaginal/anal capacity default (sr_inflateConfig.psc L60
-    ; maxInflationDefault = 6.0, assigned at config load L364). No Papyrus
-    ; surface against FHU scripts exists in-tree (no stubs), so the percent
-    ; mapping rides the 6.0 default constant -- NAMED GAP: if the user raises
-    ; maxInflation in FHU's own MCM, these bands still scale to the default
-    ; 6.0 (surfaced at the REV-154 gate report; a live-read pass would need an
-    ; sr_inflateQuest stub, out of Papyrus-only scope).
+    ; S365 leg 1 (F9): the user's own FHU max inflation (sr_inflateConfig.maxInflation, stub-declared); 6.0 =
+    ; FHU's default (maxInflationDefault) when the quest / config is unreadable.
+    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
+    If srq && srq.config
+        Float m = srq.config.maxInflation
+        If m > 0.0
+            Return m
+        EndIf
+    EndIf
     Return 6.0
 EndFunction
 
@@ -921,7 +958,7 @@ String Function GetDedInflation(Actor akActor) Global
     EndIf
     Float now = Utility.GetCurrentRealTime()
     If akActor
-        Float amt = StorageUtil.GetFloatValue(akActor, "sr.inflater.amount", 0.0)
+        Float amt = _Fullness(akActor)
         If amt >= fNotice
             Return _InflationFactsJson(akActor, True, amt, fHeavy, now)
         EndIf
@@ -935,7 +972,7 @@ String Function GetDedInflation(Actor akActor) Global
         While i < n
             Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
             If a && a != akActor && a.GetParentCell() == akActor.GetParentCell() && !a.IsDead()
-                Float amtA = StorageUtil.GetFloatValue(a, "sr.inflater.amount", 0.0)
+                Float amtA = _Fullness(a)
                 If amtA >= fNotice
                     Float d = a.GetDistance(akActor)
                     If bestDist < 0.0 || d < bestDist
@@ -947,7 +984,7 @@ String Function GetDedInflation(Actor akActor) Global
             i += 1
         EndWhile
         If best
-            Float amtBest = StorageUtil.GetFloatValue(best, "sr.inflater.amount", 0.0)
+            Float amtBest = _Fullness(best)
             Return _InflationFactsJson(best, False, amtBest, fHeavy, now)
         EndIf
     EndIf
@@ -968,7 +1005,7 @@ String Function GetDedInflationAny(Actor akObserver) Global
         Return "{\"any\": false}"
     EndIf
     Float fNotice = _AmbNoticeFloor()
-    If StorageUtil.GetFloatValue(akObserver, "sr.inflater.amount", 0.0) >= fNotice
+    If _Fullness(akObserver) >= fNotice
         String selfNm = akObserver.GetDisplayName()
         If selfNm == ""
             selfNm = "the swollen person"
@@ -985,7 +1022,7 @@ String Function GetDedInflationAny(Actor akObserver) Global
     While i < n
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
         If a && a != akObserver && a.GetParentCell() == akObserver.GetParentCell() && !a.IsDead()
-            If StorageUtil.GetFloatValue(a, "sr.inflater.amount", 0.0) >= fNotice
+            If _Fullness(a) >= fNotice
                 Float d = a.GetDistance(akObserver)
                 If bestDist < 0.0 || d < bestDist
                     best = a
@@ -1088,7 +1125,7 @@ String Function _PanelMainJson(Actor akTarget) Global
     If subj == p
         name = "Yourself"
     EndIf
-    Float amt = StorageUtil.GetFloatValue(subj, "sr.inflater.amount", 0.0)
+    Float amt = _Fullness(subj)
     String chips = "{\"label\":" + _PQ("Belly " + _Pct(amt)) + ",\"tone\":\"red\"}"
     chips += ",{\"label\":" + _PQ("Vaginal " + _Pct(StorageUtil.GetFloatValue(subj, "sr.inflater.cum.vaginal", 0.0))) + "}"
     chips += ",{\"label\":" + _PQ("Anal " + _Pct(StorageUtil.GetFloatValue(subj, "sr.inflater.cum.anal", 0.0))) + "}"
@@ -1100,11 +1137,11 @@ String Function _PanelMainJson(Actor akTarget) Global
         Int i = 0
         While i < n
             Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
-            If a && !a.IsDead() && StorageUtil.GetFloatValue(a, "sr.inflater.amount", 0.0) > 0.0
+            If a && !a.IsDead() && _Fullness(a) > 0.0
                 If items != ""
                     items += ","
                 EndIf
-                items += "{\"id\":\"who:" + i + "\",\"label\":" + _PQ(a.GetDisplayName() + " - " + _Pct(StorageUtil.GetFloatValue(a, "sr.inflater.amount", 0.0))) + ",\"stay\":true"
+                items += "{\"id\":\"who:" + i + "\",\"label\":" + _PQ(a.GetDisplayName() + " - " + _Pct(_Fullness(a))) + ",\"stay\":true"
                 If a == subj
                     items += ",\"state\":\"on\""
                 EndIf

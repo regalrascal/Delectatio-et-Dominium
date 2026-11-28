@@ -19,15 +19,24 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Downed** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-060) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-061) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.0
+What's new in 0.6.1
 -------------------
+
+**0.6.1 "Staying Down"**
+- **Down means down:** you, your companions and your enemies stay in the downed pose for the whole encounter.
+- **The struggle:** fight back before a scene; win, and that enemy can't take it further with you.
+- **They talk:** the winners speak as they grab, rob, threaten and humiliate you, each line on its own switch.
+- **Robbed, with a way back:** a report of who took what, and a quest with a map marker for each thief.
+- **One continuous blackout,** then you wake somewhere safe; a companion beside you speaks, or you think.
+- **Cum v2 rebuilt:** lasts as long as you set, on everyone it landed on, comes off with water, baths, other mods'
+  cleans or a cloth; more decal places; Fill Her Up and SlaveTats fixes.
 
 **0.6.0 "Beaten, Not Dead"**
 - **DeD Downed replaces Acheron:** losing a fight downs you instead of killing you, and the winners decide what
@@ -91,8 +100,11 @@ Features
 - **Creatures:** hostile creatures can be drawn into the same lanes (opt-in, needs creature animations).
 - **Everyday moments:** sit on someone's lap, facial expressions on cue, and a set of quick poses (kneel, drink,
   scratch your head, dogeza…).
-- **Cum, narrated:** applied cum becomes part of the story — who applied it, how characters deal with it — with a
-  choice of decal source (OCum, SexLab, SLACS 2 + SCO) and a status page in the menu.
+- **Cum, narrated:** applied cum becomes part of the story — who applied it, how characters deal with it. It lasts as
+  long as you set (**Cum Lasts**, in play time), on everyone it landed on, and comes off with swimming, rain or snow
+  (not under a roof), a Bathing in Skyrim bath, other mods' cleans, or a cloth from the menu's **Clean up** tab — NPCs
+  with a cloth may offer too. Decals come from OCum, SexLab or SLACS 2 + SCO, with an **Extra Decal Source** (OCum or
+  a SlaveTats cum pack) for the places the main one can't draw.
 
 ### Scenes — SexLab and OStim
 - **Either framework, or both:** DeD starts scenes on whichever you run (the MCM picks Auto).
@@ -100,18 +112,28 @@ Features
   installed, so their own scene choice and settings apply.
 - **Richer scene starts:** the narration says who, how and why, from the choices made.
 
-### DeD Downed — beaten, not dead (new in 0.6.0)
+### DeD Downed — beaten, not dead
 - **Downed instead of killed:** the player, companions and everyone else can be downed by a lethal blow, each with
-  its own chance.
-- **The downed menu** (with Baka Interactions): Help Up (costs a health potion in a fight), Talk, Execute with a
-  kill move for your weapon, and Baka's other downed actions. Healing a downed person with a spell or potion gets
-  them up too.
+  its own chance. The downed stay down, in the bleedout pose, until the encounter is over.
+- **The downed menu** (with Baka Interactions): Help Up (costs a health potion in a fight), give a downed companion
+  one of your potions, Talk, Execute with a kill move for your weapon, and Baka's other downed actions. Healing a
+  downed person with a spell or potion gets them up too.
 - **When you lose:** the winners each decide what to do with you and your downed companions — rob you, threaten
-  you, start a scene (alone or as a group), strip, tattoo or paint you, or leave. **You set how often each happens**,
-  from Never to Very often, and whether they stop after one thing or keep going.
-- **Robbery you can undo:** they take gold and an item; it is in their inventory if you hunt them down.
-- **The "after":** the screen fades, time passes, you come to somewhere nearby with a narration — and, if you like,
-  **Wounded** until you sleep (less health and stamina, slower regeneration, shown in your active effects).
+  you, start a scene (alone or as a group), strip, tattoo or paint you, or leave — and they speak to you as they do.
+  **You set how often each happens**, from Never to Very often, with a minimum chance for every allowed outcome;
+  with an arousal framework, an aroused enemy is likelier to want a scene. Each spoken line has its own switch.
+- **The struggle** (with Baka Interactions): before an enemy's first scene with you, you struggle, then they choke
+  the fight out of you. Win, and that enemy can't take it further with you — the others still get their turn.
+- **Robbery you can undo:** they take gold and an item. The DeD menu shows what was taken when you wake, and a quest
+  marks each thief on the map; get your things back to complete it.
+- **The "after":** a moment lingers, you black out, and you wake away from the ones who beat you while they leave for
+  a camp or a dungeon. A companion who went down with you comes round beside you and speaks to you; alone, you have a
+  thought of your own. If you like, you stay **Wounded** until you sleep (less health and stamina, slower
+  regeneration, shown in your active effects).
+- **Guards and creatures:** guards rarely take advantage, never rob you, and arrest you instead. Creatures can down
+  you too, or pick one of your companions.
+- **Special places:** the Soul Cairn, Apocrypha, Sovngarde and Skuldafn either keep everyone alive where they are, or
+  let your death alternative take over (a setting).
 - **Your companions:** they fight on and may heal you back into the fight; after a win they help you up — or, if you
   allow it, take advantage. If you prefer, they surrender with you.
 - **Enemies you beat:** they stay down, then too hurt to fight; talk to them, and when they recover they may decide
@@ -144,9 +166,14 @@ Features
   a mark says and where it is.
 - **AI actions:** NPCs tattoo, brand or paint others in character, and react to marks they notice.
 - **Packs found automatically:** every installed tattoo pack shows up, with toggles to hide the ones you don't want.
+- **Dirt and decals aren't tattoos:** Bathing in Skyrim's dirt and cum-pack decals are never described or chosen as
+  tattoos.
 
 ### Fill Her Up — inflation with a voice
 - **Narrated inflation:** swelling on level-up, release on level-down, creature fills, with ambient follow-ups.
+- **Each orifice its own:** vaginal, anal and oral fills are told apart, and oral cum counts toward fullness.
+- **True to FHU's settings:** digestion and absorption stay quiet instead of reading as expelling, and FHU's own
+  maximum inflation is used.
 - **OStim drives its own fills;** no SexLab bridge needed.
 
 ### Safety and control
@@ -166,7 +193,7 @@ Installer options
 | **GS Poses** | yes | The pose grid, pose actions, Sanguine / Sheogorath | GSPoses |
 | **FHU Inflation** | when FHU is found | Inflation narration | Fill Her Up — Baka Edition |
 | **SlaveTats** | when SlaveTats is found | Tattoos, makeup, descriptions, the tattoo section | SlaveTats |
-| **DeD Downed** | yes | Downs instead of deaths, the encounter, robbery, companions, parley | — |
+| **DeD Downed** | yes | Downs instead of deaths, the encounter, the struggle, robbery and the thief quest, companions, parley | — |
 
 Each module is inert without its prerequisite: its settings grey out and it does nothing rather than breaking.
 
@@ -180,8 +207,8 @@ Requirements
 | **Required** | Skyrim SE 1.5.97 or AE 1.6.x · [SKSE64](https://skse.silverlock.org/) · [SkyrimNet](https://github.com/MinLL/SkyrimNet-GamePlugin) 0.25 or later · [Magelight UI](https://www.nexusmods.com/skyrimspecialedition/mods/193303) 1.9.0+ · [SkyUI](https://www.nexusmods.com/skyrimspecialedition/mods/12604) · [PapyrusUtil](https://www.nexusmods.com/skyrimspecialedition/mods/13048) · [Baka Motion Data Pack](https://www.loverslab.com/files/file/26992-baka-motion-data-pack/) (run Pandora / Nemesis / FNIS) |
 | **Scenes (at least one)** | [SexLab Framework](https://www.loverslab.com/files/file/20058-sexlab-se-sex-animation-framework-v166d-08292026/) · OStim Standalone. Without either, escalation simply won't start a scene. |
 | **Per module** | [GSPoses by Gunslicer](https://www.patreon.com/Gunslicer/posts/pose-mod-02-06-159933025) (GS Poses) · [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) (FHU) · [SlaveTats](https://www.loverslab.com/files/file/619-slavetats/) + JContainers (SlaveTats; [SlaveTats NG](https://www.loverslab.com/files/file/35989-slavetatsng/) recommended) |
-| **Recommended** | [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet) (scene hand-off) · an arousal framework (OSL Aroused or SL Aroused NG) · [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909) · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663) (the injured look for beaten enemies) · [SeverActions](https://github.com/Severause/SeverActions) |
-| **Optional** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) or SLACS 2 + SCO (cum decals) · [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) (tattoo live preview) · Devious Devices (restraints) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/) (Sell to Slavery) · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/) (Enslave Follower) · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296) · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374) |
+| **Recommended** | [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet) (scene hand-off) · an arousal framework (OSL Aroused or SL Aroused NG; also raises the chance of a scene after a defeat) · [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909) · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663) (the injured look for beaten enemies) · [SeverActions](https://github.com/Severause/SeverActions) |
+| **Optional** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) or SLACS 2 + SCO (cum decals) · a SlaveTats cum pack (the Extra Decal Source) · Bathing in Skyrim (baths and wash rags clear cum; the wipe animation) · [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) (tattoo live preview) · Devious Devices (restraints) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/) (Sell to Slavery) · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/) (Enslave Follower) · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296) · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374) |
 | **No longer needed** | PrismaUI (since 0.5.0) · Acheron (since 0.6.0) |
 
 **Game versions:** SE 1.5.97 and AE 1.6.x are tested in-house. The DLLs use Address Library, so 1.7 with matching SKSE
@@ -196,8 +223,10 @@ Compatibility
 | Mod | How DeD works with it |
 |---|---|
 | **Acheron** | Replaced by DeD Downed. If it stays installed, switch it off in its own MCM; DeD Downed waits until you do. |
-| **Death alternatives** (e.g. Respawn) | DeD Downed acts before them; when its roll says "not this time", they run as before. |
-| **Press E to Heal Followers** | No double potion: DeD's downs don't use the engine bleedout, so only DeD's Help Up applies to them. |
+| **Death alternatives** (e.g. Respawn) | DeD Downed acts before them and keeps you down through its encounter; when its roll says "not this time", or in a special place set to allow death, they run as before. |
+| **Press E to Heal Followers** | Works as usual in a fight. During a DeD down, DeD's own healing takes over; without the mod, DeD's downed menu offers the same help. |
+| **Bathing in Skyrim** | Its baths and wash rags clear DeD's cum, and its dirt is never mistaken for a tattoo. |
+| **TNG / SoS** | Futa characters are recognised as cum sources through OStim. |
 | **[SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) / [OStimNet](https://github.com/tetherball88/OStimNet)** | Scenes hand off to them (setting Hand Off Scene Setup). |
 | **SeverActions** | Works alongside; its downed and captive actions add to the AI's options. |
 | **Devious Devices** | Restraints given through DeD Downed are recognised; locked devices stay on without their key. |
@@ -241,6 +270,7 @@ Support and troubleshooting
 - **Wait it out:** downs and "too hurt to fight" end on their timers (1–10 minutes, in DeD Downed's settings); a wait
   or sleep clears them.
 - **Panic Reset** (MCM → Settings) clears every stuck hold and restores your controls. Always safe to press.
+- **Stuck in black after a defeat:** the screen lifts by itself after a minute and a half.
 
 **The menu doesn't open:** check Magelight UI 1.9.0+ is installed and active, and that the DeD Interact power is in
 your powers list.

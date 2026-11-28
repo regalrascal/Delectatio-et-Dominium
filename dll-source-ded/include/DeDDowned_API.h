@@ -98,6 +98,16 @@ namespace DeDDowned
 		// Acquaintance when lower; the originals are kept in the DWND row. off: both restored. Game thread.
 		void (*SetNonViolent)(std::uint32_t actorFormId, bool on);
 		bool (*IsNonViolent)(std::uint32_t actorFormId);
+
+		// ---- S363: healing plays out (user ruling) ----
+		// The helper's weakest health potion moves to the target, who drinks it (instant or over time). 1 = given,
+		// 0 = no potion. No recovery here: DeDDowned.dll stands the target up once real health passes 30%.
+		int (*GiveHealing)(std::uint32_t helperFormId, std::uint32_t targetFormId);
+		// S363 G2: true for a few seconds after GiveHealing handed the target a potion (that drink is allowed).
+		bool (*HealingGivenRecently)(std::uint32_t targetFormId);
+		// S363 H2: the potion GiveHealing last handed the target within 120 s (0 = none); its running effects count as a
+		// helper's heal while the target is downed.
+		std::uint32_t (*GivenPotion)(std::uint32_t targetFormId);
 	};
 
 #ifndef DEDDOWNED_API_NO_LOADER

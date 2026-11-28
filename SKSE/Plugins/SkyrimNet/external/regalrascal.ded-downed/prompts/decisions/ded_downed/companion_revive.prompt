@@ -1,0 +1,34 @@
+{# DeD Downed (S363, user rules R1): the player is down in the middle of a fight; one companion still standing decides
+   whether to finish the fight first or break off, go to the player and get them back up. Context from DeDDowned.dll:
+   companionId (FormID), playerId (FormID), playerName, location (text), companionHealth (percent), enemies (list of
+   {name, health} - health in percent), potions (how many health potions the companion carries), healSpell (the name
+   of a healing spell it knows, "" when none), again (true = asked again while still fighting).
+   Read by question id: action -> revive / fight. A failed or late answer falls back to DeDDowned.dll's fixed rule
+   (fight on only when clearly winning). LLM-facing; DRAFT at the user's pen. #}
+{% set companion = formid_to_uuid(companionId) %}
+
+[ state companion ]
+    ### {{ decnpc(companion).name }}
+    {{ render_character_profile("short_inline", companion) }}
+[ end state ]
+
+[ state fight ]
+    {{ decnpc(companion).name }} travels with {{ playerName }} and is fighting beside them{% if location != "" %} at {{ location }}{% endif %}. {{ playerName }} has just been beaten down and lies helpless on the ground; the enemies have not finished them.
+    {{ decnpc(companion).name }} is at {{ companionHealth }}% health{% if potions > 0 %} and carries {{ potions }} health potion{% if potions > 1 %}s{% endif %}{% else %} and has no health potion{% endif %}{% if healSpell != "" %}, and knows the healing spell {{ healSpell }}{% endif %}.
+    Still fighting them:
+    {% for e in enemies %}
+    - {{ e.name }} at {{ e.health }}% health
+    {% endfor %}
+    {% if again %}
+    {{ decnpc(companion).name }} chose to keep fighting a moment ago; {{ playerName }} is still down.
+    {% endif %}
+    Reviving {{ playerName }} means breaking off, running to them through the fight, kneeling beside them and using a potion or a healing spell - the enemies are free to strike {{ decnpc(companion).name }} while they do.
+[ end state ]
+
+[ question action choice ]
+    What does {{ decnpc(companion).name }} do now, judging from `companion` (their courage, loyalty and fighting sense) and from `fight` (who is winning)?
+    [ criteria ]
+    revive: breaks off the fight, goes to {{ playerName }} and gets them back on their feet
+    fight: finishes the fight first, because they can win it and {{ playerName }} is safer once the enemies are down
+    [ end criteria ]
+[ end question ]

@@ -1,0 +1,42 @@
+name: WipeCum
+description: |
+  The speaker wipes cum off themselves or off the player with a cloth from their own pack (a
+  Linen Wrap or a wash rag). The cloth is used up. Only when the one being cleaned actually has
+  cum on them.
+
+  WHEN A CHARACTER WOULD DO THIS:
+  - Cleaning up after sex, their own body or the player's
+  - Tending to someone they care about, or tidying them before others see
+  - A rough, hurried wipe from someone who wants the evidence gone
+
+  DO NOT USE:
+  - When nobody nearby has cum on them
+  - During combat
+
+  CONSEQUENCES:
+  - The cum is gone from the chosen place (or from everywhere with "all")
+  - The speaker's cloth is spent
+
+questEditorId: SkyrimNet_BakaIntegration
+scriptName: SkyrimNet_BakaIntegration
+executionFunctionName: WipeCum_Execute
+eligibilityScriptName: SkyrimNet_BakaIntegration
+eligibilityFunctionName: WipeCum_IsEligible
+
+parameterMapping:
+  - type: speaker
+    name: akSpeaker
+    description: The character doing the wiping (they need the cloth).
+  - type: dynamic
+    name: asTarget
+    description: "Who is wiped: self or player"
+  - type: dynamic
+    name: asPart
+    description: "all|mouth|face|throat|chest|belly|vagina|rectum|butt|thighs|hands|feet"
+  - type: dynamic
+    name: asStyle
+    description: "roughly|normally|gently"
+
+enabled: true
+defaultPriority: 2
+customCategory: SNBaka_Intimate

@@ -1,5 +1,8 @@
 #include "PCH.h"
 #include "PanelHost.h"
+
+#include <atomic>   // S363 F10
+#include <chrono>
 #include "ModuleRegistry.h"
 #include "PanelFlags.h"
 #include "EventPump.h"
@@ -151,6 +154,24 @@ namespace DeD
 	{
 		static PanelHost s;
 		return s;
+	}
+
+	namespace
+	{
+		std::atomic<std::int64_t> g_powerOpenMs{ 0 };   // S363 F10: the last native power open (steady clock, ms)
+
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+	}
+
+	void PanelHost::NotePowerOpen() { g_powerOpenMs = NowMs(); }
+
+	bool PanelHost::PowerOpenedRecently(float a_seconds)
+	{
+		const auto at = g_powerOpenMs.load();
+		return at != 0 && NowMs() - at < static_cast<std::int64_t>(a_seconds * 1000.0f);
 	}
 
 	const std::vector<std::string>& PanelHost::Listeners()
