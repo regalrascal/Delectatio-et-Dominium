@@ -726,7 +726,7 @@ EndFunction
 ; spank set as fallback. Composes with Strip naturally (post-strip skin is
 ; the exposed canvas). Refusals are reason-coded traces (empty-state
 ; refusals per the ruling-2B service contract).
-Bool Function ForcedTattoo(Actor akAggressor, Actor akVictim) Global
+Bool Function ForcedTattoo(Actor akAggressor, Actor akVictim, Bool abVisible = False) Global
     If !akAggressor || !akVictim
         Debug.Trace("[SNBaka.ST] ForcedTattoo: REFUSED [null] - null actor leg")
         Return False
@@ -743,13 +743,73 @@ Bool Function ForcedTattoo(Actor akAggressor, Actor akVictim) Global
     ; Leg 5 / T1 (D-T1, D-T2): the defeat/spank slot sets are retired. The forced service picks
     ; from the Forced method's enabled TATTOO packs, body-compat screened (curate-before-pick;
     ; the REV-150.1 male whitelist rides inside _CuratedCandidates via _WearableBy).
-    String[] pick = CuratedLLMPick(akVictim, "forced")
+    String[] pick
+    If abVisible
+        pick = CuratedVisiblePick(akVictim, "forced", "tattoo")   ; S377 AC4d
+    Else
+        pick = CuratedLLMPick(akVictim, "forced")
+    EndIf
     If pick.Length < 2 || pick[0] == "" || pick[1] == ""
         Debug.Trace("[SNBaka.ST] ForcedTattoo: REFUSED [noeligible] - no enabled Forced tattoo pack has an entry " + akVictim.GetDisplayName() + " can wear -- T1")
         Return False
     EndIf
     Debug.Trace("[SNBaka.ST] ForcedTattoo: Forced-method pick '" + pick[1] + "' (" + pick[0] + ") -- T1")
-    Return ApplyTattoo(akVictim, pick[0], pick[1], -1, True, "forced")
+    Bool ok = ApplyTattoo(akVictim, pick[0], pick[1], -1, True, "forced")
+    _NoteForced(akVictim, pick, ok)
+    Return ok
+EndFunction
+
+; S377 AC4d (DeD Downed, your fight: an encounter's forced makeup was black paint on the right toenails - nothing you
+; would notice): the curated candidates on the Face or Body area first (an entry with no area counts as Body, as
+; layer 1 reads it); any curated candidate when none is there.
+String[] Function CuratedVisiblePick(Actor akTarget, String asMethod = "forced", String asStyle = "tattoo") Global
+    String[] out = Utility.CreateStringArray(2, "")
+    String[] cands = _CuratedCandidates(akTarget, asMethod, asStyle)
+    If cands.Length == 0
+        Return CuratedLLMPick(akTarget, asMethod, asStyle)
+    EndIf
+    String[] vis = Utility.CreateStringArray(cands.Length, "")
+    Int n = 0
+    Int i = 0
+    While i < cands.Length
+        Int sep = StringUtil.Find(cands[i], "|")
+        If sep > 0
+            String area = _ResolveAreaFor(StringUtil.Substring(cands[i], 0, sep), StringUtil.Substring(cands[i], sep + 1))
+            If area == "Face" || area == "Body" || area == ""
+                vis[n] = cands[i]
+                n += 1
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    String pick = ""
+    If n > 0
+        pick = vis[Utility.RandomInt(0, n - 1)]
+    Else
+        pick = cands[Utility.RandomInt(0, cands.Length - 1)]
+    EndIf
+    Int sep2 = StringUtil.Find(pick, "|")
+    out[0] = StringUtil.Substring(pick, 0, sep2)
+    out[1] = StringUtil.Substring(pick, sep2 + 1)
+    Debug.Trace("[SNBaka.ST] CuratedVisiblePick: " + n + " of " + cands.Length + " " + asStyle + " candidates on face / body -> '" + out[1] + "' -- S377 AC4d")
+    Return out
+EndFunction
+
+; S377 (the DeD Downed defeat history): what the last forced tattoo / makeup on this actor was, for DeD's report
+Function _NoteForced(Actor akVictim, String[] akPick, Bool abOk) Global
+    If !akVictim
+        Return
+    EndIf
+    If !abOk || akPick.Length < 2
+        StorageUtil.SetStringValue(akVictim, "SNBaka.ST.LastForced", "")
+        Return
+    EndIf
+    String area = _ResolveAreaFor(akPick[0], akPick[1])
+    String what = "'" + akPick[1] + "'"
+    If area != ""
+        what = what + " (" + area + ")"
+    EndIf
+    StorageUtil.SetStringValue(akVictim, "SNBaka.ST.LastForced", what)
 EndFunction
 
 ; REV-150.1: pick a random male-curated entry from the discovered cache.
@@ -2770,18 +2830,25 @@ EndFunction
 ; S316 MAKEUP LANES (placeholder text; register entry 60)
 ; ------------------------------------------------------------------
 ; Down-tab "Force Makeup": a random Forced-method makeup pack entry the victim can wear.
-Bool Function ForcedMakeup(Actor akAggressor, Actor akVictim) Global
+Bool Function ForcedMakeup(Actor akAggressor, Actor akVictim, Bool abVisible = False) Global
     If !akAggressor || !akVictim || !Installed()
         Debug.Trace("[SNBaka.ST] ForcedMakeup: REFUSED [null/absent]")
         Return False
     EndIf
-    String[] pick = CuratedLLMPick(akVictim, "forced", "makeup")
+    String[] pick
+    If abVisible
+        pick = CuratedVisiblePick(akVictim, "forced", "makeup")   ; S377 AC4d
+    Else
+        pick = CuratedLLMPick(akVictim, "forced", "makeup")
+    EndIf
     If pick.Length < 2 || pick[0] == "" || pick[1] == ""
         Debug.Trace("[SNBaka.ST] ForcedMakeup: REFUSED [noeligible] - no enabled Forced makeup pack fits " + akVictim.GetDisplayName())
         Return False
     EndIf
     Debug.Trace("[SNBaka.ST] ForcedMakeup: '" + pick[1] + "' (" + pick[0] + ") on " + akVictim.GetDisplayName())
-    Return ApplyTattoo(akVictim, pick[0], pick[1], -1, True, "forced")
+    Bool ok = ApplyTattoo(akVictim, pick[0], pick[1], -1, True, "forced")
+    _NoteForced(akVictim, pick, ok)
+    Return ok
 EndFunction
 
 ; ApplyMakeup action (willing): a random Voluntary-method makeup pack entry the target can wear.

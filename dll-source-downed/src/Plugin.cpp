@@ -210,10 +210,119 @@ namespace
 		return it != g_decided.end() && Now() - it->second < 0.5f;
 	}
 
+	// S375 the Downed test harness: while it runs nothing reaches SkyrimNet (no lines, no LLM decisions - the
+	// test answers them itself)
+	bool        g_testQuiet = false;
+	std::string g_testAct = "threaten";   // the victors' answer while quiet
+	std::string g_testSpoils;             // the companions' answer while quiet ("" = none forced)
+	bool g_turnWaiting = false;  // S376 AB5: the next turn waits for its victors to stop fighting
+	int  g_redowns = 0;          // S374 AA1: re-downs this encounter (capped)
+	bool g_ownRecover = false;   // S374 AA1: DeDDowned's own stand-ups (EndEncounter) pass the re-down guard
+
 	bool IsCompanion(RE::Actor* a_actor)
 	{
 		return a_actor && !a_actor->IsPlayerRef() &&
 		       (a_actor->IsPlayerTeammate() || (g_followerFaction && a_actor->IsInFaction(g_followerFaction)));
+	}
+
+	// ---- S374 (spec 27): who owns a down ----
+	// 27.5 brawls are not ours: the vanilla brawl quest (DGIntimidateQuest, Brawl Bugs CE keeps it) with either actor in
+	// its aliases, or (belt, D-27c) an unarmed blow between two actors who are not hostile to each other and not in
+	// combat with anyone else.
+	RE::TESQuest* g_brawlQuest = nullptr;
+
+	bool InQuestAliases(RE::Actor* a_actor, RE::TESQuest* a_quest)
+	{
+		if (!a_actor || !a_quest || !a_quest->IsRunning()) return false;
+		auto* xa = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>();
+		if (!xa) return false;
+		RE::BSReadLockGuard lk(xa->lock);
+		for (auto* d : xa->aliases)
+			if (d && d->quest == a_quest) return true;
+		return false;
+	}
+
+	bool Unarmed(RE::Actor* a_actor)
+	{
+		for (const bool left : { false, true }) {
+			auto* o = a_actor->GetEquippedObject(left);
+			auto* w = o ? o->As<RE::TESObjectWEAP>() : nullptr;
+			if (o && (!w || w->GetWeaponType() != RE::WEAPON_TYPE::kHandToHandMelee)) return false;
+		}
+		return true;
+	}
+
+	bool IsBrawl(RE::Actor* a_victim, RE::Actor* a_attacker)
+	{
+		if (!a_victim || !a_attacker) return false;
+		if (g_brawlQuest && (InQuestAliases(a_victim, g_brawlQuest) || InQuestAliases(a_attacker, g_brawlQuest))) return true;
+		if (a_attacker->IsHostileToActor(a_victim) || a_victim->IsHostileToActor(a_attacker) || !Unarmed(a_attacker)) return false;
+		for (auto* x : { a_victim, a_attacker }) {   // a fistfight between these two only
+			if (!x->IsInCombat()) continue;
+			const auto t = x->GetActorRuntimeData().currentCombatTarget.get();
+			if (t && t.get() != a_victim && t.get() != a_attacker) return false;
+		}
+		return true;
+	}
+
+	// 27.3 the fight tracker: a fight is going on for an actor when it is in combat, or a hostile hit it / it hit someone
+	// within the last 10 s (the hits come from the HitSink's g_lastHit; brawl hits are never noted).
+	bool FightGoingOn(RE::Actor* a_actor)
+	{
+		if (!a_actor) return false;
+		if (a_actor->IsInCombat()) return true;
+		const auto id = a_actor->GetFormID();
+		std::lock_guard lk(g_hitMx);
+		for (const auto& [victim, hit] : g_lastHit) {
+			if (Now() - hit.at > 10.0f || (victim != id && hit.by != id)) continue;
+			auto* other = RE::TESForm::LookupByID<RE::Actor>(victim == id ? hit.by : victim);
+			if (other && other != a_actor && (other->IsHostileToActor(a_actor) || other->IsInCombat())) return true;
+		}
+		return false;
+	}
+
+	// S378 AD2 / AD3 (the third test run: a bandit that attacks through its aggression is not faction-hostile, so its
+	// blow on a Baka-downed player was not an enemy's, and a bandit third party that beat the victors "rescued" you):
+	// a_actor would attack a_target when the engine says hostile, or by the Creation Kit's aggression rule on its fight
+	// reaction to a_target (1 attacks enemies, 2 enemies and neutrals, 3 anyone). Never a companion, the player, the
+	// dead or a non-violent actor.
+	bool WouldAttack(RE::Actor* a_actor, RE::Actor* a_target)
+	{
+		if (!a_actor || !a_target || a_actor == a_target || a_actor->IsPlayerRef() || a_actor->IsDead() || IsCompanion(a_actor)) return false;
+		if (g_api && g_api->IsNonViolent && g_api->IsNonViolent(a_actor->GetFormID())) return false;
+		if (a_actor->IsHostileToActor(a_target)) return true;
+		const float ag = a_actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kAggression);
+		if (ag < 0.5f) return false;
+		if (ag >= 2.5f) return true;
+		const auto r = a_actor->GetFactionReaction(a_target);
+		if (r == RE::FIGHT_REACTION::kEnemy) return true;
+		return ag >= 1.5f && r == RE::FIGHT_REACTION::kNeutral;
+	}
+
+	std::string KindOf(std::uint32_t a_id)
+	{
+		if (!g_api || !g_api->GetDownKind) return {};
+		char b[16]{};
+		g_api->GetDownKind(a_id, b, sizeof(b));
+		return b;
+	}
+
+	std::string RoleOf(std::uint32_t a_id)
+	{
+		if (!g_api || !g_api->GetEncounterRole) return {};
+		char b[16]{};
+		g_api->GetEncounterRole(a_id, b, sizeof(b));
+		return b;
+	}
+
+	void SetRole(std::uint32_t a_id, const char* a_role)
+	{
+		if (g_api && g_api->SetEncounterRole) g_api->SetEncounterRole(a_id, a_role);
+	}
+
+	void ClearRoster()
+	{
+		if (g_api && g_api->ClearRoster) g_api->ClearRoster();
 	}
 
 	void SendModEvent(const char* a_name, RE::TESForm* a_sender, const std::string& a_str)
@@ -249,7 +358,8 @@ namespace
 		const char* unit;
 		float       def;
 		bool        level = false;   // S351 (D-A65): a five-level outcome setting (Never .. Very often)
-		int         need = 0;        // outcome owner: 0 DeD Downed, 1 Baka, 2 Baka + SexLab / OStim, 3 Baka + SlaveTats
+		int         need = 0;        // outcome owner: 0 DeD Downed, 1 Baka, 2 Baka + SexLab / OStim, 3 Baka + SlaveTats,
+		                             // 4 Baka + Simple Slavery++, 5 Baka + Follower Slavery (S371)
 		bool        info = false;    // shown only (greyed), never set
 	};
 	// Labels and descriptions are placeholders (register entry 74).
@@ -258,6 +368,7 @@ namespace
 		{ "chance.companion", "Downed instead of killed", "Companions", "Chance for your companions.", false, 0, 100, 5, "%", 100 },
 		{ "chance.npc", "Downed instead of killed", "Everyone else", "Chance for every other person.", false, 0, 100, 5, "%", 50 },
 		{ "time.downed", "Timers", "Time downed", "How long a downed person stays on the ground before getting up (real seconds while the game runs).", false, 60, 600, 30, " s", 300 },   // S341 user: 1-10 min, default 5
+		{ "interrupt.hold", "Timers", "Interrupted encounter hold", "When someone else attacks the enemies who beat you, how long you and your companions stay down before getting up hurt (real seconds).", false, 30, 600, 10, " s", 120 },   // S374 AA6 (draft, register 104)
 		{ "time.pacified", "Timers", "Time unable to fight", "After getting up, how long they stay too hurt to fight.", false, 60, 600, 30, " s", 300 },   // S341 user: 1-10 min, no 0
 		{ "time.grace", "Timers", "Second blow grace", "Right after someone goes down, hits on them are absorbed for this long.", false, 0, 60, 0.5f, " s", 1.5f },
 		{ "combat.protected", "Combat", "Downed people are protected", "When on, no hit kills a downed person.", true, 0, 1, 1, "", 0 },
@@ -289,8 +400,14 @@ namespace
 		{ "out.tattoo", "What victors may do", "Tattoo", "They mark the person with a tattoo.", false, 0, 4, 1, "", 1, true, 3 },
 		{ "out.makeup", "What victors may do", "Force makeup", "They paint the person's face to humiliate them.", false, 0, 4, 1, "", 1, true, 3 },
 		{ "out.execute", "What victors may do", "Execute", "They kill the person. On you this is death.", false, 0, 4, 1, "", 0, true, 1 },
+		// S371 (slavery hand-offs spec 7.1): how often a victor picks each (the selection chance); shown only when the mod
+		// is installed. Drafts (register entry 103).
+		{ "out.sell", "What victors may do", "Sell into slavery", "They haul you off to a slave auction (Simple Slavery Plus Plus). Only ever you, never a companion.", false, 0, 4, 1, "", 1, true, 4 },
+		{ "out.enslave", "What victors may do", "Take a companion as a slave", "They take one of your downed companions away as a slave (Follower Slavery Mod).", false, 0, 4, 1, "", 1, true, 5 },
 		{ "out.tie", "What victors may do", "Tie up", "Coming later: it would leave you stranded with no way out yet.", false, 0, 0, 0, "", 0, false, 0, true },
 		{ "out.leave", "What victors may do", "Leave", "They leave the person where they lie (always possible).", false, 1, 4, 1, "", 2, true, 0 },
+		{ "encounter.companionshare", "What victors may do", "Companions as targets", "The least chance that a victor turns to one of your downed companions instead of you, when companions lie beaten beside you.", false, 0, 100, 5, "%", 30 },   // S377 AC5 (draft, register 106)
+		{ "struggle.npcwin", "What victors may do", "Companions win a struggle", "The chance that a downed companion (or any downed character other than you) breaks free when a victor grapples them. You play your own struggle.", false, 0, 100, 5, "%", 15 },   // S378 (draft, register 107)
 		{ "encounter.keepgoing", "What victors may do", "Victors keep going until they lose interest", "Off: one thing per victor (plus a robbery). On: after each turn a victor may go on, until they have had enough.", true, 0, 1, 1, "", 0 },
 		{ "encounter.maxturns", "What victors may do", "Most turns per victor", "With \"keep going\" on: the most turns one victor takes.", false, 1, 10, 1, "", 3 },
 		// S352 (A4 leg 5, spec 15 / 7.1): companions and beaten enemies
@@ -311,10 +428,24 @@ namespace
 		{ "speak.tattoo", "Spoken lines", "Tattooing is spoken", "The victor mocks the person they tattoo.", true, 0, 1, 1, "", 1 },
 		{ "speak.makeup", "Spoken lines", "Forced makeup is spoken", "The victor mocks the person whose face they paint.", true, 0, 1, 1, "", 1 },
 		{ "speak.execute", "Spoken lines", "An execution is spoken", "The victor speaks before the killing blow.", true, 0, 1, 1, "", 1 },
+		{ "speak.sell", "Spoken lines", "A sale is spoken", "The victor speaks as they size you up for the slave market.", true, 0, 1, 1, "", 1 },   // S371
+		{ "speak.enslave", "Spoken lines", "Taking a slave is spoken", "The victor speaks as they bind a companion to take them away.", true, 0, 1, 1, "", 1 },   // S371
 		{ "speak.struggle", "Spoken lines", "The struggle starts", "The victor speaks as they grab the person and the struggle begins.", true, 0, 1, 1, "", 1 },
 		{ "speak.struggleend", "Spoken lines", "The struggle ends", "The victor reacts when the struggle is decided: the person broke free, or was choked down.", true, 0, 1, 1, "", 1 },
 		{ "speak.wake", "Spoken lines", "A companion speaks on waking", "A companion who comes round beside you speaks to you once you can see again.", true, 0, 1, 1, "", 1 },
 		{ "speak.wakethought", "Spoken lines", "Your thought on waking", "Waking up alone, you have a thought of your own.", true, 0, 1, 1, "", 1 },
+		{ "speak.gloat", "Spoken lines", "A victor gloats", "When a victor's turn goes quiet, they gloat over and threaten the person on the ground.", true, 0, 1, 1, "", 1 },   // S377 AC4 (draft, register 106)
+		{ "speak.leave", "Spoken lines", "A victor walks away", "A victor who is done with you says so as they leave you lying there.", true, 0, 1, 1, "", 1 },   // S374 26.4 (draft)
+		{ "speak.spoils", "Spoken lines", "A companion's deed is spoken", "A companion who acts on a beaten enemy says something about it.", true, 0, 1, 1, "", 1 },   // S374 27.6 (draft)
+		// S374 27.6: companions and beaten enemies (drafts, register 104)
+		{ "spoils.chance", "Companions and beaten enemies", "Companions act on beaten enemies", "How likely each companion is to do something to an enemy left beaten on the ground once a fight is won.", false, 0, 4, 1, "", 2, true, 0 },
+		{ "spoils.sex", "Companions and beaten enemies", "Take them", "A sexual scene with the beaten enemy (SexLab or OStim).", false, 0, 4, 1, "", 1, true, 2 },
+		{ "spoils.harass", "Companions and beaten enemies", "Harass and grope", "Rough handling, groping and mockery.", false, 0, 4, 1, "", 2, true, 1 },
+		{ "spoils.tie", "Companions and beaten enemies", "Tie them up", "Bind the beaten enemy and leave them tied.", false, 0, 4, 1, "", 1, true, 1 },
+		{ "spoils.strip", "Companions and beaten enemies", "Strip them", "Take their clothes and armour.", false, 0, 4, 1, "", 1, true, 1 },
+		{ "spoils.rob", "Companions and beaten enemies", "Loot them for you", "Go through their pockets and hand you what they find.", false, 0, 4, 1, "", 2, true, 0 },
+		{ "spoils.execute", "Companions and beaten enemies", "Finish them", "Kill the beaten enemy where they lie.", false, 0, 4, 1, "", 0, true, 1 },
+		{ "spoils.leave", "Companions and beaten enemies", "Leave them", "Leave the beaten enemy alone (always possible).", false, 1, 4, 1, "", 2, true, 0 },
 	};
 	constexpr const char* kSpokenGroup = "Spoken lines";
 
@@ -375,6 +506,19 @@ namespace
 	{
 		const auto id = a_victim->GetFormID();
 		const auto phase = g_api->GetPhase(id);
+		if (IsBrawl(a_victim, a_attacker)) {   // S374 27.5
+			SKSE::log::info("{} BRAWL: {} vs {} - left to the brawl (27).", kTag, Name(a_victim), Name(a_attacker));
+			return Lethal::Kill;
+		}
+		if (phase == DeDDowned::Phase::Downed && a_attacker && (a_victim->IsPlayerRef() || IsCompanion(a_victim)) && KindOf(id) == "baka" &&
+			(a_attacker->IsHostileToActor(a_victim) || a_attacker->IsInCombat() ||
+				// S378 AD2: an attacker who would attack you by its aggression - not the Baka down's own aggressor, not in a scene
+				(WouldAttack(a_attacker, a_victim) && !InScene(a_attacker) &&
+					(!g_api->GetAggressor || g_api->GetAggressor(id) != a_attacker->GetFormID())))) {   // S374 27.2: the one upgrade
+			if (g_api->SetDownKind) g_api->SetDownKind(id, "party");
+			SKSE::log::info("{} KIND {}: Baka down -> party defeat (a hostile's blow by {}{}) (27 / AD2).", kTag, Name(a_victim), Name(a_attacker),
+				a_attacker->IsHostileToActor(a_victim) || a_attacker->IsInCombat() ? "" : ", aggressive");
+		}
 		if (phase == DeDDowned::Phase::Downed) {
 			// S363 F4: lingering damage with no attacker never finishes a downed person; a new blow follows the rules
 			const char* src = !a_attacker ? "none" : a_attacker->IsPlayerRef() ? "player" : IsCompanion(a_attacker) ? "companion" : "npc";
@@ -414,6 +558,10 @@ namespace
 		}
 		if (InScene(a_victim)) {
 			SKSE::log::info("{} ROLL skipped: {} is in a SexLab / OStim scene (vanilla blow).", kTag, Name(a_victim));
+			return Lethal::Kill;
+		}
+		if (a_victim->IsPlayerRef() && g_api && g_api->GetSetting("state.dhlp", 0.0f) >= 0.5f) {   // S371
+			SKSE::log::info("{} ROLL skipped: a captivity mod has DeD stand down (dhlp-Suspend) - vanilla blow.", kTag);
 			return Lethal::Kill;
 		}
 		const bool player = a_victim->IsPlayerRef();
@@ -476,6 +624,9 @@ namespace
 	// skipped it, the engine's essential bleedout started, LoreRim Respawn took the player 10 s later): while DeD holds
 	// a life - a downed player or companion, the player in an encounter or right after the "after" - health never
 	// stays below 1, whatever lowered it, and the engine's queued kill is cleared in the same call.
+	bool AfterActiveFwd();   // S374: below (AfterActive)
+	bool PlayerRawHeld();    // S374: below (g_rawHold)
+
 	bool HeldByDeD(RE::Actor* a_actor)
 	{
 		if (!a_actor || !g_api || a_actor->IsDead()) return false;
@@ -557,6 +708,18 @@ namespace
 		const auto id = a_this->GetFormID();
 		const float hp = Health(a_this);
 		const float keep = hp > 1.0f ? 1.0f - hp : 0.0f;   // the delta that leaves the victim at 1 health
+		// S374 AA3: an actor a party defeat holds takes no harm at all, from anyone
+		if (RoleOf(id) == "party") {
+			if (DiagBudget(id)) SKSE::log::info("{} HELD-BLOW cleared: {:.1f} on {} (a party defeat holds them) (AA3).", kTag, -out, Name(a_this));
+			return 0.0f;
+		}
+		// S374 AA3 (test of [S369b]: a bandit's blow inside the encounter's scene went through - vanilla bleedout, Respawn):
+		// while DeD manages the player, a blow in a SexLab / OStim scene never takes them below 1 health
+		if (a_this->IsPlayerRef() && InScene(a_this) && hp + out <= 1.0f &&
+			(g_api->GetPhase(id) != DeDDowned::Phase::None || g_encounter.load() || AfterActiveFwd() || PlayerRawHeld())) {
+			SKSE::log::info("{} SCENE-BLOW kept at 1: {:.1f} on you in a scene while DeD manages you (AA3).", kTag, -out);
+			return keep < 0.0f ? T::func(a_this, a_av, keep) : 0.0f;
+		}
 		// S363 F3: a player DeD holds downed takes no harm at all (executions kill through Kill(), not damage)
 		if (a_this->IsPlayerRef() && g_api->GetPhase(id) == DeDDowned::Phase::Downed) {
 			if (DiagBudget(id))
@@ -727,7 +890,11 @@ namespace
 		std::unordered_set<std::uint32_t> next;
 		for (const auto id : ids) {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
-			if (a && !a->IsDead() && g_api->IsPacified(id)) next.insert(id);
+			if (!a || a->IsDead() || !g_api->IsPacified(id)) continue;
+			// S369 Y5 belt: the player is undetectable ONLY while actually down or in a scene - never from a stale
+			// restraint / scene count (an unseen player gets sneak attacks on everything and no enemy aggro)
+			if (id == 0x14 && g_api->GetPhase(id) != DeDDowned::Phase::Downed && !InScene(a)) continue;
+			next.insert(id);
 		}
 		std::vector<std::uint32_t> added, gone;
 		{
@@ -951,10 +1118,43 @@ namespace
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	// S374 AA8: a restore-health effect landing on a downed actor - counted (someone else's, the potion DeD gave them,
+	// Press E's) or refused (their own: potions, spells, scrolls, enchantments, by any engine path)
+	std::unordered_map<std::uint32_t, float> g_healLanded;   // game thread: actor -> when a counted heal landed
+
+	bool RestoresHealth(RE::MagicItem* a_item)
+	{
+		for (auto* e : a_item->effects) {
+			const auto* b = e ? e->baseEffect : nullptr;
+			if (b && !b->IsDetrimental() && b->data.primaryAV == RE::ActorValue::kHealth &&
+				(b->GetArchetype() == RE::EffectSetting::Archetype::kValueModifier || b->GetArchetype() == RE::EffectSetting::Archetype::kPeakValueModifier))
+				return true;
+		}
+		return false;
+	}
+
 	struct MagicHitHook
 	{
 		static bool thunk(RE::MagicTarget* a_target, RE::MagicTarget::AddTargetData* a_data)
 		{
+			if (a_target && a_data && a_data->magicItem && g_api && Active() && a_data->magicItem->GetSpellType() != RE::MagicSystem::SpellType::kAbility) {
+				auto* obj = a_target->GetTargetStatsObject();
+				auto* t = obj ? obj->As<RE::Actor>() : nullptr;
+				if (t && !t->IsDead() && g_api->GetPhase(t->GetFormID()) == DeDDowned::Phase::Downed && RestoresHealth(a_data->magicItem)) {
+					const auto id = t->GetFormID();
+					const auto item = a_data->magicItem->GetFormID();
+					const bool given = (g_api->GivenPotion && g_api->GivenPotion(id) == item) || (g_pressEPotion && item == g_pressEPotion->GetFormID()) ||
+									   LocalGivenPotion(id, 120.0f) == item;
+					if (a_data->caster == t && !given) {
+						if (DiagBudget(id))
+							SKSE::log::info("{} BLOCKED-SELF-HEAL {}: {} (their own heal while downed) (AA8).", kTag, Name(t), a_data->magicItem->GetFullName());
+						return false;
+					}
+					g_healLanded[id] = Now();
+					SKSE::log::info("{} HEAL-LANDED {}: {} from {} (counted) (AA8).", kTag, Name(t), a_data->magicItem->GetFullName(),
+						a_data->caster ? Name(a_data->caster->As<RE::Actor>()) : std::string("none"));
+				}
+			}
 			if (AnyUnseen() && a_target && a_data && a_data->magicItem) {
 				auto* obj = a_target->GetTargetStatsObject();
 				auto* t = obj ? obj->As<RE::Actor>() : nullptr;
@@ -1053,6 +1253,7 @@ namespace
 	// both are paused while a scene or a victor's animated turn needs the player. Safety: a player bleedout event right
 	// after P2 writes the state turns P2 off for the session (the hand-back then runs, as M3).
 	bool          g_rawHold = false;
+	bool          g_wasFirstPerson = false;   // S369 Y3: the view the player had at the down (given back after the wake-up)
 	bool          g_rawUnsafe = false;
 	bool          g_rawPaused = false;
 	float         g_rawAt = 0.0f;
@@ -1067,6 +1268,14 @@ namespace
 			if (g_rawUnsafe) {
 				SKSE::log::info("{} PLAYER-POSE: P2 is off for this session (the bleedout event fired before) - graph pose only.", kTag);
 				return;
+			}
+			// S369 Y3 belt (users: first person dead after a defeat, third person fine; a block brought it back): the
+			// player lies down in THIRD person, as the engine's own bleedout does, so the first-person graph never
+			// takes the bleedout behaviour. The POV switch stays off while down (PlayerControls); the view comes back
+			// after the wake-up.
+			if (auto* cam = RE::PlayerCamera::GetSingleton()) {
+				if (cam->IsInFirstPerson()) g_wasFirstPerson = true;
+				cam->ForceThirdPerson();
 			}
 			g_rawHold = true;
 			g_rawPaused = false;
@@ -1098,6 +1307,81 @@ namespace
 		SKSE::log::info("{} CAMERA: out of the bleedout camera state -> third person ({}) (T1).", kTag, a_why);
 	}
 
+	// ---- S369 Y3: the player's animation graphs one by one. The player has two (third person and first person,
+	// told apart by the project name). pc->SetGraphVariableInt writes BOTH; P3's per-frame bleedout iState therefore
+	// reached the first-person graph, which has no iState generator of its own and kept the bleedout behaviour after
+	// the stand-up (first person dead until a block re-wrote iState). Writes now go to the active graph only.
+	RE::BSTSmartPointer<RE::BSAnimationGraphManager> GraphsOf(RE::Actor* a_actor)
+	{
+		RE::BSTSmartPointer<RE::BSAnimationGraphManager> mgr;
+		if (a_actor) a_actor->GetAnimationGraphManager(mgr);
+		return mgr;
+	}
+
+	bool IsFirstPersonGraph(const RE::BShkbAnimationGraph* a_g)
+	{
+		const char* n = a_g ? a_g->projectName.c_str() : nullptr;
+		return n && (std::strstr(n, "FirstPerson") || std::strstr(n, "firstperson") || std::strstr(n, "1stPerson"));
+	}
+
+	void SetActiveGraphInt(RE::Actor* a_actor, const char* a_var, std::int32_t a_v)
+	{
+		auto mgr = GraphsOf(a_actor);
+		if (!mgr || mgr->graphs.empty()) return;
+		const auto i = mgr->GetRuntimeData().activeGraph;
+		if (i < mgr->graphs.size() && mgr->graphs[i]) mgr->graphs[i]->SetGraphVariableInt(a_var, a_v);
+	}
+
+	void SetActiveGraphFloat(RE::Actor* a_actor, const char* a_var, float a_v)
+	{
+		auto mgr = GraphsOf(a_actor);
+		if (!mgr || mgr->graphs.empty()) return;
+		const auto i = mgr->GetRuntimeData().activeGraph;
+		if (i < mgr->graphs.size() && mgr->graphs[i]) mgr->graphs[i]->SetGraphVariableFloat(a_var, a_v);
+	}
+
+	// "3P 0, 1P 5" - every graph's iState, for the audit lines
+	std::string GraphStates(RE::Actor* a_actor)
+	{
+		auto mgr = GraphsOf(a_actor);
+		if (!mgr) return "no graphs";
+		std::string out;
+		for (std::uint32_t i = 0; i < mgr->graphs.size(); ++i) {
+			const auto& g = mgr->graphs[i];
+			if (!g) continue;
+			int v = -1;
+			g->GetGraphVariableInt("iState", v);
+			out += std::format("{}{} iState {}{}", out.empty() ? "" : ", ", IsFirstPersonGraph(g.get()) ? "1P" : "3P", v,
+				i == mgr->GetRuntimeData().activeGraph ? " (active)" : "");
+		}
+		return out.empty() ? "no graphs" : out;
+	}
+
+	// the cure: a graph still holding the bleedout iState while the player is not down gets the third-person graph's
+	// engine-computed value (0 when that one is stuck too). Returns how many graphs it fixed.
+	int CleanPlayerGraphs(const char* a_why)
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc || g_iStateBleedout < 0 || g_api->GetPhase(0x14) == DeDDowned::Phase::Downed) return 0;
+		auto mgr = GraphsOf(pc);
+		if (!mgr) return 0;
+		int normal = 0;
+		for (const auto& g : mgr->graphs) {
+			int v = -1;
+			if (g && !IsFirstPersonGraph(g.get()) && g->GetGraphVariableInt("iState", v) && v != g_iStateBleedout && v >= 0) normal = v;
+		}
+		int fixed = 0;
+		for (const auto& g : mgr->graphs) {
+			int v = -1;
+			if (!g || !g->GetGraphVariableInt("iState", v) || v != g_iStateBleedout) continue;
+			g->SetGraphVariableInt("iState", normal);
+			++fixed;
+			SKSE::log::info("{} GRAPH {} ({}): iState {} -> {} - out of the bleedout behaviour ({}) (Y3).", kTag,
+				IsFirstPersonGraph(g.get()) ? "first person" : "third person", g->projectName.c_str(), v, normal, a_why);
+		}
+		return fixed;
+	}
+
 	// N1b: replayed inside the graph's own callback (Acheron's way) - no stand-up frames
 	void PlayBleedoutNow(RE::Actor* a_actor)
 	{
@@ -1117,7 +1401,38 @@ namespace
 	std::unordered_map<std::uint32_t, float> g_reposeLog;   // under g_reposeMx (N1b: the graph's callback thread too)
 	std::mutex                               g_reposeMx;
 
+	// S377 AC2 (second test run: T06 Ronja, T07-T10 you - a re-down 1.5-2 s after DeD stood the actor up; from then the
+	// graph left bleedout every 2.05 s, the same-frame re-pose replayed the fall each time and the fall's root motion slid
+	// the actor ~125 units back, 9 times in 18 s): (c) a down inside a get-up waits with its bleedout start until 2.5 s
+	// after the stand-up; (a) each re-pose writes the bleedout iState (NPCs; P3 does it for the player every frame);
+	// (b) the same-frame re-pose is counted: after 3 in 10 s DeD logs the graph once and holds the actor where it lies.
+	std::unordered_map<std::uint32_t, float> g_upAt;   // under g_reposeMx: when DeD last stood the actor up
+	struct ReposeLoop
+	{
+		int   n = 0;
+		float first = 0.0f;
+		bool  anchored = false;
+	};
+	std::unordered_map<std::uint32_t, ReposeLoop>     g_reposeLoop;   // under g_reposeMx
+	std::vector<std::pair<std::uint32_t, float>>      g_posePending;  // game thread: the actor, when its bleedout start plays
+	std::unordered_map<std::uint32_t, RE::NiPoint3>   g_anchor;       // game thread: where an anchored actor is held
+
+	void HoldBleedoutVars(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsPlayerRef()) return;   // the player: P3 (active graph only, never first person)
+		std::int32_t v = -1;
+		if (a_actor->GetGraphVariableInt("iState_NPCBleedout", v) && v >= 0) a_actor->SetGraphVariableInt("iState", v);
+	}
+
 	bool TurnAnimates(std::uint32_t a_id);   // below (S363 flow)
+
+	struct ReposeTry
+	{
+		int   n = 0;
+		float first = 0.0f;
+		float yieldUntil = 0.0f;
+	};
+	std::unordered_map<std::uint32_t, ReposeTry> g_reposeTry;   // S369 Y2 (under g_reposeMx)
 
 	void ReposeIfHeld(std::uint32_t a_id, const char* a_why, bool a_now = false)
 	{
@@ -1128,6 +1443,72 @@ namespace
 			std::lock_guard lk(g_mx);
 			if (!g_posed.contains(a_id)) return;
 		}
+		// S369 Y2 (user log: a companion Baka handed down mid-struggle was re-posed every second for 30 s - the "perpetual
+		// Baka animation" - her graph held in the struggle pair's last frame): try plain, then IdleForceDefaultState
+		// first, then a stagger to break a held pose; after 9 tries in 20 s DeD yields for 20 s and logs what it sees.
+		if (!a_now) {
+			int n = 0;
+			{
+				std::lock_guard lk(g_reposeMx);
+				auto& t = g_reposeTry[a_id];
+				const float now = Now();
+				if (now < t.yieldUntil) return;
+				if (now - t.first > 20.0f) {
+					t.n = 0;
+					t.first = now;
+				}
+				n = ++t.n;
+				if (n >= 9) {
+					t.n = 0;
+					t.first = now;
+					t.yieldUntil = now + 20.0f;
+				}
+			}
+			if (n >= 9) {
+				bool ib = false;
+				a->GetGraphVariableBool("IsBleedingOut", ib);
+				std::int32_t is = -1;
+				a->GetGraphVariableInt("iState", is);
+				SKSE::log::info("{} REPOSE yields 20 s on {}: 9 tries did not hold (graph IsBleedingOut {}, iState {}, life {}, in combat {}, "
+								"AI driven package {:08X}) (Y2).", kTag, Name(a), ib, is,
+					a->AsActorState() ? static_cast<int>(a->AsActorState()->GetLifeState()) : -1, a->IsInCombat(),
+					a->GetCurrentPackage() ? a->GetCurrentPackage()->GetFormID() : 0);
+				return;
+			}
+			if (n >= 6) a->NotifyAnimationGraph("staggerStart");
+			if (n >= 3) a->NotifyAnimationGraph("IdleForceDefaultState");
+		}
+		bool loopLog = false;
+		if (a_now) {   // S377 AC2 (b): count the same-frame re-poses (Y2's cap above counts only the slower path)
+			std::lock_guard lk(g_reposeMx);
+			auto& l = g_reposeLoop[a_id];
+			const float now = Now();
+			if (now - l.first > 10.0f) {
+				l.n = 0;
+				l.first = now;
+			}
+			if (++l.n >= 3 && !l.anchored) {
+				l.anchored = true;
+				loopLog = true;
+			}
+		}
+		if (loopLog) {
+			bool ib = false;
+			a->GetGraphVariableBool("IsBleedingOut", ib);
+			std::int32_t is = -1, nb = -1;
+			a->GetGraphVariableInt("iState", is);
+			a->GetGraphVariableInt("iState_NPCBleedout", nb);
+			const auto pos = a->GetPosition();
+			SKSE::log::info("{} REPOSE-LOOP {}: 3 same-frame re-poses in 10 s - graph IsBleedingOut {}, iState {} (bleedout {}), life {}, "
+							"package {:08X}, at ({:.0f}, {:.0f}) -> held where it lies from now (AC2).", kTag, Name(a), ib, is, nb,
+				a->AsActorState() ? static_cast<int>(a->AsActorState()->GetLifeState()) : -1,
+				a->GetCurrentPackage() ? a->GetCurrentPackage()->GetFormID() : 0, pos.x, pos.y);
+			const auto h = a->GetHandle();
+			SKSE::GetTaskInterface()->AddTask([h, a_id]() {
+				if (auto x = h.get()) g_anchor[a_id] = x->GetPosition();
+			});
+		}
+		HoldBleedoutVars(a);   // S377 AC2 (a)
 		if (a_now) PlayBleedoutNow(a);   // S363 N1b
 		else PlayBleedout(a, true);
 		std::lock_guard lk(g_reposeMx);
@@ -1280,6 +1661,54 @@ namespace
 
 	bool IsReviving(std::uint32_t a_id);   // below (S363 R2)
 
+	// S376 AB3 (user log 15:05:45: the player went down, both bandits lost their only target, Ronja had not been fighting
+	// them - nobody fought anybody until a late nudge at +8 s and detection at +37 s): the moment a party member goes
+	// down, every enemy whose target was them (or that hit them in the last 5 s) is turned ONCE onto the nearest
+	// companion still up, and that companion onto it. The L2 late nudge stays as the net (its 10 s clock starts now).
+	void Handover(RE::Actor* a_downed)
+	{
+		auto* pl = RE::ProcessLists::GetSingleton();
+		if (!a_downed || !pl) return;
+		const auto did = a_downed->GetFormID();
+		std::vector<RE::Actor*> enemies, comps;
+		pl->ForEachHighActor([&](RE::Actor* a) {
+			if (!a || a == a_downed || a->IsDead() || a->IsPlayerRef()) return RE::BSContainer::ForEachResult::kContinue;
+			if (IsCompanion(a)) {
+				if (g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::None && !InScene(a) && a->GetDistance(a_downed) <= 4096.0f) comps.push_back(a);
+				return RE::BSContainer::ForEachResult::kContinue;
+			}
+			bool on = false;
+			if (a->IsInCombat())
+				if (const auto ct = a->GetActorRuntimeData().currentCombatTarget.get(); ct && ct->GetFormID() == did) on = true;
+			if (!on) {
+				std::lock_guard lk(g_hitMx);
+				if (const auto it = g_lastHit.find(did); it != g_lastHit.end() && it->second.by == a->GetFormID() && Now() - it->second.at < 5.0f) on = true;
+			}
+			if (on && g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::None) enemies.push_back(a);
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		if (enemies.empty() || comps.empty()) return;
+		for (auto* e : enemies) {
+			RE::Actor* best = nullptr;
+			float bd = 1.0e9f;
+			for (auto* c : comps)
+				if (const float d = c->GetDistance(e); d < bd) {
+					bd = d;
+					best = c;
+				}
+			if (!best) continue;
+			e->StopCombat();
+			e->StartCombat(best);
+			const auto bt = best->IsInCombat() ? best->GetActorRuntimeData().currentCombatTarget.get() : RE::NiPointer<RE::Actor>();
+			if (!bt || bt->IsDead() || g_api->IsPacified(bt->GetFormID())) best->StartCombat(e);
+			{
+				std::lock_guard lk(g_retargetMx);
+				g_retargetAt[e->GetFormID()] = Now();
+			}
+			SKSE::log::info("{} HANDOVER {}: was on the downed {} -> fights {} (and {} fights back) (AB3).", kTag, Name(e), Name(a_downed), Name(best), Name(best));
+		}
+	}
+
 	struct UpdateCombatNPC
 	{
 		static void thunk(RE::Actor* a_this)
@@ -1420,6 +1849,8 @@ namespace
 	} g_after;
 
 	bool AfterActive() { return g_after.stage == 1 || g_after.stage == 3 || g_after.stage == 4 || g_after.stage == 5; }   // S363 T2
+	bool AfterActiveFwd() { return AfterActive(); }   // S374
+	bool PlayerRawHeld() { return g_rawHold; }        // S374
 
 	// S363 K3 / K4: what the victors took in this encounter (the report on waking) and the thief quest
 	struct RobRec
@@ -1436,6 +1867,9 @@ namespace
 	void AfterReportTick();
 	void ThiefTick();
 	std::string NameOf(RE::Actor* a);   // below (S363 U2)
+	void ScheduleRestore(const char* a_why, bool a_full = true);   // below (S369 W1)
+	void PanicSweep();                                             // below (S369 Y5)
+	void RestoreTick();                        // below (S369 W1)
 
 	void PapyrusFade(bool a_out)
 	{
@@ -1526,12 +1960,37 @@ namespace
 	bool Speak(const char* a_key, const std::string& a_line, RE::Actor* a_from, RE::Actor* a_to, const char* a_tag)
 	{
 		if (!a_from || !PublicRegisterEvent) return false;
+		if (g_testQuiet) {
+			SKSE::log::info("{} TEST quiet: speak {} not sent.", kTag, a_key);
+			return true;
+		}
 		if (Setting(a_key) < 0.5f) {
 			SKSE::log::info("{} SPEAK {} off ({}): {} stays quiet (V3).", kTag, a_key, a_tag, Name(a_from));
 			return false;
 		}
 		PublicRegisterEvent("direct_narration", a_line.c_str(), a_from->GetFormID(), a_to ? a_to->GetFormID() : 0, nullptr, 0);
 		SKSE::log::info("{} SPEAK {}: {} -> {} ({}, direct_narration).", kTag, a_key, Name(a_from), a_to ? Name(a_to) : std::string("everyone"), a_tag);
+		return true;
+	}
+
+	// S374 AA7: an encounter beat = ONE event of a DeD type that a pack trigger voices (interrupt: false, a shared
+	// cooldown so beats close together are covered by the next line); behind the beat's "Spoken lines" switch
+	float g_lastBeatAt = -1.0e9f;
+	bool Beat(const char* a_key, const char* a_type, const std::string& a_line, RE::Actor* a_from, RE::Actor* a_to, const char* a_tag)
+	{
+		if (!a_from || !PublicRegisterEvent) return false;
+		if (g_testQuiet) {
+			g_lastBeatAt = Now() - 10.0f;   // the fade does not wait on a line that was never sent
+			SKSE::log::info("{} TEST quiet: beat {} not sent.", kTag, a_type);
+			return true;
+		}
+		if (a_key && Setting(a_key) < 0.5f) {
+			SKSE::log::info("{} BEAT {} off ({}): {} stays quiet (AA7).", kTag, a_key, a_tag, Name(a_from));
+			return false;
+		}
+		PublicRegisterEvent(a_type, a_line.c_str(), a_from->GetFormID(), a_to ? a_to->GetFormID() : 0, nullptr, 0);
+		g_lastBeatAt = Now();
+		SKSE::log::info("{} BEAT {}: {} -> {} ({}, one event, non-interrupting) (AA7).", kTag, a_type, Name(a_from), a_to ? Name(a_to) : std::string("everyone"), a_tag);
 		return true;
 	}
 
@@ -1997,6 +2456,7 @@ namespace
 	{
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		if (!pc) return;
+		ClearRoster();   // S374: the party defeat is over
 		g_afterGuardUntil = Now() + 12.0f;   // S363 K5 (covers Wounded below and the first seconds up)
 		const auto place = PlaceAfter(pc);   // S363 O4 (replaces N4's VictorsLeave)
 		// move back along the trail to a spot away from every victor, in the same cell / worldspace
@@ -2150,6 +2610,7 @@ namespace
 		if (g_after.stage == 5) {   // S363 T2: the black
 			if (Now() - g_after.blackAt >= 3.0f) {
 				WakeUp();   // S363 U4
+				ScheduleRestore("the wake-up");   // S369 W1
 				if (PublicRegisterEvent && !g_after.narration.empty())
 					PublicRegisterEvent("ded_downed_after", g_after.narration.c_str(), a_pc->GetFormID(), 0, nullptr, 0);
 				g_after.narration.clear();
@@ -2191,6 +2652,10 @@ namespace
 
 	void Narrate(const char* a_type, const std::string& a_text, RE::Actor* a_from, RE::Actor* a_to)
 	{
+		if (g_testQuiet) {
+			SKSE::log::info("{} TEST quiet: event {} not sent.", kTag, a_type);
+			return;
+		}
 		if (PublicRegisterEvent) PublicRegisterEvent(a_type, a_text.c_str(), a_from ? a_from->GetFormID() : 0, a_to ? a_to->GetFormID() : 0, nullptr, 0);
 	}
 
@@ -2584,6 +3049,137 @@ namespace
 	}
 
 	// spec 9: gold (up to "Most gold taken", rolled between half and all of it) and one item, moved to the robber
+	// ---- S377 the defeat history (user: "a defeat history tab in the menu that tracks who defeated you last and what was
+	// done to you when you were defeated. This can help answer questions like 'who put this makeup on me??'"): one record
+	// per party defeat of yours - when, where, who beat you, who of your side lay beaten too, each thing a victor did and
+	// to whom, how it ended. The last 20 are kept in the save (DeDDowned's own SKSE record). Texts: drafts (register 106).
+	std::vector<nlohmann::json> g_history;   // oldest first; under g_histMx
+	bool                        g_histOpen = false;
+	int                         g_histView = -1;   // the record the panel shows (-1: the list)
+	std::mutex                  g_histMx;
+	constexpr std::size_t       kHistoryMax = 20;
+
+	std::string HistWho(RE::Actor* a) { return !a ? std::string("someone") : a->IsPlayerRef() ? std::string("you") : NameOf(a); }
+
+	std::string HistCap(std::string a_s)
+	{
+		if (!a_s.empty() && a_s[0] >= 'a' && a_s[0] <= 'z') a_s[0] = static_cast<char>(a_s[0] - 'a' + 'A');
+		return a_s;
+	}
+
+	std::string HistJoin(const nlohmann::json& a_arr)
+	{
+		std::vector<std::string> v;
+		if (a_arr.is_array())
+			for (const auto& x : a_arr)
+				if (x.is_string() && !x.get<std::string>().empty()) v.push_back(x.get<std::string>());
+		std::string out;
+		for (std::size_t i = 0; i < v.size(); ++i) out += (i == 0 ? "" : i + 1 == v.size() ? " and " : ", ") + v[i];
+		return out;
+	}
+
+	void HistAddUnique(const char* a_field, const std::string& a_name)
+	{
+		std::lock_guard lk(g_histMx);
+		if (!g_histOpen || g_history.empty() || a_name.empty()) return;
+		auto& arr = g_history.back()[a_field];
+		for (const auto& x : arr)
+			if (x.is_string() && x.get<std::string>() == a_name) return;
+		arr.push_back(a_name);
+	}
+
+	void HistOpen(RE::Actor* a_by)
+	{
+		if (g_testQuiet) return;   // the Downed test keeps no history
+		{
+			std::lock_guard lk(g_histMx);
+			if (!g_histOpen || g_history.empty()) {
+				auto* pc = RE::PlayerCharacter::GetSingleton();
+				char buf[160]{};
+				if (auto* cal = RE::Calendar::GetSingleton()) cal->GetTimeDateString(buf, sizeof(buf), true);
+				std::string where;
+				if (pc) {
+					if (auto* loc = pc->GetCurrentLocation(); loc && loc->GetName() && *loc->GetName()) where = loc->GetName();
+					else if (auto* cell = pc->GetParentCell(); cell && cell->GetName() && *cell->GetName()) where = cell->GetName();
+				}
+				if (where.empty()) where = "somewhere in the wilds";   // draft (register 106)
+				g_history.push_back({ { "when", std::string(buf) }, { "where", where }, { "by", nlohmann::json::array() },
+					{ "beaten", nlohmann::json::array() }, { "acts", nlohmann::json::array() }, { "end", "" } });
+				while (g_history.size() > kHistoryMax) g_history.erase(g_history.begin());
+				g_histOpen = true;
+				SKSE::log::info("{} HISTORY open: {} at {} (S377).", kTag, buf, where);
+			}
+		}
+		if (a_by && !a_by->IsPlayerRef()) HistAddUnique("by", NameOf(a_by));
+	}
+
+	void HistAct(const std::string& a_text)
+	{
+		std::lock_guard lk(g_histMx);
+		if (!g_histOpen || g_history.empty() || a_text.empty()) return;
+		g_history.back()["acts"].push_back(HistCap(a_text));
+		SKSE::log::info("{} HISTORY: {} (S377).", kTag, a_text);
+	}
+
+	void HistEnd(const std::string& a_text)
+	{
+		std::lock_guard lk(g_histMx);
+		if (!g_histOpen || g_history.empty()) return;
+		if (g_history.back().value("end", std::string{}).empty()) g_history.back()["end"] = a_text;
+	}
+
+	void HistClose(const char* a_why)
+	{
+		std::lock_guard lk(g_histMx);
+		if (!g_histOpen) return;
+		g_histOpen = false;
+		SKSE::log::info("{} HISTORY closed ({}) (S377).", kTag, a_why);
+	}
+
+	constexpr std::uint32_t kHistRecord = 0x48495354;   // HIST
+
+	void HistSave(SKSE::SerializationInterface* a_intfc)
+	{
+		std::string s;
+		{
+			std::lock_guard lk(g_histMx);
+			s = nlohmann::json(g_history).dump();
+		}
+		if (!a_intfc->OpenRecord(kHistRecord, 1)) return;
+		const auto n = static_cast<std::uint32_t>(s.size());
+		a_intfc->WriteRecordData(n);
+		if (n) a_intfc->WriteRecordData(s.data(), n);
+	}
+
+	void HistLoad(SKSE::SerializationInterface* a_intfc)
+	{
+		std::uint32_t type = 0, ver = 0, len = 0;
+		while (a_intfc->GetNextRecordInfo(type, ver, len)) {
+			if (type != kHistRecord || ver != 1) continue;
+			std::uint32_t n = 0;
+			if (!a_intfc->ReadRecordData(n)) break;
+			std::string s(n, '\0');
+			if (n && a_intfc->ReadRecordData(s.data(), n) != n) break;
+			const auto j = nlohmann::json::parse(s, nullptr, false);
+			std::lock_guard lk(g_histMx);
+			g_history.clear();
+			if (j.is_array())
+				for (const auto& r : j)
+					if (r.is_object()) g_history.push_back(r);
+			g_histOpen = false;
+			g_histView = -1;
+			SKSE::log::info("{} HISTORY loaded: {} defeat(s) (S377).", kTag, g_history.size());
+		}
+	}
+
+	void HistRevert(SKSE::SerializationInterface*)
+	{
+		std::lock_guard lk(g_histMx);
+		g_history.clear();
+		g_histOpen = false;
+		g_histView = -1;
+	}
+
 	std::string Rob(RE::Actor* a_robber, RE::Actor* a_victim)
 	{
 		auto* gold = RE::TESForm::LookupByID<RE::TESBoundObject>(0xF);
@@ -2637,6 +3233,13 @@ namespace
 		else if (!item.empty()) line = std::format("{} took {} from {}", r, item, v);
 		else line = std::format("{} went through {}'s belongings and found nothing worth taking", r, v);
 		if (took > 0 || !item.empty()) g_api->AddRobbed(a_victim->GetFormID(), line.c_str());
+		{   // S377 the defeat history (draft, register 106)
+			const std::string hv = HistWho(a_victim);
+			if (took > 0 && !item.empty()) HistAct(std::format("{} took {} gold and {} from {}", r, took, item, hv));
+			else if (took > 0) HistAct(std::format("{} took {} gold from {}", r, took, hv));
+			else if (!item.empty()) HistAct(std::format("{} took {} from {}", r, item, hv));
+			else HistAct(std::format("{} went through {} belongings and found nothing worth taking", r, hv == "you" ? std::string("your") : hv + "'s"));
+		}
 		if (took > 0 || !item.empty()) {   // S363 K3 / K4
 			g_robLog.push_back({ a_robber->GetFormID(), a_victim->GetFormID(), took, item });
 			ThiefHold(a_robber, robberGold0, itemObj, robberItem0);
@@ -2696,7 +3299,8 @@ namespace
 	void HelpPlayerUp(RE::PlayerCharacter* a_pc, RE::Actor* a_helper, const char* a_how);   // S352, below
 
 	const OutcomeDef kOutcomes[] = { { "sex", "out.sex" }, { "threaten", "out.threaten" }, { "strip", "out.strip" },
-		{ "tattoo", "out.tattoo" }, { "makeup", "out.makeup" }, { "execute", "out.execute" }, { "leave", "out.leave" } };
+		{ "tattoo", "out.tattoo" }, { "makeup", "out.makeup" }, { "execute", "out.execute" }, { "sell", "out.sell" },
+		{ "enslave", "out.enslave" }, { "leave", "out.leave" } };   // S371: sell / enslave
 	constexpr float kLevelMult[] = { 0.0f, 0.3f, 1.0f, 2.5f, 5.0f };
 	const char* const kLevelName[] = { "Never", "Rarely", "Sometimes", "Often", "Very often" };
 
@@ -2713,6 +3317,8 @@ namespace
 		case 1: return baka;
 		case 2: return baka && (HasPlugin("SexLab.esm") || HasPlugin("OStim.esp"));
 		case 3: return baka && HasPlugin("SlaveTats.esp");
+		case 4: return baka && HasPlugin("SimpleSlavery.esp");            // S371
+		case 5: return baka && HasPlugin("Follower Slavery Mod.esp");     // S371
 		default: return true;
 		}
 	}
@@ -2740,12 +3346,15 @@ namespace
 		std::unordered_map<std::string, float> probs;      // per offered outcome (decision) or normalised scores (chat)
 		float robP = -1.0f;                                // P(rob as well); -1 = not asked / not answered
 		bool  done = false;
+		std::unordered_map<std::string, float> tprobs;     // S374 AA11: per target key (decision)
 	};
 	struct EncTurn
 	{
 		std::vector<std::uint32_t> victors;
 		std::uint32_t              target = 0;
 		std::string                action = "sex";   // sex, rob, threaten, strip, tattoo, makeup, execute
+		std::uint32_t              robBy = 0;        // S377 AC4 (a): a robbery folded into this turn (the robber, the robbed)
+		std::uint32_t              robTarget = 0;
 	};
 	bool BakaPresent();   // below (S363 O3)
 
@@ -2753,7 +3362,8 @@ namespace
 	// strip, tattoo, makeup, execute; robbery and threats stay; other victors may still try their own struggle)
 	bool IsEscalation(const std::string& a_action)
 	{
-		return a_action == "sex" || a_action == "strip" || a_action == "tattoo" || a_action == "makeup" || a_action == "execute";
+		return a_action == "sex" || a_action == "strip" || a_action == "tattoo" || a_action == "makeup" || a_action == "execute" ||
+		       a_action == "sell" || a_action == "enslave";   // S371
 	}
 	std::uint64_t PairKey(std::uint32_t a_victor, std::uint32_t a_victim) { return (static_cast<std::uint64_t>(a_victor) << 32) | a_victim; }
 
@@ -2789,6 +3399,10 @@ namespace
 		std::uint32_t                            curVictor = 0; // the victor who struggles in the running turn
 		bool                                     curStruggle = false;
 		std::string                              endNow;        // S363 flow: end the running turn (a victim broke free)
+		float                                    outcomeDoneAt = 0.0f;   // S377 AC4 (b): Baka reported the outcome done
+		bool                                     gloated = false;        // S377 AC4 (c): this turn's one gloat
+		bool                                     beatWaits = false;      // S377 AC4: a tattoo / makeup line waits for what was applied
+		std::string                              beatPrefix;             // S377 AC4 (a): the folded robbery's line, said with the turn's
 		bool                                     running = false;   // a turn is in progress
 		bool                                     friendly = false;  // S352 (spec 15): companions after a won fight
 		std::uint32_t                            helper = 0;        // the companion who helps the player up
@@ -2847,6 +3461,22 @@ namespace
 				if (!g_enc.blocked.contains(PairKey(a_victor, id))) all = false;
 			if (all) std::erase_if(st.offered, [](const std::string& k) { return IsEscalation(k); });
 		}
+		{   // S371 (spec 7.1, R-SL2): sell needs the player among the targets, enslave a downed companion; never a guard,
+			// never a friendly encounter
+			auto* vic = RE::TESForm::LookupByID<RE::Actor>(a_victor);
+			const bool guardV = vic && vic->IsGuard();
+			bool hasPlayer = false, hasComp = false;
+			for (const auto& [key, id] : g_enc.targets) {
+				auto* ta = RE::TESForm::LookupByID<RE::Actor>(id);
+				if (!ta) continue;
+				if (ta->IsPlayerRef()) hasPlayer = true;
+				else if (IsCompanion(ta)) hasComp = true;
+			}
+			const bool noSell = g_enc.friendly || guardV || !hasPlayer;
+			const bool noEnslave = g_enc.friendly || guardV || !hasComp;
+			if (noSell || noEnslave)
+				std::erase_if(st.offered, [&](const std::string& k) { return (k == "sell" && noSell) || (k == "enslave" && noEnslave); });
+		}
 		if (g_enc.friendly) {   // S352 (spec 15, D-A45): never Execute for a companion acting on the player; Help Up instead of Leave
 			std::erase_if(st.offered, [](const std::string& k) { return k == "execute" || k == "leave"; });
 			st.offered.insert(st.offered.begin(), "help_up");
@@ -2861,12 +3491,18 @@ namespace
 			std::lock_guard lk(g_mx);
 			g_enc.choices.erase(a_victor);
 		}
-		return nlohmann::json{ { "victorId", a_victor }, { "targets", g_enc.targetsJson }, { "location", g_enc.location },
+		nlohmann::json shuffled = g_enc.targetsJson;   // S374 AA11: no fixed "player first"
+		if (shuffled.is_array() && shuffled.size() > 1) {
+			std::vector<nlohmann::json> v(shuffled.begin(), shuffled.end());
+			std::shuffle(v.begin(), v.end(), g_rng);
+			shuffled = v;
+		}
+		return nlohmann::json{ { "victorId", a_victor }, { "targets", shuffled }, { "location", g_enc.location },
 			{ "offer", offer }, { "again", a_again }, { "done", done } }.dump();
 	}
 
 	void StoreChoice(std::uint32_t a_victor, std::string a_target, std::string a_top, std::unordered_map<std::string, float> a_probs,
-		float a_robP, const char* a_how)
+		float a_robP, const char* a_how, std::unordered_map<std::string, float> a_tprobs = {})
 	{
 		a_target = Lower(Trim(a_target));   // hard rule 9: trim before matching
 		a_top = Lower(Trim(a_top));
@@ -2879,8 +3515,15 @@ namespace
 		}
 		SKSE::log::info("{} ENCOUNTER answer {:08X}: target={} top={} probabilities [{}] rob={:.2f} ({}).", kTag, a_victor, a_target,
 			a_top, list, a_robP, a_how);
+		std::unordered_map<std::string, float> tp;
+		std::string tlist;
+		for (auto& [k, v] : a_tprobs) {
+			tp[Lower(Trim(k))] = v;
+			tlist += std::format("{} {:.2f} ", Lower(Trim(k)), v);
+		}
+		if (!tlist.empty()) SKSE::log::info("{} ENCOUNTER answer {:08X}: target probabilities [{}] (AA11).", kTag, a_victor, tlist);
 		std::lock_guard lk(g_mx);
-		g_enc.choices[a_victor] = { a_target, a_top, std::move(probs), a_robP, true };
+		g_enc.choices[a_victor] = { a_target, a_top, std::move(probs), a_robP, true, std::move(tp) };
 	}
 
 	void AskFallback(std::uint32_t a_victor, const std::string& a_ctx)
@@ -2923,6 +3566,12 @@ namespace
 
 	void AskVictor(std::uint32_t a_victor, const std::string& a_ctx)
 	{
+		if (g_testQuiet) {   // S375: the test answers (a keep-going ask -> leave)
+			const bool again = a_ctx.find("\"again\":true") != std::string::npos;
+			const std::string act = again ? "leave" : g_testAct;
+			StoreChoice(a_victor, "t0", act, { { act, 1.0f } }, 0.0f, "test (quiet)");
+			return;
+		}
 		if (!PublicSendCustomDecisionToLLM) {
 			AskFallback(a_victor, a_ctx);
 			return;
@@ -2932,11 +3581,16 @@ namespace
 				if (a_success == 1 && a_json) {
 					const auto j = nlohmann::json::parse(a_json, nullptr, false);
 					std::string target, top;
-					std::unordered_map<std::string, float> probs;
+					std::unordered_map<std::string, float> probs, tprobs;
 					float rob = -1.0f;
 					if (j.is_object() && j.contains("answers")) {
 						const auto& an = j["answers"];
-						if (an.contains("target")) target = an["target"].value("choice", std::string{});
+						if (an.contains("target")) {
+							target = an["target"].value("choice", std::string{});
+							if (an["target"].contains("probabilities") && an["target"]["probabilities"].is_object())   // S374 AA11
+								for (auto& [k, v] : an["target"]["probabilities"].items())
+									if (v.is_number()) tprobs[k] = v.get<float>();
+						}
 						if (an.contains("action")) {
 							top = an["action"].value("choice", std::string{});
 							if (an["action"].contains("probabilities") && an["action"]["probabilities"].is_object())
@@ -2945,7 +3599,7 @@ namespace
 						}
 						if (an.contains("rob") && an["rob"].contains("noul") && an["rob"]["noul"].is_number()) rob = an["rob"]["noul"].get<float>();
 					}
-					StoreChoice(a_victor, target, top, std::move(probs), rob, "decision");
+					StoreChoice(a_victor, target, top, std::move(probs), rob, "decision", std::move(tprobs));
 					return;
 				}
 				SKSE::log::info("{} ENCOUNTER decision failed for {:08X} ({}) -> chat fallback.", kTag, a_victor, a_json ? a_json : "");
@@ -2961,6 +3615,8 @@ namespace
 		std::string   action = "leave";
 		bool          rob = false;
 	};
+	std::unordered_map<std::uint32_t, int> g_targetTaken;   // S374 AA11: turns given per target this encounter
+
 	Pick Roll(std::uint32_t a_victor, const VictorChoice& a_c)
 	{
 		auto& st = g_enc.vs[a_victor];
@@ -2979,6 +3635,43 @@ namespace
 		p.target = g_enc.targets.front().second;   // an unknown key falls back to the player
 		for (const auto& [key, id] : g_enc.targets)
 			if (key == a_c.target) p.target = id;
+		if (g_enc.targets.size() > 1 && !a_c.tprobs.empty()) {   // S374 AA11: rolled like the action; D-AA7 the spread rule
+			std::vector<std::pair<std::uint32_t, float>> w;
+			float sum = 0.0f;
+			std::string list;
+			// S377 AC5 (your fight: the decision gave you 0.84-0.90 and the spread only halved you - a companion was picked
+			// about 31% of the time): the decision's shares, normalised; the companions together get at least
+			// encounter.companionshare (taken from your share, kept in proportion among them); a target an earlier victor
+			// already took weighs x0.25 (was x0.5)
+			std::vector<std::tuple<std::string, std::uint32_t, float>> base;
+			float total = 0.0f, comp = 0.0f;
+			for (const auto& [key, id] : g_enc.targets) {
+				const auto it = a_c.tprobs.find(key);
+				const float pr = std::max(it != a_c.tprobs.end() ? it->second : 0.0f, 0.02f);
+				base.emplace_back(key, id, pr);
+				total += pr;
+				if (id != 0x14) comp += pr;
+			}
+			const float share = std::clamp(Setting("encounter.companionshare") / 100.0f, 0.0f, 1.0f);
+			const bool hasPlayer = std::any_of(base.begin(), base.end(), [](const auto& b) { return std::get<1>(b) == 0x14; });
+			const bool lift = hasPlayer && comp > 0.0f && total > 0.0f && comp / total < share;
+			for (const auto& [key, id, raw] : base) {
+				float pr = total > 0.0f ? raw / total : 0.0f;
+				if (lift) pr = id == 0x14 ? (1.0f - share) : share * (raw / comp);
+				if (g_targetTaken[id] > 0) pr *= 0.25f;   // already given a turn by an earlier victor
+				w.emplace_back(id, pr);
+				sum += pr;
+				list += std::format("{} {:.2f}{} ", key, pr, g_targetTaken[id] > 0 ? " (taken)" : "");
+			}
+			if (lift) list += std::format("(companions lifted to {:.0f}%) ", share * 100.0f);
+			float r = std::uniform_real_distribution<float>(0.0f, sum)(g_rng);
+			for (const auto& [id, pr] : w) {
+				p.target = id;
+				if ((r -= pr) <= 0.0f) break;
+			}
+			SKSE::log::info("{} ENCOUNTER target roll {:08X}: [{}] -> {:08X} (AA11).", kTag, a_victor, list, p.target);
+		}
+		++g_targetTaken[p.target];
 		const auto offered = [&](const std::string& k) { return std::find(st.offered.begin(), st.offered.end(), k) != st.offered.end(); };
 		const bool weighted = Setting("encounter.weighted") >= 0.5f;
 		std::string why;
@@ -3014,6 +3707,30 @@ namespace
 			p.action = "help_up";
 		}
 		if (g_enc.friendly && p.action == "leave") p.action = "help_up";
+		{   // S371 (spec 7.1): sell is only ever the player; enslave only ever a downed companion still free
+			auto* tgt = RE::TESForm::LookupByID<RE::Actor>(p.target);
+			if (p.action == "sell" && !(tgt && tgt->IsPlayerRef())) {
+				for (const auto& [key, id] : g_enc.targets)
+					if (auto* ta = RE::TESForm::LookupByID<RE::Actor>(id); ta && ta->IsPlayerRef()) p.target = id;
+				SKSE::log::info("{} ENCOUNTER roll {:08X}: sell re-targeted to the player (S371).", kTag, a_victor);
+			} else if (p.action == "enslave" && (!tgt || !IsCompanion(tgt) || tgt->IsPlayerRef())) {
+				std::uint32_t pick = 0;
+				for (const auto& [key, id] : g_enc.targets) {
+					auto* ta = RE::TESForm::LookupByID<RE::Actor>(id);
+					if (ta && !ta->IsPlayerRef() && IsCompanion(ta) && !ta->IsDead() && g_api->GetPhase(id) == DeDDowned::Phase::Downed) {
+						pick = id;
+						break;
+					}
+				}
+				if (pick) {
+					p.target = pick;
+					SKSE::log::info("{} ENCOUNTER roll {:08X}: enslave re-targeted to {:08X} (S371).", kTag, a_victor, pick);
+				} else {
+					p.action = "threaten";
+					SKSE::log::info("{} ENCOUNTER roll {:08X}: enslave with no downed companion -> threaten (S371).", kTag, a_victor);
+				}
+			}
+		}
 		if (IsEscalation(p.action) && g_enc.blocked.contains(PairKey(a_victor, p.target))) {   // S363 S1
 			SKSE::log::info("{} ENCOUNTER roll {:08X}: {} lost the struggle with {:08X} -> threaten instead (S1).", kTag, a_victor, p.action, p.target);
 			p.action = "threaten";
@@ -3063,10 +3780,14 @@ namespace
 		return true;
 	}
 
+	void ClearInterrupt(const char* a_why);   // below (S374 AA6)
+
 	void EndEncounter(const char* a_why)
 	{
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		const bool playerDown = pc && !pc->IsDead() && g_api->GetPhase(pc->GetFormID()) == DeDDowned::Phase::Downed;
+		if (!playerDown) HistEnd(pc && pc->IsDead() ? "You died." : "You got back up before they were done with you.");   // S377 (drafts, register 106)
+		else if (g_enc.friendly) HistEnd("Your side won the fight, and a companion helped you up.");
 		if (playerDown && g_enc.friendly) {   // S352 (spec 15): a companion helps the player up, no fade
 			auto* h = RE::TESForm::LookupByID<RE::Actor>(g_enc.helper ? g_enc.helper : (g_enc.victors.empty() ? 0 : g_enc.victors.front()));
 			g_api->ScenePacifyEnd(pc->GetFormID());
@@ -3079,7 +3800,9 @@ namespace
 					guard = a;
 					break;
 				}
-			if (!(guard && ArrestPlayer(pc, guard))) StartAfter(!g_enc.turns.empty(), g_enc.victors);
+			const bool arrested = guard && ArrestPlayer(pc, guard);
+			if (!arrested) StartAfter(!g_enc.turns.empty(), g_enc.victors);
+			HistEnd(arrested ? "A guard took you in." : "The victors were done with you; you came round later.");   // S377 (drafts, register 106)
 		}
 		// S363 N5: J3 (victors made non-violent at the end) is retired - N4 takes them away, and a thief is an enemy again
 		// S363 K1 (user: companions stay down until the victors are done and the fade starts; nobody stands up and acts
@@ -3097,12 +3820,19 @@ namespace
 			}
 		}
 		const auto kept = [&keep](std::uint32_t id) { return std::find(keep.begin(), keep.end(), id) != keep.end(); };
+		ClearRoster();   // S374: the roster ends with the encounter; what stays down for the fade stays locked
+		if (AfterActive()) {
+			if (pc) SetRole(pc->GetFormID(), "party");
+			for (const auto id : keep) SetRole(id, "party");
+		}
+		g_ownRecover = true;
 		for (const auto id : g_enc.held)
 			if (!kept(id)) g_api->ScenePacifyEnd(id);
 		for (const auto& [key, id] : g_enc.targets) {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
 			if (a && a != pc && !a->IsDead() && !kept(id) && g_api->GetPhase(id) != DeDDowned::Phase::None) g_api->Recover(id, true);
 		}
+		g_ownRecover = false;
 		SKSE::log::info("{} ENCOUNTER-END ({}): {} turn(s), {} held released, {}{}.", kTag, a_why,
 			g_enc.turns.size(), g_enc.held.size() - keep.size(),
 			keep.empty() ? std::string("the downed companions are up") : std::format("{} companion(s) stay down until the fade", keep.size()),
@@ -3111,6 +3841,8 @@ namespace
 			g_robLate = Now() + 3.0f;
 			SKSE::log::info("{} ROBBERY kept: {} record(s), no fade this time - reported once you are up and out of combat (V1b).", kTag, g_robLog.size());
 		}
+		ClearInterrupt(a_why);   // S374 AA6: every exit of the encounter
+		g_turnWaiting = false;   // S376 AB5
 		g_encounter = false;
 		g_enc.stage = Encounter::Stage::Idle;
 		g_enc.victors.clear();
@@ -3160,6 +3892,28 @@ namespace
 					SKSE::log::info("{} ENCOUNTER turn {}: {} lost the struggle with {} - no {} (S1).", kTag, g_enc.turn + 1, Name(a), Name(target), t.action);
 					return true;
 				});
+			if (ok.empty() && target && !target->IsDead() && g_api->GetPhase(t.target) == DeDDowned::Phase::Downed) {
+				bool busy = false;
+				for (const auto v : t.victors)
+					if (auto* a = RE::TESForm::LookupByID<RE::Actor>(v); a && !a->IsDead() && a->IsInCombat()) {
+						const auto ct = a->GetActorRuntimeData().currentCombatTarget.get();
+						if (ct && !g_api->IsPacified(ct->GetFormID())) busy = true;
+					}
+				static std::size_t waitTurn = static_cast<std::size_t>(-1);
+				static float waitSince = 0.0f;
+				if (busy) {   // S376 AB5 belt
+					if (waitTurn != g_enc.turn) {
+						waitTurn = g_enc.turn;
+						waitSince = Now();
+						SKSE::log::info("{} ENCOUNTER turn {}: its victors are still fighting - it waits (60 s at most) (AB5).", kTag, g_enc.turn + 1);
+					}
+					if (Now() - waitSince < 60.0f) {
+						g_turnWaiting = true;
+						return;
+					}
+				}
+			}
+			g_turnWaiting = false;
 			if (!target || target->IsDead() || g_api->GetPhase(t.target) != DeDDowned::Phase::Downed || ok.empty()) {
 				SKSE::log::info("{} ENCOUNTER turn {} skipped (target or victors gone).", kTag, g_enc.turn + 1);
 				++g_enc.turn;
@@ -3169,8 +3923,27 @@ namespace
 			g_enc.sceneSeen = false;
 			g_enc.curStruggle = false;   // S363 flow
 			g_enc.endNow.clear();
+			g_enc.outcomeDoneAt = 0.0f;  // S377 AC4
+			g_enc.gloated = false;
+			g_enc.beatWaits = false;
+			g_enc.beatPrefix.clear();
 			g_enc.running = true;
 			const std::string tn = NameOf(target);
+			if (t.robBy && t.action != "rob") {   // S377 AC4 (a): the robbery at the start of the robber's own turn, said in its line
+				RE::Actor* rb = nullptr;
+				for (auto* a : ok)
+					if (a->GetFormID() == t.robBy) rb = a;
+				auto* rt = RE::TESForm::LookupByID<RE::Actor>(t.robTarget);
+				if (rb && rt && !rt->IsDead() && g_api->GetPhase(t.robTarget) == DeDDowned::Phase::Downed) {
+					auto& rst = g_enc.vs[rb->GetFormID()];
+					rst.robbed.insert(t.robTarget);
+					rst.doneLines.push_back("robbed " + NameOf(rt));
+					g_enc.beatPrefix = Rob(rb, rt);
+					SKSE::log::info("{} ENCOUNTER turn {}: the robbery comes first, in the same turn (AC4).", kTag, g_enc.turn + 1);
+				}
+				t.robBy = 0;   // done: an interrupted turn that resumes does not rob again
+			}
+			const auto said = [](const std::string& a_line) { return g_enc.beatPrefix.empty() ? a_line : g_enc.beatPrefix + " " + a_line; };
 			for (auto* a : ok) {
 				auto& st = g_enc.vs[a->GetFormID()];
 				if (t.action == "rob") {
@@ -3190,24 +3963,47 @@ namespace
 				g_enc.curStruggle = BakaPresent() && !g_enc.struggled.contains(t.target);   // not yet subdued: a struggle first
 				g_enc.curVictor = ok.front()->GetFormID();   // S1: the struggling victor
 				for (auto* a : ok) SendModEvent("DeD_DownedVictorJoin", a, "");
-				SendModEvent("DeD_DownedVictorTurn", target, std::format("{}|{}", g_enc.curStruggle ? "struggle" : "sex", ok.size()));
-				if (g_enc.curStruggle)   // S363 V2 (test 13: the struggle had no dialogue); draft (register 99)
-					Speak("speak.struggle", std::format("{} grabs the beaten {} to force them down, and {} fights back.", NameOf(ok.front()), tn, tn),
+				// S378 (user: "influence how likely it is for defeated characters to win struggles (not the player)"): a third
+				// field, the victim's chance to break free (struggle.npcwin, default 15%); Baka uses it for anyone but the player
+				const float npcWin = std::clamp(Setting("struggle.npcwin"), 0.0f, 100.0f);
+				SendModEvent("DeD_DownedVictorTurn", target, std::format("{}|{}|{:.0f}", g_enc.curStruggle ? "struggle" : "sex", ok.size(), npcWin));
+				if (g_enc.curStruggle && !target->IsPlayerRef())
+					SKSE::log::info("{} STRUGGLE odds: {} breaks free at {:.0f}% (struggle.npcwin, S378).", kTag, Name(target), npcWin);
+				if (g_enc.curStruggle)   // S363 V2 (test 13: the struggle had no dialogue); draft (register 99); S374 AA7: a beat
+					Beat("speak.struggle", "ded_downed_struggle", said(std::format("{} grabs the beaten {} to force them down, and {} fights back.", NameOf(ok.front()), tn, tn)),
 						ok.front(), target, "the struggle starts, V2");
+				else if (!g_enc.beatPrefix.empty())   // S377 AC4 (a): the robbery is still said
+					Beat("speak.rob", "ded_downed_robbed", g_enc.beatPrefix, ok.front(), target, "the robbery before the scene");
 				SKSE::log::info("{} ENCOUNTER turn: {} (flow).", kTag,
 					g_enc.curStruggle ? "the struggle and chokedown first, then the scene" : "straight to the scene");
-			} else if (t.action == "rob") {
-				Narrate("ded_downed_robbed", Rob(ok.front(), target), ok.front(), target);
+			} else if (t.action == "rob") {   // S374 AA7: the pack's own beat only (no second line)
+				const auto line = Rob(ok.front(), target);
+				if (!Beat("speak.rob", "ded_downed_robbed", line, ok.front(), target, "a victor's turn")) Narrate("ded_downed_robbed", line, nullptr, target);
 			} else if (t.action == "threaten") {
-				Narrate("ded_downed_threat", std::format("{} stands over the beaten {}, threatening, taunting and humiliating them.",
-					NameOf(ok.front()), tn), ok.front(), target);
-			} else {   // S351: Baka's outcomes (strip, tattoo, makeup, execute)
+				Beat("speak.threaten", "ded_downed_threat", said(std::format("{} stands over the beaten {}, threatening, taunting and humiliating them.",
+					NameOf(ok.front()), tn)), ok.front(), target, "a victor's turn");
+				HistAct(std::format("{} threatened {}", NameOf(ok.front()), HistWho(target)));   // S377 (draft, register 106)
+			} else {   // S351: Baka's outcomes (strip, tattoo, makeup, execute; S371 sell, enslave)
 				SendModEvent("DeD_DownedVictorJoin", ok.front(), "");
 				SendModEvent("DeD_DownedVictorAct", target, t.action);
+				{   // S377 the defeat history (drafts, register 106); tattoo / makeup: once Baka says what it applied
+					const std::string vn = NameOf(ok.front()), hv = HistWho(target);
+					if (t.action == "strip") HistAct(std::format("{} stripped {}", vn, hv));
+					else if (t.action == "execute") HistAct(std::format("{} executed {}", vn, hv));
+					else if (t.action == "sell") HistAct(std::format("{} hauled {} off to be sold as a slave", vn, hv));
+					else if (t.action == "enslave") HistAct(std::format("{} took {} away as a slave", vn, hv));
+				}
+				if (t.action == "enslave") {   // S371: Follower Slavery owns them from here - out of the encounter
+					std::erase_if(g_enc.targets, [&](const auto& kv) { return kv.second == t.target; });
+					if (std::erase(g_enc.held, t.target)) g_api->ScenePacifyEnd(t.target);   // their scene hold ends with ours
+					SKSE::log::info("{} ENCOUNTER: {} taken as a slave - removed from the encounter (S371).", kTag, Name(target));
+				} else if (t.action == "sell") {
+					SKSE::log::info("{} ENCOUNTER: {} sold into slavery - Baka hands them to Simple Slavery (S371).", kTag, Name(target));
+				}
 			}
 			// S363 U1 (test 12: the bandit robbed the player and said nothing - custom events only reach the history): the
 			// victor speaks to the victim. Draft lines (register 97).
-			if (t.action != "sex") {   // S363 V3: each behind its "Spoken lines" switch
+			if (t.action != "sex" && t.action != "rob" && t.action != "threaten") {   // S363 V3; S374 AA7: one beat each
 				const std::string vn = NameOf(ok.front());
 				const std::string line =
 					t.action == "rob"      ? std::format("{} pockets what they took from the beaten {} and gloats over them.", vn, tn) :
@@ -3216,8 +4012,14 @@ namespace
 					t.action == "tattoo"   ? std::format("{} marks the beaten {} with ink and mocks them.", vn, tn) :
 					t.action == "makeup"   ? std::format("{} paints the beaten {}'s face and mocks them.", vn, tn) :
 					t.action == "execute"  ? std::format("{} stands over the beaten {} to finish them.", vn, tn) :
+					t.action == "sell"     ? std::format("{} sizes up the beaten {} like goods for the slave market.", vn, tn) :   // S371 draft
+					t.action == "enslave"  ? std::format("{} binds the beaten {} to take them away as a slave.", vn, tn) :         // S371 draft
 											 std::format("{} stands over the beaten {}.", vn, tn);
-				Speak(("speak." + t.action).c_str(), line, ok.front(), target, "a victor's turn, U1");
+				if ((t.action == "tattoo" || t.action == "makeup") && BakaPresent()) {
+					g_enc.beatWaits = true;   // S377 AC4: said once Baka reports what it applied (10 s at most)
+				} else {
+					Beat(("speak." + t.action).c_str(), "ded_downed_beat", said(line), ok.front(), target, "a victor's turn");
+				}
 			}
 			return;
 		}
@@ -3251,10 +4053,50 @@ namespace
 			SKSE::log::info("{} COMPANION-RESCUE choice=help_up ({:08X}).", kTag, a_victor);
 		} else if (a_p.action == "leave") {
 			g_enc.vs[a_victor].finished = true;
+			{   // S374 26.4: the walk-away is said - they are done and leave the victim in the dirt (draft, register 104)
+				auto* va = RE::TESForm::LookupByID<RE::Actor>(a_victor);
+				auto* ta = RE::TESForm::LookupByID<RE::Actor>(a_p.target);
+				if (va && ta && !g_enc.friendly) HistAct(std::format("{} walked away and left {} in the dirt", NameOf(va), HistWho(ta)));   // S377
+				if (va && ta && !g_enc.friendly)
+					Beat("speak.leave", "ded_downed_leave", std::format("{} is done with the beaten {} and walks away, leaving them in the dirt.", NameOf(va), NameOf(ta)),
+						va, ta, "a victor walks away");
+			}
 		} else if (a_p.action == "sex" && a_sexBy) {
 			(*a_sexBy)[a_p.target].push_back(a_victor);
 		} else {
 			a_other.push_back({ { a_victor }, a_p.target, a_p.action });
+		}
+	}
+
+	// S377 AC4 (a) (your fight: two 12 s robbery turns, the second line never spoken, then a 25 s makeup turn): a robbery
+	// joins the robber's next turn (it runs first, its line said with that turn's); a robber with no turn of their own
+	// (walked away) keeps a turn of its own
+	void FoldRobs(std::size_t a_from)
+	{
+		for (std::size_t i = a_from; i < g_enc.turns.size();) {
+			auto& r = g_enc.turns[i];
+			if (r.action != "rob" || r.victors.empty()) {
+				++i;
+				continue;
+			}
+			const auto robber = r.victors.front();
+			const auto robbed = r.target;
+			bool folded = false;
+			for (std::size_t j = a_from; j < g_enc.turns.size(); ++j) {
+				auto& t = g_enc.turns[j];
+				if (j == i || t.action == "rob" || t.robBy) continue;
+				if (std::find(t.victors.begin(), t.victors.end(), robber) == t.victors.end()) continue;
+				t.robBy = robber;
+				t.robTarget = robbed;
+				folded = true;
+				break;
+			}
+			if (folded) {
+				SKSE::log::info("{} ENCOUNTER plan: {:08X}'s robbery joins their own turn (AC4).", kTag, robber);
+				g_enc.turns.erase(g_enc.turns.begin() + static_cast<std::ptrdiff_t>(i));
+			} else {
+				++i;
+			}
 		}
 	}
 
@@ -3296,6 +4138,7 @@ namespace
 			}
 			for (; i < vs.size(); ++i) g_enc.turns.push_back({ { vs[i] }, target, "sex" });
 		}
+		FoldRobs(0);   // S377 AC4 (a)
 		g_enc.stage = Encounter::Stage::Running;
 		g_enc.turn = 0;
 		SKSE::log::info("{} ENCOUNTER plan: {} turn(s){}.", kTag, g_enc.turns.size(),
@@ -3325,8 +4168,10 @@ namespace
 			std::vector<EncTurn> robs, other;
 			QueuePick(v, Roll(v, c), robs, other, nullptr);
 			if (st.finished) SKSE::log::info("{} ENCOUNTER {:08X} has had enough.", kTag, v);
+			const auto from = g_enc.turns.size();
 			g_enc.turns.insert(g_enc.turns.end(), robs.begin(), robs.end());
 			g_enc.turns.insert(g_enc.turns.end(), other.begin(), other.end());
+			FoldRobs(from);   // S377 AC4 (a)
 		}
 	}
 
@@ -3501,6 +4346,28 @@ namespace
 		g_enc.held.push_back(a_player->GetFormID());
 		for (auto* c : companions) g_enc.held.push_back(c->GetFormID());
 		for (const auto id : g_enc.held) g_api->ScenePacifyBegin(id);
+		{   // S374 AA1 v2 / 27.3: the roster - every victor; the party = the player + every companion held, and every
+			// companion downed anywhere in the loaded area
+			ClearRoster();
+			g_redowns = 0;
+			g_targetTaken.clear();   // S374 AA11
+			std::string names;
+			for (const auto& [d, v] : victors) SetRole(v->GetFormID(), "victor");
+			std::vector<std::uint32_t> party(g_enc.held.begin(), g_enc.held.end());
+			if (auto* pl = RE::ProcessLists::GetSingleton())
+				pl->ForEachHighActor([&](RE::Actor* a) {
+					if (a && IsCompanion(a) && !a->IsDead() && g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::Downed &&
+						std::find(party.begin(), party.end(), a->GetFormID()) == party.end())
+						party.push_back(a->GetFormID());
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			for (const auto id : party) {
+				SetRole(id, "party");
+				auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+				names += (names.empty() ? "" : ", ") + Name(a);
+			}
+			SKSE::log::info("{} HOLD-LOCK on: {} ({}); {} victor(s) on the roster (AA1).", kTag, names, party.size(), victors.size());
+		}
 		nlohmann::json targets = nlohmann::json::array();
 		for (const auto& [key, id] : g_enc.targets) {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
@@ -3519,6 +4386,11 @@ namespace
 			g_enc.victors.push_back(a->GetFormID());
 		}
 		g_enc.decideStart = Now();
+		HistOpen(nullptr);   // S377 the defeat history: who beat you, who lay beaten
+		for (const auto v : g_enc.victors)
+			if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v)) HistAddUnique("by", NameOf(va));
+		for (const auto& [key, id] : g_enc.targets)
+			if (auto* ta = RE::TESForm::LookupByID<RE::Actor>(id); ta && !ta->IsPlayerRef()) HistAddUnique("beaten", NameOf(ta));
 		SKSE::log::info("{} ENCOUNTER-START: {} victor(s), {} downed target(s), {} held (you + companions in {:.0f} units); "
 		                "decisions via {}.", kTag, g_enc.victors.size(), g_enc.targets.size(), g_enc.held.size(), radius,
 			PublicSendCustomDecisionToLLM ? "the decision model" : "the chat fallback");
@@ -3534,6 +4406,7 @@ namespace
 	// S363 R6: no instant help-up any more - the helper walks over and kneels first (free after a won fight)
 	void HelpPlayerUp(RE::PlayerCharacter* a_pc, RE::Actor* a_helper, const char* a_how)
 	{
+		ScheduleRestore("help up");   // S369 W1: up without the fade - the same restore
 		SKSE::log::info("{} COMPANION-RESCUE helpup: {} comes over to help the player up ({}).", kTag,
 			a_helper ? Name(a_helper) : std::string("nobody"), a_how);
 		StartFreeRevive(a_pc, a_helper, a_how);
@@ -3548,9 +4421,12 @@ namespace
 	// fight when it is near, OR its combat target is the player / a companion, OR it hit one of them in the last 30 s.
 	bool InTheFight(RE::Actor* a, RE::PlayerCharacter* a_pc, float a_radius)
 	{
-		if (!a || a == a_pc || a->IsDead() || IsCompanion(a) || !a->IsHostileToActor(a_pc) || g_api->IsNonViolent(a->GetFormID())) return false;
+		// S369 Y1 (user log: slaver-mod bandits fought the party without faction hostility, so DeD saw a won fight 3 s
+		// after the player went down and the companion walked into seven attackers): an actor is in the fight when it
+		// is faction-hostile and near, OR in combat with the player or a companion, OR hit one of them in the last 30 s
+		if (!a || a == a_pc || a->IsDead() || IsCompanion(a) || g_api->IsNonViolent(a->GetFormID())) return false;
 		if (g_api->GetPhase(a->GetFormID()) != DeDDowned::Phase::None) return false;
-		if (a->GetDistance(a_pc) <= a_radius) return true;
+		if (a->IsHostileToActor(a_pc) && a->GetDistance(a_pc) <= a_radius) return true;
 		if (a->IsInCombat()) {
 			const auto t = a->GetActorRuntimeData().currentCombatTarget.get();
 			if (t && (t.get() == a_pc || IsCompanion(t.get()))) return true;
@@ -3571,12 +4447,20 @@ namespace
 		const float radius = Setting("encounter.radius");
 		if (auto* pl = RE::ProcessLists::GetSingleton()) {
 			pl->ForEachHighActor([&](RE::Actor* a) {
-				if (!a || a == a_pc || a->IsDead() || a->GetDistance(a_pc) > radius) return RE::BSContainer::ForEachResult::kContinue;
+				if (!a || a == a_pc || a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
 				if (g_api->GetPhase(a->GetFormID()) != DeDDowned::Phase::None) return RE::BSContainer::ForEachResult::kContinue;
+				const float d = a->GetDistance(a_pc);
+				// S376 AB5 (user log 15:06:36: the encounter started while the bandits still fought Ronja more than the
+				// radius away - every turn skipped, the fade, Ronja downed 2 s later): beyond the radius (up to 6000 units)
+				// a companion still fighting counts as up, and an enemy fighting a companion is still in the fight
+				const auto ct = a->IsInCombat() ? a->GetActorRuntimeData().currentCombatTarget.get() : RE::NiPointer<RE::Actor>();
+				const bool fighting = ct && !ct->IsDead() && !g_api->IsPacified(ct->GetFormID());
 				if (IsCompanion(a)) {
-					if (a->GetDistance(a_pc) <= radius) f.companionsUp.push_back(a);
-				} else if (InTheFight(a, a_pc, radius)) {
-					f.hostiles.push_back(a);   // S363 G4
+					if (d <= radius || (d <= 6000.0f && fighting)) f.companionsUp.push_back(a);
+				} else if (d <= radius) {
+					if (InTheFight(a, a_pc, radius)) f.hostiles.push_back(a);   // S363 G4
+				} else if (d <= 6000.0f && fighting && IsCompanion(ct.get()) && !g_api->IsNonViolent(a->GetFormID())) {
+					f.hostiles.push_back(a);   // S376 AB5
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
@@ -3861,6 +4745,22 @@ namespace
 					if (fight) {
 						r.st = Reviver::St::Fighting;
 						r.since = Now();
+						// S376 AB4: no combat target -> the nearest enemy still in the fight
+						const auto ct = c->IsInCombat() ? c->GetActorRuntimeData().currentCombatTarget.get() : RE::NiPointer<RE::Actor>();
+						if (!ct || ct->IsDead() || g_api->IsPacified(ct->GetFormID())) {
+							RE::Actor* best = nullptr;
+							float bd = 1.0e9f;
+							for (auto* h : f.hostiles)
+								if (h && !h->IsDead())
+									if (const float dd = h->GetDistance(c); dd < bd) {
+										bd = dd;
+										best = h;
+									}
+							if (best) {
+								c->StartCombat(best);
+								SKSE::log::info("{} REVIVE {}: fights on - takes on {} (AB4).", kTag, Name(c), Name(best));
+							}
+						}
 					} else {
 						StartApproach(c, r, ruled ? "fixed rule" : "SkyrimNet decision");
 					}
@@ -3869,6 +4769,14 @@ namespace
 			case Reviver::St::Fighting:
 				break;   // ReviveConsider asks again after 20 s
 			case Reviver::St::Approaching:
+				if (r.free) {   // S369 Y1 suspenders: walking over after a "won" fight, and someone still fights the party
+					if (const auto f = Fight(pc); !f.hostiles.empty()) {
+						EndRevive(c, r, std::format("the fight is not over ({} still fighting)", f.hostiles.size()).c_str());
+						g_enc.tried = false;   // the normal flow decides again (fight on, revive, or the encounter)
+						SKSE::log::info("{} FIGHT not won after all: {} turns back, the down is decided again (Y1).", kTag, Name(c));
+						break;
+					}
+				}
 				if (d <= kReviveReach) {
 					r.st = Reviver::St::Kneeling;
 					r.since = Now();
@@ -4027,7 +4935,7 @@ namespace
 			if (!a_ev || !a_ev->target || !a_ev->cause || !Active()) return RE::BSEventNotifyControl::kContinue;
 			auto* t = a_ev->target->As<RE::Actor>();
 			auto* c = a_ev->cause->As<RE::Actor>();
-			if (t && c && t != c) NoteHit(t->GetFormID(), c->GetFormID());   // S363: the attacker for the pre-damage catch
+			if (t && c && t != c && !IsBrawl(t, c)) NoteHit(t->GetFormID(), c->GetFormID());   // S363; S374: never a brawl's hit
 			if (!t || !c || !(c->IsPlayerRef() || IsCompanion(c)) || !g_api->IsNonViolent(t->GetFormID())) return RE::BSEventNotifyControl::kContinue;
 			const auto id = t->GetFormID();
 			SKSE::GetTaskInterface()->AddTask([id]() {
@@ -4066,6 +4974,262 @@ namespace
 		for (const auto v : g_enc.victors) AskVictor(v, VictorCtx(v, false));
 	}
 
+	// ---- S374 AA6 (user design): a third party attacks the victors during a party defeat. The victors break off and
+	// fight them; the party stays held with a timer that starts at the interruption ("Interrupted encounter hold").
+	// At its end the party gets up hurt (no fade). The victors all gone: a hostile third party replaces them as the
+	// encounter's victors, a third party that is not hostile to you rescues you. The third party gone: the victors
+	// resume their turns. FENCED (D-AA5): the state is these fields only, entered only from a running party defeat by
+	// the detection below (two checks 1 s apart), cleared in ONE place (ClearInterrupt) on every exit, never saved; a
+	// watchdog ends it when nobody fights nearby for 10 s. Nothing outside reads the deadline.
+	struct InterruptState
+	{
+		bool  on = false;
+		float deadline = 0.0f;
+		float candidateAt = 0.0f;
+		float quietSince = 0.0f;
+		std::vector<std::uint32_t> third;
+	} g_int;
+
+	void ClearInterrupt(const char* a_why)
+	{
+		if (g_int.on) SKSE::log::info("{} INTERRUPT cleared ({}) (AA6).", kTag, a_why);
+		for (const auto id : g_int.third)
+			if (RoleOf(id) == "third") SetRole(id, "");
+		g_int = {};
+	}
+
+	bool IsVictor(std::uint32_t a_id) { return std::find(g_enc.victors.begin(), g_enc.victors.end(), a_id) != g_enc.victors.end(); }
+
+	// actors fighting the victors who are neither victors nor the party
+	std::vector<RE::Actor*> ThirdPartyNow(RE::PlayerCharacter* a_pc)
+	{
+		std::vector<RE::Actor*> out;
+		const auto add = [&](RE::Actor* x) {
+			if (!x || x->IsDead() || x == a_pc || IsCompanion(x) || IsVictor(x->GetFormID()) || RoleOf(x->GetFormID()) == "party" ||
+				x->GetDistance(a_pc) > 4096.0f || g_api->GetPhase(x->GetFormID()) != DeDDowned::Phase::None)
+				return;
+			if (std::find(out.begin(), out.end(), x) == out.end()) out.push_back(x);
+		};
+		for (const auto v : g_enc.victors) {
+			auto* va = RE::TESForm::LookupByID<RE::Actor>(v);
+			if (!va || va->IsDead()) continue;
+			if (va->IsInCombat()) add(va->GetActorRuntimeData().currentCombatTarget.get().get());
+		}
+		if (auto* pl = RE::ProcessLists::GetSingleton())
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (a && a->IsInCombat()) {
+					const auto t = a->GetActorRuntimeData().currentCombatTarget.get();
+					if (t && IsVictor(t->GetFormID())) add(a);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		std::lock_guard lk(g_hitMx);
+		for (const auto& [victim, hit] : g_lastHit) {
+			if (Now() - hit.at > 10.0f) continue;
+			if (IsVictor(victim)) add(RE::TESForm::LookupByID<RE::Actor>(hit.by));
+			else if (IsVictor(hit.by)) add(RE::TESForm::LookupByID<RE::Actor>(victim));
+		}
+		return out;
+	}
+
+	bool AnyNear(const std::vector<std::uint32_t>& a_ids, RE::PlayerCharacter* a_pc)
+	{
+		for (const auto id : a_ids)
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->GetDistance(a_pc) <= 4096.0f) return true;
+		return false;
+	}
+
+	// D-AA2: a victor who robbed and dies during the interruption gives the goods back to their owner (straight to
+	// them, with a notification), and the thief's objective ends as recovered
+	void ReturnGoods(RE::Actor* a_thief)
+	{
+		auto* q = g_thiefQuest;
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		auto* gold = RE::TESForm::LookupByID<RE::TESBoundObject>(0xF);
+		if (!q || !a_thief || !pc) return;
+		for (int i = 0; i < kThiefSlots; ++i) {
+			if (q->GetAliasedRef(static_cast<std::uint32_t>(i)).get().get() != a_thief) continue;
+			std::string what;
+			if (gold) {
+				const auto give = CountOf(a_thief, gold) - static_cast<std::int32_t>(ThiefGet(i, "gbase"));
+				if (give > 0) {
+					a_thief->RemoveItem(gold, give, RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, pc);
+					what = std::format("{} gold", give);
+				}
+			}
+			for (int k = 0; k < 3; ++k) {
+				const auto id = (static_cast<std::uint32_t>(ThiefGet(i, std::format("it{}hi", k))) << 16) | static_cast<std::uint32_t>(ThiefGet(i, std::format("it{}lo", k)));
+				auto* obj = id ? RE::TESForm::LookupByID<RE::TESBoundObject>(id) : nullptr;
+				if (!obj) continue;
+				const auto give = CountOf(a_thief, obj) - static_cast<std::int32_t>(ThiefGet(i, std::format("it{}base", k)));
+				if (give <= 0) continue;
+				a_thief->RemoveItem(obj, give, RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, pc);
+				what += (what.empty() ? "" : ", ") + std::string(obj->GetName());
+			}
+			ThiefRelease(i, a_thief, "done", "the thief died in the interruption - the goods went back to you (AA6)");
+			if (!what.empty()) {
+				PapyrusNotify(std::format("Your belongings taken by {} have been returned to you.", NameOf(a_thief)).c_str());   // draft (register 104)
+				SKSE::log::info("{} GOODS returned from {}: {} (AA6 / D-AA2).", kTag, Name(a_thief), what);
+			}
+		}
+	}
+
+	void PartyUpHurt(RE::PlayerCharacter* a_pc, const char* a_why)
+	{
+		SKSE::log::info("{} INTERRUPT-HOLD over ({}): the party gets up hurt, no fade (AA6).", kTag, a_why);
+		HistEnd("Someone else broke into the fight, and you got back up, hurt.");   // S377 (draft, register 106)
+		std::vector<std::uint32_t> party;
+		for (const auto id : g_enc.held) party.push_back(id);
+		ClearInterrupt(a_why);
+		ClearRoster();
+		g_ownRecover = true;
+		for (const auto id : party) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			g_api->ScenePacifyEnd(id);
+			if (!a || a->IsDead() || g_api->GetPhase(id) == DeDDowned::Phase::None) continue;
+			if (a->IsPlayerRef()) {
+				g_api->Recover(id, true);
+				ApplyWound(a_pc);
+				auto* av = a->AsActorValueOwner();
+				const float max = av->GetPermanentActorValue(RE::ActorValue::kHealth), cur = av->GetActorValue(RE::ActorValue::kHealth);
+				if (cur < max * 0.3f) av->RestoreActorValue(RE::ActorValue::kHealth, max * 0.3f - cur);
+			} else {
+				g_api->Recover(id, false);   // a companion: Recovering - the injured look
+			}
+		}
+		g_ownRecover = false;
+		g_enc.held.clear();
+		g_enc.targets.clear();   // the companions keep their Recovering (EndEncounter would fully recover them)
+		EndEncounter("the interruption hold ended");
+	}
+
+	// the third party won: hostile to you -> they become the encounter's victors; not hostile -> they rescue you (D-AA1)
+	void ThirdPartyWins(RE::PlayerCharacter* a_pc)
+	{
+		std::vector<std::uint32_t> winners;
+		bool hostile = false;
+		for (const auto id : g_int.third)
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->GetDistance(a_pc) <= 4096.0f) {
+				winners.push_back(id);
+				if (WouldAttack(a, a_pc)) {   // S378 AD3: aggression-hostile winners too (was IsHostileToActor only)
+					hostile = true;
+					if (!a->IsHostileToActor(a_pc)) SKSE::log::info("{} INTERRUPT winner {} is hostile to you by its aggression (AD3).", kTag, Name(a));
+				}
+			}
+		if (!hostile) {
+			auto* r = winners.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(winners.front());
+			SKSE::log::info("{} INTERRUPT rescued by {} (not hostile to you) (AA6).", kTag, Name(r));
+			PartyUpHurt(a_pc, "rescued by the third party");
+			return;
+		}
+		SKSE::log::info("{} INTERRUPT: the victors are gone - {} hostile winner(s) take over the encounter (AA6).", kTag, winners.size());
+		ClearInterrupt("the third party replaces the victors");
+		for (const auto v : g_enc.victors) SetRole(v, "");
+		g_enc.victors = winners;
+		for (const auto v : winners) SetRole(v, "victor");
+		g_enc.turns.clear();
+		g_enc.turn = 0;
+		g_enc.running = false;
+		g_enc.vs.clear();
+		{
+			std::lock_guard lk(g_mx);
+			g_enc.choices.clear();
+		}
+		g_enc.stage = Encounter::Stage::Deciding;
+		g_enc.decideStart = Now();
+		for (const auto v : g_enc.victors) {
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(v)) a->StopCombat();
+			AskVictor(v, VictorCtx(v, false));
+		}
+	}
+
+	// true while the interruption owns this second (UpdateEncounter does nothing else)
+	bool InterruptTick(RE::PlayerCharacter* a_pc)
+	{
+		if (!g_encounter.load() || g_enc.friendly || g_enc.stage == Encounter::Stage::Idle) {
+			if (g_int.on) ClearInterrupt("no party defeat");
+			return false;
+		}
+		if (!g_int.on) {
+			const auto third = ThirdPartyNow(a_pc);
+			if (third.empty()) {
+				g_int.candidateAt = 0.0f;
+				return false;
+			}
+			if (g_int.candidateAt <= 0.0f) {   // the first check
+				g_int.candidateAt = Now();
+				return false;
+			}
+			if (Now() - g_int.candidateAt < 1.0f) return false;
+			// the second check: interrupted
+			g_int.on = true;
+			g_int.deadline = Now() + std::clamp(Setting("interrupt.hold"), 30.0f, 600.0f);
+			g_int.quietSince = 0.0f;
+			std::string names;
+			for (auto* a : third) {
+				g_int.third.push_back(a->GetFormID());
+				SetRole(a->GetFormID(), "third");
+				names += (names.empty() ? "" : ", ") + Name(a);
+			}
+			SKSE::log::info("{} ENCOUNTER-INTERRUPTED by {} ({}): the victors break off; you stay down {:.0f} s (AA6).", kTag, names,
+				third.size(), g_int.deadline - Now());
+			if (g_enc.running) {   // the turn in progress stops; a robbery already done is not repeated
+				const auto& cur = g_enc.turns[g_enc.turn];
+				if (auto* tg = RE::TESForm::LookupByID<RE::Actor>(cur.target)) SendModEvent("DeD_EncounterInterrupted", tg, cur.action);
+				if (cur.action == "rob") ++g_enc.turn;
+				g_enc.running = false;
+			}
+			for (const auto v : g_enc.victors)
+				if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v); va && !va->IsDead()) {
+					SandboxPackage(va, false);
+					va->StopCombat();
+					va->StartCombat(third.front());
+				}
+			return true;
+		}
+		for (auto* a : ThirdPartyNow(a_pc))   // newcomers join the third party
+			if (std::find(g_int.third.begin(), g_int.third.end(), a->GetFormID()) == g_int.third.end()) {
+				g_int.third.push_back(a->GetFormID());
+				SetRole(a->GetFormID(), "third");
+			}
+		const bool victors = AnyNear(g_enc.victors, a_pc);
+		const bool third = AnyNear(g_int.third, a_pc);
+		bool fighting = false;
+		for (const auto id : g_int.third)
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->IsInCombat()) fighting = true;
+		for (const auto id : g_enc.victors)
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->IsInCombat()) fighting = true;
+		if (!victors && !third) {
+			PartyUpHurt(a_pc, "nobody of either side is left nearby");
+			return true;
+		}
+		if (!victors) {
+			ThirdPartyWins(a_pc);
+			return true;
+		}
+		if (!third) {
+			SKSE::log::info("{} INTERRUPT over: the third party is gone - the victors resume their turns (AA6).", kTag);
+			ClearInterrupt("the third party is gone");
+			for (const auto v : g_enc.victors)
+				if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v); va && !va->IsDead()) va->StopCombat();
+			return false;
+		}
+		if (!fighting) {   // the watchdog: nobody fights for 10 s
+			if (g_int.quietSince <= 0.0f) g_int.quietSince = Now();
+			else if (Now() - g_int.quietSince >= 10.0f) {
+				PartyUpHurt(a_pc, "nobody fought for 10 s");
+				return true;
+			}
+		} else {
+			g_int.quietSince = 0.0f;
+		}
+		if (Now() >= g_int.deadline) {
+			PartyUpHurt(a_pc, "the hold time is over");
+			return true;
+		}
+		return true;
+	}
+
 	void UpdateEncounter()
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
@@ -4083,6 +5247,12 @@ namespace
 				else since = 99.0f;
 			}
 			if (!g_enc.tried && since >= 3.0f && !InScene(player)) {   // S359: not while a scene (e.g. Baka's) holds the player
+				if (const auto kind = KindOf(player->GetFormID()); kind == "baka" || kind == "other") {   // S374 AA10
+					g_enc.tried = true;
+					SKSE::log::info("{} ENCOUNTER: a {} down - {}, no encounter (AA10).", kTag, kind,
+						kind == "baka" ? "Baka's options" : "the other mod's rules");
+					return;
+				}
 				// S352 (spec 15): the encounter waits until the fight is lost; companions still up may heal the player
 				const auto f = Fight(player);
 				const bool resist = Setting("companions.resist") >= 0.5f;
@@ -4090,6 +5260,17 @@ namespace
 					ReviveConsider(player, f);   // S363 R1: replaces the remote heal
 					return;
 				}
+				// S369 Y1 belt: "won" must hold for 3 s (two checks) before the companions act on it
+				static float wonSince = 0.0f;
+				if (f.hostiles.empty() && !f.companionsUp.empty()) {
+					if (wonSince <= 0.0f) {
+						wonSince = Now();
+						SKSE::log::info("{} FIGHT looks won - checking again in 3 s before the companions act (Y1).", kTag);
+						return;
+					}
+					if (Now() - wonSince < 3.0f) return;
+				}
+				wonSince = 0.0f;
 				g_enc.tried = true;
 				if (!f.hostiles.empty()) {
 					if (g_skyrimNet) StartEncounter(player);
@@ -4102,9 +5283,18 @@ namespace
 			return;
 		}
 		if (!down) {
+			// S374 AA1 (test of [S369b]: Baka's Release stood the player up mid-encounter, the encounter ended and the fight
+			// restarted): while the roster holds the player, a stand-up DeD did not make puts them back down (3 at most)
+			if (!player->IsDead() && RoleOf(player->GetFormID()) == "party" && g_redowns < 3) {
+				++g_redowns;
+				SKSE::log::info("{} ENCOUNTER-HOLD re-down {}: up mid-encounter without DeD ({} of 3) (AA1).", kTag, Name(player), g_redowns);
+				g_api->DownActor(player->GetFormID(), g_api->GetAggressor(player->GetFormID()), "lethal");
+				return;
+			}
 			EndEncounter(player->IsDead() ? "the player died" : "the player is no longer down");
 			return;
 		}
+		if (InterruptTick(player)) return;   // S374 AA6
 		if (g_enc.stage == Encounter::Stage::Deciding) {
 			std::size_t answered = 0;
 			{
@@ -4120,7 +5310,21 @@ namespace
 		if (!g_enc.running) {
 			if (InScene(player)) return;   // S359: a scene the encounter did not start: no new turn and no end until it is over
 			if (g_enc.turn < g_enc.turns.size()) StartTurn();
-			if (!g_enc.running && !AnyPending()) EndEncounter("every turn done");
+			if (g_turnWaiting) return;   // S376 AB5: a turn waits for its victors to finish fighting
+			if (!g_enc.running && !AnyPending()) {
+				// S374 26.4: the last victor finishes speaking first (no beat for 4 s and nobody busy), at most 20 s
+				static float waitStart = 0.0f;
+				if (waitStart <= 0.0f) waitStart = Now();
+				bool busy = false;
+				if (PublicIsActorBusy)
+					for (const auto v : g_enc.victors)
+						if (PublicIsActorBusy(v)) busy = true;
+				const bool quiet = Now() - g_lastBeatAt >= 4.0f && !busy;
+				if (!quiet && Now() - waitStart < 20.0f) return;
+				SKSE::log::info("{} ENCOUNTER: the victors are done{} (26.4).", kTag, quiet ? " and quiet" : " (20 s cap)");
+				waitStart = 0.0f;
+				EndEncounter("every turn done");
+			}
 			return;
 		}
 		const auto& cur = g_enc.turns[g_enc.turn];
@@ -4131,6 +5335,25 @@ namespace
 		const char* why = nullptr;
 		if (cur.action != "sex") {   // S349 / S351: timed turns
 			if (t > TurnLength(cur.action)) why = "done";
+			else if (g_enc.outcomeDoneAt > 0.0f && Now() - g_enc.outcomeDoneAt >= 6.0f) why = "its outcome is done";   // S377 AC4 (b)
+			if (!why && g_enc.beatWaits && t > 10.0f) {   // S377 AC4: Baka never said what it applied - the general line
+				g_enc.beatWaits = false;
+				auto* v = cur.victors.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(cur.victors.front());
+				if (v && target) {
+					const std::string line = cur.action == "tattoo" ? std::format("{} marks the beaten {} with ink and mocks them.", NameOf(v), NameOf(target)) :
+					                                                  std::format("{} paints the beaten {}'s face and mocks them.", NameOf(v), NameOf(target));
+					Beat(("speak." + cur.action).c_str(), "ded_downed_beat", g_enc.beatPrefix.empty() ? line : g_enc.beatPrefix + " " + line, v, target, "a victor's turn");
+				}
+			}
+			if (!why && !g_enc.gloated && t >= 10.0f && Now() - g_lastBeatAt >= 10.0f && !inScene) {   // S377 AC4 (c): a quiet turn
+				auto* v = cur.victors.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(cur.victors.front());
+				const bool busy = v && PublicIsActorBusy && PublicIsActorBusy(v->GetFormID());
+				if (v && target && !v->IsDead() && !busy) {
+					g_enc.gloated = true;
+					Beat("speak.gloat", "ded_downed_gloat", std::format("{} gloats over the beaten {}, taunting and threatening them.", NameOf(v), NameOf(target)),
+						v, target, "the turn went quiet");   // draft (register 106)
+				}
+			}
 		} else if (g_enc.sceneSeen && !inScene) why = "scene over";
 		else if (!g_enc.sceneSeen && t > (g_enc.curStruggle ? 90.0f : 15.0f)) why = "no scene started";   // S363 flow: the struggle first
 		if (!g_enc.endNow.empty()) why = g_enc.endNow.c_str();
@@ -4139,6 +5362,12 @@ namespace
 			SKSE::log::info("{} ENCOUNTER turn {} ({}) ends ({}, {:.0f} s).", kTag, g_enc.turn + 1, cur.action, why, t);
 			const auto ended = cur;
 			const bool escaped = g_enc.endNow == "the victim won the struggle";
+			if (ended.action == "sex" && g_enc.sceneSeen) {   // S377 the defeat history (draft, register 106)
+				std::vector<std::string> ns;
+				for (const auto v : ended.victors)
+					if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v)) ns.push_back(NameOf(va));
+				HistAct(std::format("{} took {} by force", HistJoin(nlohmann::json(ns)), HistWho(target)));
+			}
 			g_enc.running = false;
 			++g_enc.turn;
 			if (escaped && ended.victors.size() > 1) {   // S363 V4
@@ -4196,6 +5425,9 @@ namespace
 	// climb. A helper's heal (a potion handed over, Press E's potion, someone else's heal spell) is banked instead; at
 	// 30% of maximum health DeD sets health to 30% and stands the actor up. Regeneration is undone at once.
 	std::unordered_map<std::uint32_t, float> g_healBank;   // game thread
+	std::unordered_map<std::uint32_t, float> g_healBase;   // S374 AA8: health DeD last accepted (visible healing)
+	std::unordered_set<std::uint32_t>        g_healBanked; // S374 AA8: actors switched to the banked count this down
+	std::unordered_set<std::uint32_t>        g_leakLogged; // S374 AA8: HEAL-LEAK logged this down
 	std::unordered_map<std::uint32_t, float> g_bankLog, g_regenSum, g_floorLog;
 
 	void HoldDownedFrame()
@@ -4228,12 +5460,46 @@ namespace
 				}
 				continue;
 			}
-			const float gain = cur - floorHp;
+			// S374 AA8 H3: counted heals raise health for real (the bar fills) while the pose holds them down; at 30% they
+			// get up. g_healBase is the health DeD last accepted; an NPC the engine stands up below 30% switches once to
+			// the banked count (health at the floor, heals added up) for the rest of this down.
+			auto& base = g_healBase.try_emplace(id, floorHp).first->second;
+			if (base < floorHp) base = floorHp;
+			if (cur < base) base = std::max(floorHp, cur);
+			const bool banked = g_healBanked.contains(id);
+			const float gain = cur - (banked ? floorHp : base);
 			if (gain <= 0.001f) continue;
 			std::uint32_t given = g_api->GivenPotion ? g_api->GivenPotion(id) : 0;
 			if (!given) given = LocalGivenPotion(id, 120.0f);   // S363 J1: Press E to Heal Followers
-			const bool healing = (g_api->HealingGivenRecently && g_api->HealingGivenRecently(id)) || LocalGivenPotion(id, 5.0f) != 0 ||
-								 HealingActive(a, given);
+			const auto landed = g_healLanded.find(id);
+			const bool healing = HealingActive(a, given) || (landed != g_healLanded.end() && Now() - landed->second < 1.5f);   // S374: no windows
+			if (healing && !banked) {
+				base = cur;
+				if (!a->IsPlayerRef() && a->AsActorState() && !a->AsActorState()->IsBleedingOut() && !TurnAnimates(id) && !InScene(a) &&
+					cur < max * 0.30f) {
+					g_healBanked.insert(id);
+					g_healBank[id] = cur - floorHp;
+					SelfDamage guard;
+					av->DamageActorValue(RE::ActorValue::kHealth, cur - floorHp);
+					base = floorHp;
+					SKSE::log::info("{} HEAL-MODE banked for {}: the engine stood them up at {:.0f}% (AA8).", kTag, Name(a), cur / max * 100.0f);
+					ReposeIfHeld(id, "a heal stood them up (AA8)");
+					continue;
+				}
+				if (cur >= max * 0.30f) {
+					const bool party = a->IsPlayerRef() || IsCompanion(a);
+					g_healBase.erase(id);
+					SKSE::log::info("{} HEALED {}: {:.0f}% -> up (AA8) -> {}.", kTag, Name(a), cur / max * 100.0f, party ? "back in the fight" : "Recovering");
+					g_api->Recover(id, party);
+					if (a->IsPlayerRef()) RescueNarrate(a->As<RE::PlayerCharacter>());
+					continue;
+				}
+				if (Now() - g_bankLog[id] > 1.0f) {
+					g_bankLog[id] = Now();
+					SKSE::log::info("{} HEAL-PROGRESS {}: {:.0f}% health (up at 30%) (AA8).", kTag, Name(a), cur / max * 100.0f);
+				}
+				continue;
+			}
 			if (healing) {
 				const float bank = (g_healBank[id] += gain);
 				if (bank >= max * 0.30f) {
@@ -4253,13 +5519,19 @@ namespace
 					g_bankLog[id] = Now();
 					SKSE::log::info("{} HEAL-PROGRESS {}: {:.0f} / {:.0f} banked, held at the floor (M5).", kTag, Name(a), bank, max * 0.30f);
 				}
-			} else {
+			} else {   // S374 AA8 H4: the sources are stopped - anything still raising health is a leak, logged once per down
 				auto& sum = g_regenSum[id];
 				sum += gain;
-				if (Now() - g_regenLog[id] > 5.0f) {
-					g_regenLog[id] = Now();
-					SKSE::log::info("{} NO-REGEN {}: +{:.1f} health undone over 5 s (per frame, not a helper's heal) (M5).", kTag, Name(a), sum);
-					if (sum > 5.0f) LogRegenSources(a, sum);   // S363 L4
+				float since = 99.0f;
+				{
+					std::lock_guard lk(g_mx);
+					if (const auto it = g_downAt.find(id); it != g_downAt.end()) since = Now() - it->second;
+				}
+				if (since < 1.5f) sum = 0.0f;   // S363 P1's buffer coming back to the floor, not a leak
+				if (!g_leakLogged.contains(id) && sum > 1.0f) {
+					g_leakLogged.insert(id);
+					SKSE::log::info("{} HEAL-LEAK {}: +{:.1f} health with no counted heal - undone (AA8).", kTag, Name(a), sum);
+					LogRegenSources(a, sum);   // S363 L4
 					sum = 0.0f;
 				}
 			}
@@ -4378,7 +5650,1377 @@ namespace
 				SKSE::log::info("{} PLAYER-POSE re-held: something set the player alive (P3).", kTag);
 			}
 		}
-		if (g_iStateBleedout >= 0) pc->SetGraphVariableInt("iState", g_iStateBleedout);
+		if (g_iStateBleedout >= 0) SetActiveGraphInt(pc, "iState", g_iStateBleedout);   // S369 Y3: never the first-person graph
+	}
+
+	// ---- S369 Y4 (user: crawling claimed but not working): the engine ignores the player's movement input in its
+	// bleedout state, but the vanilla behaviour has a full bleedout locomotion block (BleedOut_Stationary_State /
+	// BleedOut_Moving_State, the BleedOut_Forward / Backward / Left / Right clips, read from 0_master.hkx). DeD drives it:
+	// every frame it reads the move input, turns the player toward the camera-relative direction, sends moveStart /
+	// moveStop and sets Speed / Direction so the crawl clips play, and moves the player itself - a wall ray ahead and a
+	// ground ray under the next step, so no crawling through walls or off ledges. If the engine moves the player on its
+	// own (another behaviour / mod), DeD stops adding its step (adaptive).
+	bool PlayerHoldOn();   // below (O1's AI-driven hold is on)
+
+	struct CrawlState
+	{
+		bool         moving = false;
+		RE::NiPoint3 last;
+		bool         haveLast = false;
+		float        logAt = 0.0f;
+		float        engineMoved = 0.0f;   // distance the engine moved the player while crawling (diagnostic)
+		float        dedMoved = 0.0f;      // distance DeD moved the player
+		int          blocked = 0;
+	} g_crawl;
+
+	// a line-of-sight ray in the player's cell, ignoring the player's own collision group; returns the hit fraction
+	float CrawlRay(RE::PlayerCharacter* a_pc, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
+	{
+		auto* cell = a_pc->GetParentCell();
+		auto* world = cell ? cell->GetbhkWorld() : nullptr;
+		if (!world) return 1.0f;
+		const float sc = RE::bhkWorld::GetWorldScale();
+		RE::bhkPickData pick;
+		pick.rayInput.from = RE::hkVector4(a_from.x * sc, a_from.y * sc, a_from.z * sc, 0.0f);
+		pick.rayInput.to = RE::hkVector4(a_to.x * sc, a_to.y * sc, a_to.z * sc, 0.0f);
+		RE::CFilter own{};
+		a_pc->GetCollisionFilterInfo(own);
+		pick.rayInput.filterInfo.filter = (own.filter & 0xFFFF0000) | static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+		world->PickObject(pick);
+		return pick.rayOutput.HasHit() ? pick.rayOutput.hitFraction : 1.0f;
+	}
+
+	void CrawlStop(RE::PlayerCharacter* a_pc, const char* a_why)
+	{
+		if (!g_crawl.moving) return;
+		g_crawl.moving = false;
+		SetActiveGraphFloat(a_pc, "Speed", 0.0f);
+		a_pc->NotifyAnimationGraph("moveStop");
+		SKSE::log::info("{} CRAWL stop ({}): DeD moved {:.0f} units, the engine {:.0f} (Y4).", kTag, a_why, g_crawl.dedMoved, g_crawl.engineMoved);
+		g_crawl.dedMoved = g_crawl.engineMoved = 0.0f;
+	}
+
+	// ---- S374 AA5 (test of [S369b]: no CRAWL start in the whole run; the camera could not be turned): in the bleedout
+	// life state the engine runs neither its movement nor its look handling for the player, so DeD reads the input
+	// events itself - the keys mapped to Forward / Back / Strafe, both sticks, the mouse - and is the ONLY writer of the
+	// crawl and of the camera's look while the player is down (no state switching, nothing to wrestle).
+	struct RawInput
+	{
+		bool  f = false, b = false, l = false, r = false;
+		float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+		float mdx = 0.0f, mdy = 0.0f;
+	} g_in;
+
+	struct InputSink : RE::BSTEventSink<RE::InputEvent*>
+	{
+		RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_ev, RE::BSTEventSource<RE::InputEvent*>*) override
+		{
+			auto* names = RE::UserEvents::GetSingleton();
+			auto* ui = RE::UI::GetSingleton();
+			const bool menu = ui && (ui->GameIsPaused() || ui->IsMenuOpen(RE::CursorMenu::MENU_NAME));
+			for (auto* e = a_ev ? *a_ev : nullptr; e && names; e = e->next) {
+				switch (e->GetEventType()) {
+				case RE::INPUT_EVENT_TYPE::kButton: {
+					auto* bt = e->AsButtonEvent();
+					const auto& ue = bt->QUserEvent();
+					const bool down = bt->IsPressed() && !menu;
+					if (ue == names->forward) g_in.f = down;
+					else if (ue == names->back) g_in.b = down;
+					else if (ue == names->strafeLeft) g_in.l = down;
+					else if (ue == names->strafeRight) g_in.r = down;
+					break;
+				}
+				case RE::INPUT_EVENT_TYPE::kMouseMove:
+					if (!menu) {
+						auto* m = static_cast<RE::MouseMoveEvent*>(e);
+						g_in.mdx += static_cast<float>(m->mouseInputX);
+						g_in.mdy += static_cast<float>(m->mouseInputY);
+					}
+					break;
+				case RE::INPUT_EVENT_TYPE::kThumbstick: {
+					auto* t = static_cast<RE::ThumbstickEvent*>(e);
+					if (t->IsLeft()) {
+						g_in.lx = menu ? 0.0f : t->xValue;
+						g_in.ly = menu ? 0.0f : t->yValue;
+					} else if (t->IsRight()) {
+						g_in.rx = menu ? 0.0f : t->xValue;
+						g_in.ry = menu ? 0.0f : t->yValue;
+					}
+					break;
+				}
+				default:
+					break;
+				}
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	} g_inputSink;
+
+	RE::NiPoint2 RawMove()
+	{
+		RE::NiPoint2 v{ (g_in.r ? 1.0f : 0.0f) - (g_in.l ? 1.0f : 0.0f) + g_in.lx, (g_in.f ? 1.0f : 0.0f) - (g_in.b ? 1.0f : 0.0f) + g_in.ly };
+		const float m = std::hypot(v.x, v.y);
+		if (m > 1.0f) v = { v.x / m, v.y / m };
+		return v;
+	}
+
+	float IniFloat(const char* a_name, float a_def)
+	{
+		if (auto* ini = RE::INISettingCollection::GetSingleton())
+			if (auto* st = ini->GetSetting(a_name)) return st->GetFloat();
+		return a_def;
+	}
+
+	bool IniBool(const char* a_name, bool a_def)
+	{
+		if (auto* ini = RE::INISettingCollection::GetSingleton())
+			if (auto* st = ini->GetSetting(a_name)) return st->GetBool();
+		return a_def;
+	}
+
+	float GmstFloat(const char* a_name, float a_def)
+	{
+		if (auto* gs = RE::GameSettingCollection::GetSingleton())
+			if (auto* st = gs->GetSetting(a_name)) return st->GetFloat();
+		return a_def;
+	}
+
+	// the camera: DeD feeds the third-person camera's own look handling (HandleLookInput, free rotation) from the raw
+	// input; it never switches camera states. Fail-safe: if the engine's own look input is live (it handles looking
+	// itself after all), DeD stops feeding for this down - never two writers.
+	struct LookState
+	{
+		bool  on = false, yielded = false, savedFree = false;
+		float logAt = 0.0f;
+		float liveSince = 0.0f, lastLive = 0.0f;   // S377 AC3: the engine's look input seen fresh, since / last
+		RE::NiPoint2 lastRot{};                     // S377 AC3: the free rotation DeD left last frame
+		bool  haveRot = false;
+	} g_look;
+
+	// S377 AC2: the waiting bleedout starts (c) and the anchored actors (b), every frame
+	void ReposeFrame()
+	{
+		if (!g_posePending.empty()) {
+			const float now = Now();
+			for (auto it = g_posePending.begin(); it != g_posePending.end();) {
+				if (now < it->second) {
+					++it;
+					continue;
+				}
+				const auto id = it->first;
+				it = g_posePending.erase(it);
+				auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+				if (!a || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed) continue;
+				bool ib = false;
+				a->GetGraphVariableBool("IsBleedingOut", ib);
+				SKSE::log::info("{} REPOSE-WAIT over {}: the get-up is done - {} (AC2).", kTag, Name(a),
+					ib ? "already in the bleedout pose (the graph watch put it back)" : "bleedout start now");
+				if (!ib) {
+					HoldBleedoutVars(a);
+					PlayBleedout(a, true);
+				}
+			}
+		}
+		for (auto& [id, pos] : g_anchor) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed) continue;
+			if (a->IsPlayerRef() && g_crawl.moving) {   // the crawl moves you on purpose: the hold follows
+				pos = a->GetPosition();
+				continue;
+			}
+			if (InScene(a) || TurnAnimates(id)) {   // a scene / an animated turn has the actor: never fight it
+				pos = a->GetPosition();
+				continue;
+			}
+			if (a->GetPosition().GetDistance(pos) > 10.0f) a->SetPosition(pos, true);
+		}
+	}
+
+	bool LookAllowed();   // below (needs the crawl gates)
+
+	void LookFrame(float a_dt)
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		auto* ctl = RE::PlayerControls::GetSingleton();
+		const float mdx = g_in.mdx, mdy = g_in.mdy;
+		g_in.mdx = g_in.mdy = 0.0f;
+		if (!pc || !cam || !ctl || REL::Module::IsVR()) return;
+		RE::ThirdPersonState* tps = nullptr;
+		if (cam->currentState && (cam->currentState->id == RE::CameraStates::kThirdPerson || cam->currentState->id == RE::CameraStates::kBleedout))
+			tps = static_cast<RE::ThirdPersonState*>(cam->currentState.get());
+		if (!LookAllowed() || !tps) {
+			if (g_look.on) {
+				if (tps) tps->freeRotationEnabled = g_look.savedFree;
+				g_look.on = false;
+				SKSE::log::info("{} CAMERA-LOOK off (AA5).", kTag);
+			}
+			if (g_api->GetPhase(0x14) != DeDDowned::Phase::Downed) {
+				g_look.yielded = false;
+				g_look.liveSince = g_look.lastLive = 0.0f;
+			}
+			g_look.haveRot = false;
+			return;
+		}
+		if (g_look.yielded) return;
+		// S377 AC3 (your fight 15:29:20: DeD yielded on the first frame of the down - the engine's look input still held
+		// the last mouse move of the fight, and the engine does not update it while the controls are off): DeD clears
+		// the value after reading it each frame; only an input the engine keeps writing fresh for 0.5 s is a live
+		// engine camera, and only that makes DeD stand aside.
+		const bool turnedByOther = g_look.haveRot && std::hypot(tps->freeRotation.x - g_look.lastRot.x, tps->freeRotation.y - g_look.lastRot.y) > 0.0005f;
+		const auto keepRot = [tps]() {
+			g_look.lastRot = tps->freeRotation;
+			g_look.haveRot = true;
+		};
+		if (std::hypot(ctl->data.lookInputVec.x, ctl->data.lookInputVec.y) > 0.0001f) {
+			const float now = Now();
+			if (!turnedByOther) g_look.liveSince = 0.0f;   // input the engine does not turn the camera with: not a live engine camera
+			if (turnedByOther && (g_look.liveSince <= 0.0f || now - g_look.lastLive > 0.15f)) g_look.liveSince = now;
+			g_look.lastLive = now;
+			ctl->data.lookInputVec = RE::NiPoint2{ 0.0f, 0.0f };
+			if (g_look.liveSince > 0.0f && now - g_look.liveSince >= 0.5f) {   // the engine looks itself
+				g_look.yielded = true;
+				SKSE::log::info("{} CAMERA-LOOK yields: the engine writes its own look input (0.5 s) - it handles looking this down (AA5 / AC3).", kTag);
+				return;
+			}
+		}
+		if (!g_look.on) {
+			g_look.on = true;
+			g_look.savedFree = tps->freeRotationEnabled;
+			SKSE::log::info("{} CAMERA-LOOK on: DeD turns the camera from the mouse / right stick while you are down (AA5).", kTag);
+		}
+		const float sens = IniFloat("fMouseHeadingSensitivity:Controls", 0.0125f);
+		const float xs = GmstFloat("fMouseHeadingXScale", 0.02f), ys = GmstFloat("fMouseHeadingYScale", 0.85f);
+		const float inv = IniBool("bInvertYValues:Controls", false) ? -1.0f : 1.0f;
+		RE::NiPoint2 look{ mdx * sens * xs * 50.0f + g_in.rx * 2.5f * a_dt, (mdy * sens * xs * ys * 50.0f + g_in.ry * 1.5f * a_dt) * inv };
+		if (std::hypot(look.x, look.y) < 0.00001f) {
+			keepRot();
+			return;
+		}
+		tps->freeRotationEnabled = true;
+		tps->HandleLookInput(look);
+		keepRot();
+	}
+
+	void CrawlFrame(float a_dt)
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return;
+		const bool can = g_rawHold && !g_rawPaused && !PlayerHoldOn() && Setting("crawl.on") >= 0.5f && !pc->IsDead() &&
+						 g_api->GetPhase(0x14) == DeDDowned::Phase::Downed && !InScene(pc) && !PlayerTurnAnimated() && !AfterActive() &&
+						 !InHandback(0x14) && !g_encounter.load() && a_dt > 0.0f && a_dt < 0.25f;   // S374 D-AA3: not in an encounter
+		{   // S374 AA5: the audit - a key held while down, every 5 s: what lets the crawl run or stops it
+			static float auditAt = 0.0f;
+			const auto raw = RawMove();
+			if (g_api->GetPhase(0x14) == DeDDowned::Phase::Downed && std::hypot(raw.x, raw.y) >= 0.15f && Now() - auditAt > 5.0f) {
+				auditAt = Now();
+				auto* cam2 = RE::PlayerCamera::GetSingleton();
+				std::uint32_t en = 0, st2 = 0;
+				if (auto* map = RE::ControlMap::GetSingleton()) map->GetControlsState(en, st2);
+				SKSE::log::info("{} CRAWL-AUDIT gates [raw hold {} paused {} AI hold {} crawl.on {} scene {} turn {} after {} handback {} encounter {}] "
+								"-> {}; input raw ({:.2f}, {:.2f}) / engine ({:.2f}, {:.2f}), camera state {}, controls 0x{:03X} (AA5).",
+					kTag, g_rawHold, g_rawPaused, PlayerHoldOn(), Setting("crawl.on") >= 0.5f, InScene(pc), PlayerTurnAnimated(), AfterActive(),
+					InHandback(0x14), g_encounter.load(), can ? "crawls" : "held", raw.x, raw.y,
+					RE::PlayerControls::GetSingleton() ? RE::PlayerControls::GetSingleton()->data.moveInputVec.x : 0.0f,
+					RE::PlayerControls::GetSingleton() ? RE::PlayerControls::GetSingleton()->data.moveInputVec.y : 0.0f,
+					cam2 && cam2->currentState ? static_cast<int>(cam2->currentState->id) : -1, en & 0xFFF);
+			}
+		}
+		if (!can) {
+			CrawlStop(pc, "not crawling now");
+			g_crawl.haveLast = false;
+			return;
+		}
+		auto* ctl = RE::PlayerControls::GetSingleton();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		if (!ctl || !cam) return;
+		const auto pos = pc->GetPosition();
+		if (g_crawl.moving && g_crawl.haveLast) g_crawl.engineMoved += std::hypot(pos.x - g_crawl.last.x, pos.y - g_crawl.last.y);
+		RE::NiPoint2 in = ctl->data.moveInputVec;   // the engine's own, when it has any
+		if (std::hypot(in.x, in.y) < 0.15f) in = RawMove();   // S374 AA5: else the raw keys / stick
+		const float mag = std::min(1.0f, std::hypot(in.x, in.y));
+		if (mag < 0.15f) {
+			CrawlStop(pc, "no input");
+			g_crawl.last = pos;
+			g_crawl.haveLast = true;
+			return;
+		}
+		// the camera's heading (its node's forward axis), then the input relative to it
+		float camYaw = pc->GetAngleZ();
+		if (cam->cameraRoot) {
+			const auto& r = cam->cameraRoot->world.rotate;
+			camYaw = std::atan2(r.entry[0][1], r.entry[1][1]);
+		}
+		const float want = camYaw + std::atan2(in.x, in.y);
+		float delta = std::remainder(want - pc->GetAngleZ(), 6.2831853f);
+		const float maxTurn = 2.6f * a_dt;   // about 150 degrees a second
+		const float turn = std::clamp(delta, -maxTurn, maxTurn);
+		pc->SetHeading(pc->GetAngleZ() + turn);
+		// S376 AB2 (user: "The keys seemed to control the camera as well as movement"): the free-rotation camera is an
+		// offset from the body's heading - turn it back by the same amount, so only the mouse turns the camera
+		if (cam->currentState && (cam->currentState->id == RE::CameraStates::kThirdPerson || cam->currentState->id == RE::CameraStates::kBleedout))
+			if (auto* tps = static_cast<RE::ThirdPersonState*>(cam->currentState.get()); tps && tps->freeRotationEnabled) tps->freeRotation.x -= turn;
+		const float speed = 120.0f * std::clamp(Setting("crawl.speed"), 10.0f, 60.0f) / 100.0f * mag;   // 30% -> 36 units a second
+		if (!g_crawl.moving) {
+			g_crawl.moving = true;
+			pc->NotifyAnimationGraph("moveStart");
+			SKSE::log::info("{} CRAWL start: {:.0f} units/s (Y4).", kTag, speed);
+		}
+		SetActiveGraphFloat(pc, "Speed", speed);
+		SetActiveGraphFloat(pc, "Direction", 0.0f);
+		// the engine moved the player at least half a step itself this frame: no DeD step on top (adaptive)
+		const float step = speed * a_dt;
+		const float engineStep = g_crawl.haveLast ? std::hypot(pos.x - g_crawl.last.x, pos.y - g_crawl.last.y) : 0.0f;
+		if (std::fabs(delta) < 1.0f && engineStep < step * 0.5f) {
+			const float h = pc->GetAngleZ();
+			const RE::NiPoint3 dir{ std::sin(h), std::cos(h), 0.0f };
+			RE::NiPoint3 next = pos + dir * step;
+			// a wall within 40 units ahead, at knee height (from outside the player's own capsule)
+			const RE::NiPoint3 a = pos + dir * 30.0f + RE::NiPoint3{ 0.0f, 0.0f, 25.0f };
+			const RE::NiPoint3 b = pos + dir * (30.0f + step + 40.0f) + RE::NiPoint3{ 0.0f, 0.0f, 25.0f };
+			const bool wall = CrawlRay(pc, a, b) < 1.0f;
+			// the ground under the step: 60 above to 120 below
+			const RE::NiPoint3 up = next + RE::NiPoint3{ 0.0f, 0.0f, 60.0f };
+			const RE::NiPoint3 dn = next - RE::NiPoint3{ 0.0f, 0.0f, 120.0f };
+			const float g = CrawlRay(pc, up, dn);
+			if (wall || g >= 1.0f) {
+				if (++g_crawl.blocked % 60 == 1)
+					SKSE::log::info("{} CRAWL blocked: {} (Y4).", kTag, wall ? "a wall ahead" : "no ground under the next step");
+			} else {
+				next.z = up.z + (dn.z - up.z) * g;
+				pc->SetPosition(next, true);
+				g_crawl.dedMoved += step;
+				g_crawl.blocked = 0;
+			}
+		}
+		g_crawl.last = pc->GetPosition();
+		g_crawl.haveLast = true;
+		if (Now() - g_crawl.logAt > 3.0f) {
+			g_crawl.logAt = Now();
+			SKSE::log::info("{} CRAWL moving: DeD {:.0f} units, the engine {:.0f} so far (Y4).", kTag, g_crawl.dedMoved, g_crawl.engineMoved);
+		}
+	}
+
+	// ---- S374 AA5: while DeD holds the player, the bleedout camera state's own update (its orbit) is replaced by the
+	// third-person one, so an engine / other-mod SetLifeState cannot take the camera over. No state switching.
+	using CamUpdateFn = void (*)(RE::ThirdPersonState*, RE::BSTSmartPointer<RE::TESCameraState>&);
+	CamUpdateFn g_tpsUpdate = nullptr;
+
+	struct BleedoutCamUpdate
+	{
+		static void thunk(RE::BleedoutCameraState* a_this, RE::BSTSmartPointer<RE::TESCameraState>& a_next)
+		{
+			if (g_tpsUpdate && Active() && g_api && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed) {
+				static float logAt = 0.0f;
+				if (Now() - logAt > 30.0f) {
+					logAt = Now();
+					SKSE::log::info("{} CAMERA: the bleedout camera behaves as third person while DeD holds you (AA5).", kTag);
+				}
+				g_tpsUpdate(a_this, a_next);
+				return;
+			}
+			func(a_this, a_next);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// ---- S374 AA4 (test of [S369b]: after LoreRim's respawn, first person with no controls - the engine's own
+	// essential bleedout leaves the first-person graph in bleedout, and DeD's cure ran only after its own wake-ups):
+	// belt: after ANY player bleedout ends and after a cell change within 60 s of a defeat, the full restore runs;
+	// suspenders: a graph watch every 2 s (a graph at the bleedout iState for 2 s while alive and not down -> cleaned),
+	// and for 120 s after a defeat the audit runs every 2 s and restores once more if something is still wrong.
+	void RestoreAfterWake(const char* a_why, bool a_full);   // below (S369 W1)
+
+	struct PostDefeat
+	{
+		bool  wasBleed = false;
+		bool  wasDown = false;
+		const RE::TESObjectCELL* cell = nullptr;
+		float defeatAt = -1.0e9f;
+		float graphBadSince = 0.0f;
+		float nextCheck = 0.0f;
+		int   extraRestores = 0;
+	} g_pd;
+
+	void NoteDefeatEnd(const char* a_why)
+	{
+		g_pd.defeatAt = Now();
+		g_pd.extraRestores = 0;
+		ScheduleRestore(a_why, true);
+		SKSE::log::info("{} POST-DEFEAT watch: {} - the restore runs, the audit watches for 120 s (AA4).", kTag, a_why);
+	}
+
+	bool AnyGraphBleedout(RE::PlayerCharacter* a_pc)
+	{
+		if (g_iStateBleedout < 0) {
+			std::int32_t v = -1;
+			if (a_pc->GetGraphVariableInt("iState_NPCBleedout", v) && v >= 0) g_iStateBleedout = v;
+		}
+		if (g_iStateBleedout < 0) return false;
+		auto mgr = GraphsOf(a_pc);
+		if (!mgr) return false;
+		for (const auto& g : mgr->graphs) {
+			int v = -1;
+			if (g && g->GetGraphVariableInt("iState", v) && v == g_iStateBleedout) return true;
+		}
+		return false;
+	}
+
+	void PostDefeatTick()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc || pc->IsDead()) return;
+		auto* st = pc->AsActorState();
+		const bool bleed = st && st->IsBleedingOut() && !g_rawHold;   // the engine's / another mod's bleedout, not DeD's hold
+		const bool down = g_api->GetPhase(0x14) != DeDDowned::Phase::None;
+		if (g_pd.wasBleed && !bleed && !down) NoteDefeatEnd("a bleedout ended (the engine's or a respawn)");
+		else if (g_pd.wasDown && !down && !AfterActive()) g_pd.defeatAt = Now();   // DeD's own ends run their own restore
+		g_pd.wasBleed = bleed;
+		g_pd.wasDown = down;
+		const auto* cell = pc->GetParentCell();
+		if (cell != g_pd.cell) {
+			if (g_pd.cell && Now() - g_pd.defeatAt < 60.0f && !down) NoteDefeatEnd("a cell change after a defeat");
+			g_pd.cell = cell;
+		}
+		if (Now() < g_pd.nextCheck) return;
+		g_pd.nextCheck = Now() + 2.0f;
+		auto* ui = RE::UI::GetSingleton();
+		if (down || bleed || InScene(pc) || (ui && ui->GameIsPaused())) {
+			g_pd.graphBadSince = 0.0f;
+			return;
+		}
+		if (AnyGraphBleedout(pc)) {
+			if (g_pd.graphBadSince <= 0.0f) g_pd.graphBadSince = Now();
+			else if (Now() - g_pd.graphBadSince >= 2.0f) {
+				CleanPlayerGraphs("graph watch (AA4)");
+				g_pd.graphBadSince = 0.0f;
+			}
+		} else {
+			g_pd.graphBadSince = 0.0f;
+		}
+		if (Now() - g_pd.defeatAt < 120.0f && g_pd.extraRestores < 2) {   // the audit window: at most two more restores
+			auto* cam = RE::PlayerCamera::GetSingleton();
+			const int camId = cam && cam->currentState ? static_cast<int>(cam->currentState->id) : -1;
+			std::uint32_t en = 0, sto = 0;
+			if (auto* map = RE::ControlMap::GetSingleton()) map->GetControlsState(en, sto);
+			const bool camBad = camId != RE::CameraStates::kFirstPerson && camId != RE::CameraStates::kThirdPerson &&
+								camId != RE::CameraStates::kMount && camId != RE::CameraStates::kDragon && camId != RE::CameraStates::kFurniture;
+			const bool ctlBad = (en & 0x3) != 0x3;   // movement + looking
+			if (camBad || ctlBad || AnyGraphBleedout(pc)) {
+				++g_pd.extraRestores;
+				SKSE::log::info("{} POST-DEFEAT audit: {}{}{} - restore again ({} of 2) (AA4).", kTag, camBad ? "camera stuck " : "",
+					ctlBad ? "movement / looking off " : "", AnyGraphBleedout(pc) ? "a graph in bleedout" : "", g_pd.extraRestores);
+				RestoreAfterWake("post-defeat audit (AA4)", true);
+			}
+		}
+	}
+
+	// ---- S374 27.6 (user: "I'd like there to be settings and functions that encourage them to perform these
+	// actions"): companions and beaten enemies. Once a fight is won (no fight going on for 3 s) and enemies lie downed
+	// (kind "enemy") near you: one persistent, non-forcing event per beaten enemy so the companions see the chance (it
+	// informs, it forces no reply), and for each companion one roll of "Companions act on beaten enemies" -> one DeD
+	// decision (companion_spoils) -> the outcome, through Baka when it is installed. While that decision runs the
+	// companion is marked busy in SkyrimNet (one decision round).
+	struct SpoilsState
+	{
+		float wonSince = 0.0f;
+		std::unordered_set<std::uint32_t> asked;   // companions rolled this won fight
+		std::unordered_set<std::uint32_t> told;    // enemies announced this won fight
+		std::unordered_map<std::uint32_t, float> pending;   // companion -> asked at
+		std::vector<std::pair<std::string, std::uint32_t>> targets;
+	} g_sp;
+
+	const char* const kSpoils[] = { "sex", "harass", "tie", "strip", "rob", "execute", "leave" };
+
+	void LootFor(RE::Actor* a_from, RE::PlayerCharacter* a_pc, RE::Actor* a_by)
+	{
+		auto* gold = RE::TESForm::LookupByID<RE::TESBoundObject>(0xF);
+		std::int32_t g = 0;
+		RE::TESBoundObject* best = nullptr;
+		std::int32_t bestV = 0;
+		for (auto& [obj, data] : a_from->GetInventory()) {
+			if (!obj || data.first <= 0) continue;
+			if (obj == gold) {
+				g = data.first;
+				continue;
+			}
+			auto* e = data.second.get();
+			if (!e || e->IsQuestObject() || e->IsWorn() || !obj->GetPlayable() || obj->Is(RE::FormType::KeyMaster)) continue;
+			if (const auto v = obj->GetGoldValue(); v > bestV && obj->GetName() && *obj->GetName()) {
+				bestV = v;
+				best = obj;
+			}
+		}
+		std::string what;
+		if (gold && g > 0) {
+			a_from->RemoveItem(gold, g, RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, a_pc);
+			what = std::format("{} gold", g);
+		}
+		if (best) {
+			a_from->RemoveItem(best, 1, RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, a_pc);
+			what += (what.empty() ? "" : " and ") + std::string(best->GetName());
+		}
+		if (!what.empty()) PapyrusNotify(std::format("{} hands you {}.", NameOf(a_by), what).c_str());   // draft (register 104)
+		SKSE::log::info("{} SPOILS loot: {} hands you {} from {} (27.6).", kTag, Name(a_by), what.empty() ? "nothing" : what, Name(a_from));
+	}
+
+	void SpoilsAnswer(std::uint32_t a_c, std::string a_target, std::string a_top, std::unordered_map<std::string, float> a_probs)
+	{
+		g_sp.pending.erase(a_c);
+		if (PublicClearActorBusy) PublicClearActorBusy(a_c);
+		auto* c = RE::TESForm::LookupByID<RE::Actor>(a_c);
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!c || c->IsDead() || !pc) return;
+		std::uint32_t tid = g_sp.targets.empty() ? 0 : g_sp.targets.front().second;
+		for (const auto& [k, id] : g_sp.targets)
+			if (k == Lower(Trim(a_target))) tid = id;
+		auto* e = tid ? RE::TESForm::LookupByID<RE::Actor>(tid) : nullptr;
+		if (!e || e->IsDead() || g_api->GetPhase(tid) != DeDDowned::Phase::Downed) {
+			SKSE::log::info("{} SPOILS {}: the beaten enemy is gone - nothing (27.6).", kTag, Name(c));
+			return;
+		}
+		// weighted like the victors: the model's numbers x the level, a floor for every allowed outcome
+		const float floorP = std::clamp(Setting("outcome.floor") / 100.0f, 0.0f, 0.5f);
+		std::vector<std::pair<std::string, float>> w;
+		float sum = 0.0f;
+		std::string list;
+		for (const char* k : kSpoils) {
+			const auto key = std::format("spoils.{}", k);
+			if (Level(key.c_str()) <= 0 && std::strcmp(k, "leave")) continue;
+			if (!NeedMet(NeedOf(key.c_str()))) continue;
+			const auto it = a_probs.find(k);
+			float pr = it != a_probs.end() ? it->second : 0.0f;
+			if (std::strcmp(k, "leave")) pr = std::max(pr, floorP);
+			pr *= kLevelMult[Level(key.c_str())];
+			if (pr <= 0.0f) continue;
+			w.emplace_back(k, pr);
+			sum += pr;
+			list += std::format("{} {:.2f} ", k, pr);
+		}
+		std::string act = a_top.empty() ? "leave" : Lower(Trim(a_top));
+		if (sum > 0.0f) {
+			float r = std::uniform_real_distribution<float>(0.0f, sum)(g_rng);
+			for (const auto& [k, pr] : w) {
+				act = k;
+				if ((r -= pr) <= 0.0f) break;
+			}
+		}
+		if (g_testQuiet && !g_testSpoils.empty()) act = g_testSpoils;   // S375: the test's forced outcome
+		SKSE::log::info("{} SPOILS {} -> {} on {} [{}] (27.6).", kTag, Name(c), act, Name(e), list);
+		const std::string cn = NameOf(c), en = NameOf(e);
+		const std::string line =
+			act == "sex"     ? std::format("{} takes their pleasure with the beaten {}.", cn, en) :
+			act == "harass"  ? std::format("{} handles the beaten {} roughly and mocks them.", cn, en) :
+			act == "tie"     ? std::format("{} binds the beaten {} and leaves them tied.", cn, en) :
+			act == "strip"   ? std::format("{} strips the beaten {} of their gear.", cn, en) :
+			act == "rob"     ? std::format("{} goes through the beaten {}'s pockets.", cn, en) :
+			act == "execute" ? std::format("{} finishes the beaten {} where they lie.", cn, en) :
+							   std::format("{} leaves the beaten {} where they lie.", cn, en);
+		Beat("speak.spoils", "ded_downed_beat", line, c, e, "a companion and a beaten enemy");   // drafts (register 104)
+		if (act == "rob") LootFor(e, pc, c);
+		else if (act != "leave") {   // Baka runs it: the companion joins first (the list a victor's outcome uses), then the outcome
+			SendModEvent("DeD_DownedVictorJoin", c, "");
+			SendModEvent("DeD_CompanionSpoils", e, act);
+		}
+	}
+
+	void SpoilsTick()
+	{
+		for (auto it = g_sp.pending.begin(); it != g_sp.pending.end();) {   // a decision that never came back
+			if (Now() - it->second > 25.0f) {
+				if (PublicClearActorBusy) PublicClearActorBusy(it->first);
+				SKSE::log::info("{} SPOILS {:08X}: no answer in 25 s - nothing (27.6).", kTag, it->first);
+				it = g_sp.pending.erase(it);
+			} else {
+				++it;
+			}
+		}
+		if (Level("spoils.chance") <= 0) return;
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc || pc->IsDead() || g_api->GetPhase(0x14) != DeDDowned::Phase::None || g_encounter.load() || AfterActive() || InScene(pc)) return;
+		if (FightGoingOn(pc)) {   // a new fight: everyone may be asked again after it
+			g_sp.wonSince = 0.0f;
+			g_sp.asked.clear();
+			g_sp.told.clear();
+			return;
+		}
+		const float radius = Setting("encounter.radius");
+		std::vector<RE::Actor*> enemies, comps;
+		if (auto* pl = RE::ProcessLists::GetSingleton())
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (!a || a->IsDead() || a->GetDistance(pc) > radius) return RE::BSContainer::ForEachResult::kContinue;
+				if (IsCompanion(a)) {
+					if (g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::None && !a->IsInCombat() && !InScene(a)) comps.push_back(a);
+				} else if (g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::Downed && KindOf(a->GetFormID()) == "enemy" && !InScene(a)) {
+					enemies.push_back(a);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		if (enemies.empty()) {
+			g_sp.wonSince = 0.0f;
+			return;
+		}
+		if (g_sp.wonSince <= 0.0f) {
+			g_sp.wonSince = Now();
+			return;
+		}
+		if (Now() - g_sp.wonSince < 3.0f) return;
+		for (auto* e : enemies)   // the context, no forced reply
+			if (g_sp.told.insert(e->GetFormID()).second)
+				Narrate("ded_downed_beaten", std::format("{} lies beaten on the ground, at the mercy of {} and their companions.", NameOf(e), NameOf(pc)), e, pc);   // draft
+		if (!PublicSendCustomDecisionToLLM && !g_testQuiet) return;
+		static const int kChance[] = { 0, 15, 35, 60, 85 };
+		const int chance = !g_testSpoils.empty() ? 100 : kChance[Level("spoils.chance")];
+		for (auto* c : comps) {
+			if (!g_sp.asked.insert(c->GetFormID()).second || g_sp.pending.contains(c->GetFormID())) continue;
+			const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
+			SKSE::log::info("{} SPOILS roll {}: chance {} roll {} -> {} ({} beaten enem{} near) (27.6).", kTag, Name(c), chance, roll,
+				roll < chance ? "decides" : "no", enemies.size(), enemies.size() == 1 ? "y" : "ies");
+			if (roll >= chance) continue;
+			g_sp.targets.clear();
+			nlohmann::json targets = nlohmann::json::array();
+			for (auto* e : enemies) {
+				const auto key = std::format("e{}", g_sp.targets.size());
+				g_sp.targets.emplace_back(key, e->GetFormID());
+				const char* n = e->GetDisplayFullName();
+				targets.push_back({ { "key", key }, { "id", e->GetFormID() }, { "name", (n && *n) ? n : "?" } });
+			}
+			nlohmann::json offer = nlohmann::json::object();
+			for (const char* k : kSpoils) {
+				const auto key = std::format("spoils.{}", k);
+				offer[k] = (Level(key.c_str()) > 0 || !std::strcmp(k, "leave")) && NeedMet(NeedOf(key.c_str()));
+			}
+			std::string loc;
+			if (auto* l = pc->GetCurrentLocation(); l && l->GetName()) loc = l->GetName();
+			const auto ctx = nlohmann::json{ { "companionId", c->GetFormID() }, { "targets", targets }, { "location", loc }, { "offer", offer } }.dump();
+			const auto cid = c->GetFormID();
+			if (g_testQuiet) {   // S375: the test answers
+				SpoilsAnswer(cid, "e0", g_testSpoils.empty() ? "leave" : g_testSpoils, { { g_testSpoils.empty() ? "leave" : g_testSpoils, 1.0f } });
+				continue;
+			}
+			if (PublicSetActorBusy) PublicSetActorBusy(cid, "DeD: deciding about a beaten enemy");
+			g_sp.pending[cid] = Now();
+			const bool queued = PublicSendCustomDecisionToLLM("ded_downed/companion_spoils", ctx.c_str(), 0,
+				[cid](const char*, const char* a_json, int a_success) {
+					std::string target, top;
+					std::unordered_map<std::string, float> probs;
+					if (a_success == 1 && a_json) {
+						const auto j = nlohmann::json::parse(a_json, nullptr, false);
+						if (j.is_object() && j.contains("answers")) {
+							const auto& an = j["answers"];
+							if (an.contains("target")) target = an["target"].value("choice", std::string{});
+							if (an.contains("action")) {
+								top = an["action"].value("choice", std::string{});
+								if (an["action"].contains("probabilities") && an["action"]["probabilities"].is_object())
+									for (auto& [k, v] : an["action"]["probabilities"].items())
+										if (v.is_number()) probs[Lower(Trim(k))] = v.get<float>();
+							}
+						}
+					}
+					SKSE::GetTaskInterface()->AddTask([cid, target, top, probs]() { SpoilsAnswer(cid, target, top, probs); });
+				});
+			if (!queued) {
+				g_sp.pending.erase(cid);
+				if (PublicClearActorBusy) PublicClearActorBusy(cid);
+			}
+		}
+	}
+
+	// ---- S374 AA9 (test of [S369b]: a bandit would not commit to attacks for a minute): while a party member is
+	// down, every 2 s, each non-party actor in combat within 4096 units - log only
+	void CombatTrace()
+	{
+		static float at = 0.0f;
+		if (Now() - at < 2.0f) return;
+		at = Now();
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return;
+		bool partyDown = g_api->GetPhase(0x14) == DeDDowned::Phase::Downed;
+		auto* pl = RE::ProcessLists::GetSingleton();
+		if (!pl) return;
+		if (!partyDown)
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (a && IsCompanion(a) && g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::Downed) partyDown = true;
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		if (!partyDown) return;
+		pl->ForEachHighActor([&](RE::Actor* a) {
+			if (!a || a->IsDead() || IsCompanion(a) || !a->IsInCombat() || a->GetDistance(pc) > 4096.0f) return RE::BSContainer::ForEachResult::kContinue;
+			const auto t = a->GetActorRuntimeData().currentCombatTarget.get();
+			auto* av = a->AsActorValueOwner();
+			const float stam = av->GetPermanentActorValue(RE::ActorValue::kStamina);
+			SKSE::log::info("{} COMBAT-TRACE {}: target {} {:.0f} u, detects {}, stamina {:.0f}%, {}, {} (AA9).", kTag, Name(a),
+				t ? Name(t.get()) : std::string("none"), t ? a->GetDistance(t.get()) : 0.0f,
+				t ? a->RequestDetectionLevel(t.get()) : -1, stam > 0.0f ? av->GetActorValue(RE::ActorValue::kStamina) / stam * 100.0f : 0.0f,
+				a->AsActorState()->IsWeaponDrawn() ? "drawn" : "sheathed", a->IsAttacking() ? "attacking" : "not attacking");
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+	}
+
+	// ==================================================================================================================
+	// S375 the DeD Downed test harness (user: "an automated test that will run through these and help me keep the
+	// testing runs to a minimum (spawning enemies, giving potions, brawls, etc.)"). Started from the MCM (Settings >
+	// Maintenance > "Run Downed test"): mod event DeD_DownedTest. It runs a fixed list of steps on its own, one at a
+	// time, each with a time limit: spawns PASSIVE bandits (aggression 0: they never attack) beside you, downs you and
+	// Ronja through DeD's own paths, feeds fake key / mouse input, hands real potions over, checks DeD's own state, and
+	// cleans up after itself (the spawned actors deleted, the settings and wounds it touched put back). QUIET: nothing
+	// reaches SkyrimNet while it runs and no LLM decision is made (the test answers them). Results: "TEST PASS|FAIL|SKIP
+	// <id> <detail>" lines in DeDDowned.log, the same in SKSE/DeDDowned_Test.txt, and a summary box at the end.
+	// ==================================================================================================================
+	struct TestStep
+	{
+		const char* id;
+		float       timeout;
+		std::function<bool(float)> fn;   // called every frame with the seconds since the step began; true = finished
+	};
+
+	struct TestRun
+	{
+		bool  on = false;
+		std::size_t step = 0;
+		float stepAt = 0.0f;
+		bool  stepBegun = false;
+		int   pass = 0, fail = 0, skip = 0;
+		std::vector<std::string> lines;
+		std::vector<RE::ObjectRefHandle> spawned;
+		std::uint32_t comp = 0;
+		std::vector<std::uint32_t> comps;   // S378 AD1: every companion the test downed (a second one up would hold the encounter)
+		std::unordered_map<std::string, float> saved;   // settings to put back
+		bool  woundBefore = false;
+		std::int32_t goldBefore = 0;
+		RE::NiPoint3 pos{};
+		float f0 = 0.0f;
+		std::uint32_t a = 0, b = 0;   // the actors of the step in progress
+		int   n = 0;
+	} g_test;
+	std::vector<TestStep> g_testSteps;
+
+	void TLine(const char* a_what, const std::string& a_id, const std::string& a_detail)
+	{
+		const auto line = std::format("{} {} {}", a_what, a_id, a_detail);
+		SKSE::log::info("{} TEST {}", kTag, line);
+		g_test.lines.push_back(line);
+		if (!std::strcmp(a_what, "PASS")) ++g_test.pass;
+		else if (!std::strcmp(a_what, "FAIL")) ++g_test.fail;
+		else ++g_test.skip;
+	}
+	void TCheck(const std::string& a_id, bool a_ok, const std::string& a_detail) { TLine(a_ok ? "PASS" : "FAIL", a_id, a_detail); }
+	void TSkip(const std::string& a_id, const std::string& a_why) { TLine("SKIP", a_id, a_why); }
+
+	RE::Actor* TActor(std::uint32_t a_id) { return a_id ? RE::TESForm::LookupByID<RE::Actor>(a_id) : nullptr; }
+
+	// S376 AB1: a bandit made hostile again (its base aggression back) - used once it has loaded, right before the down
+	// S378 AD1: at least Very Aggressive (2: attacks neutrals too) - aggression 1 attacks only faction enemies, and the
+	// test bandit was none, so it was no enemy of yours by the engine's own rule
+	void TArm(RE::Actor* a_actor)
+	{
+		if (!a_actor) return;
+		auto* av = a_actor->AsActorValueOwner();
+		av->SetActorValue(RE::ActorValue::kAggression, std::max(2.0f, av->GetBaseActorValue(RE::ActorValue::kAggression)));
+		SKSE::log::info("{} TEST armed {}: aggression {:.0f}, would attack you {} (AD1).", kTag, Name(a_actor),
+			av->GetActorValue(RE::ActorValue::kAggression), WouldAttack(a_actor, RE::PlayerCharacter::GetSingleton()));
+	}
+
+	// S377 AC1: armed and in combat with you a moment before the down (hostility evaluated, as in a real lost fight)
+	void TFight(RE::Actor* a_actor)
+	{
+		auto* p = RE::PlayerCharacter::GetSingleton();
+		if (!a_actor || !p) return;
+		TArm(a_actor);
+		a_actor->StartCombat(p);
+	}
+
+	// S377 AC1: a test down records its time as a real down does, so DeD's own 3 s wait before the encounter applies
+	// S378 AD1: and the blow that downed you, as a real lethal hit leaves it (the HitSink's record) - the test bandit never
+	// reached you, so DeD found nobody in the fight (DOWNED: nobody near)
+	void TDown(std::uint32_t a_id, std::uint32_t a_by, const char* a_why)
+	{
+		{
+			std::lock_guard lk(g_mx);
+			g_downAt[a_id] = Now();
+		}
+		if (a_by) NoteHit(a_id, a_by);
+		g_api->DownActor(a_id, a_by, a_why);
+	}
+
+	// S378 AD1: every companion near downed by the same blow (T.comp the first one, for T13-T16)
+	void TDownCompanions(std::uint32_t a_by)
+	{
+		auto* p = RE::PlayerCharacter::GetSingleton();
+		std::vector<std::uint32_t> ids;
+		if (auto* pl = RE::ProcessLists::GetSingleton(); pl && p)
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (a && IsCompanion(a) && !a->IsDead() && a->GetDistance(p) < 2500.0f && a->HasKeywordString("ActorTypeNPC") &&
+					g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::None)
+					ids.push_back(a->GetFormID());
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		for (const auto id : ids) {
+			if (!g_test.comp) g_test.comp = id;
+			if (std::find(g_test.comps.begin(), g_test.comps.end(), id) == g_test.comps.end()) g_test.comps.push_back(id);
+			TDown(id, a_by, "lethal");
+		}
+		if (ids.size() > 1) SKSE::log::info("{} TEST downed {} companions (AD1).", kTag, ids.size());
+	}
+
+	RE::Actor* TNearestCompanion()
+	{
+		auto* p = RE::PlayerCharacter::GetSingleton();
+		RE::Actor* c = nullptr;
+		if (auto* pl = RE::ProcessLists::GetSingleton())
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (!c && a && IsCompanion(a) && !a->IsDead() && p && a->GetDistance(p) < 2500.0f && a->HasKeywordString("ActorTypeNPC") &&
+					g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::None)
+					c = a;
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		return c;
+	}
+
+	// a passive bandit a_dist units ahead of the player (aggression 0 while it loads; TArm makes it hostile)
+	RE::Actor* TSpawnBandit(float a_dist, float a_side)
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return nullptr;
+		for (const char* e : { "LvlBanditMelee1H", "LvlBanditMelee2H", "LvlBanditMissile", "EncBandit01Melee1HNordM", "EncBandit01Missile" }) {
+			auto* f = RE::TESForm::LookupByEditorID(e);
+			auto* base = f ? f->As<RE::TESBoundObject>() : nullptr;
+			if (!base) continue;
+			auto ref = pc->PlaceObjectAtMe(base, false);
+			auto* a = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!a) continue;
+			const float h = pc->GetAngleZ();
+			a->SetPosition(pc->GetPosition() + RE::NiPoint3{ std::sin(h) * a_dist + std::cos(h) * a_side, std::cos(h) * a_dist - std::sin(h) * a_side, 0.0f }, true);
+			a->AsActorValueOwner()->SetActorValue(RE::ActorValue::kAggression, 0.0f);
+			a->StopCombat();
+			g_test.spawned.push_back(a->GetHandle());
+			SKSE::log::info("{} TEST spawned {} ({}) {:.0f} units ahead.", kTag, Name(a), e, a_dist);
+			return a;
+		}
+		return nullptr;
+	}
+
+	// S375b (crash 14:48: TESObjectREFR::Disable ran as a queued engine task on a bandit the same frame had already
+	// marked deleted - no cell, no movement controller): two phases. Disable now; the delete only once the engine has
+	// finished disabling it (3 s later and IsDisabled), from a sweep that runs every frame whether a test runs or not.
+	std::vector<std::pair<RE::ObjectRefHandle, float>> g_testDelete;
+
+	void TDespawn()
+	{
+		{   // S378 AD1: the spawned bandits' hit records go with them (T07's Baka down 8 s after T06 read one as a fight)
+			std::vector<std::uint32_t> gone;
+			for (auto& h : g_test.spawned)
+				if (auto r = h.get(); r) gone.push_back(r->GetFormID());
+			std::lock_guard lk(g_hitMx);
+			for (auto it = g_lastHit.begin(); it != g_lastHit.end();) {
+				const bool drop = std::find(gone.begin(), gone.end(), it->first) != gone.end() ||
+								  std::find(gone.begin(), gone.end(), it->second.by) != gone.end();
+				it = drop ? g_lastHit.erase(it) : std::next(it);
+			}
+		}
+		for (auto& h : g_test.spawned)
+			if (auto r = h.get(); r) {
+				if (auto* a = r->As<RE::Actor>()) {
+					g_api->Release(a->GetFormID());
+					a->StopCombat();
+				}
+				if (!r->IsDisabled()) r->Disable();
+				g_testDelete.emplace_back(h, Now());
+			}
+		g_test.spawned.clear();
+	}
+
+	void TSweepDeletes()
+	{
+		for (auto it = g_testDelete.begin(); it != g_testDelete.end();) {
+			if (Now() - it->second < 3.0f) {
+				++it;
+				continue;
+			}
+			auto r = it->first.get();
+			if (r && !r->IsDisabled()) {   // not done yet: wait another 3 s
+				it->second = Now();
+				++it;
+				continue;
+			}
+			if (r && !r->IsDeleted()) r->SetDelete(true);
+			it = g_testDelete.erase(it);
+		}
+	}
+
+	// the player back up through DeD's own path (no fade), any encounter ended
+	void TPlayerUp()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		g_ownRecover = true;
+		if (g_api->GetPhase(0x14) != DeDDowned::Phase::None) g_api->Recover(0x14, true);
+		if (g_test.comp && g_api->GetPhase(g_test.comp) != DeDDowned::Phase::None) g_api->Recover(g_test.comp, true);   // S376 AB1
+		for (const auto id : g_test.comps)   // S378 AD1
+			if (g_api->GetPhase(id) != DeDDowned::Phase::None) g_api->Recover(id, true);
+		g_ownRecover = false;
+		if (g_encounter.load()) EndEncounter("the test");
+		ClearRoster();
+		if (pc) pc->StopCombat();
+	}
+
+	void TPapyrusRecover(RE::Actor* a_actor)
+	{
+		if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton()) {
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			RE::Actor* who = a_actor;
+			auto* args = RE::MakeFunctionArguments(std::move(who), true);
+			vm->DispatchStaticCall("DeDService", "RecoverActor", args, cb);
+			delete args;
+			who = a_actor;
+			auto* args2 = RE::MakeFunctionArguments(std::move(who));
+			vm->DispatchStaticCall("DeDService", "ReleaseActor", args2, cb);
+			delete args2;
+		}
+	}
+
+	RE::AlchemyItem* TPotion(const char* a_edid)
+	{
+		auto* f = RE::TESForm::LookupByEditorID(a_edid);
+		return f ? f->As<RE::AlchemyItem>() : nullptr;
+	}
+
+	void TFinish()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		g_in = {};
+		TPlayerUp();
+		if (auto* c = TActor(g_test.comp); c && g_api->GetPhase(c->GetFormID()) != DeDDowned::Phase::None) g_api->Recover(c->GetFormID(), true);
+		TDespawn();
+		for (const auto& [k, v] : g_test.saved) g_api->SetSetting(k.c_str(), v);
+		if (!g_test.woundBefore && g_api->GetSetting("wound.on", 0.0f) >= 0.5f) ClearWound("the test");
+		g_testQuiet = false;
+		g_testSpoils.clear();
+		if (pc) SendModEvent("DeD_DownedTestDone", pc, "");   // DeD_MCM ends Baka's quiet mode
+		g_testAct = "threaten";
+		g_test.on = false;
+		const auto summary = std::format("{} passed, {} failed, {} skipped", g_test.pass, g_test.fail, g_test.skip);
+		SKSE::log::info("{} TEST DONE: {}.", kTag, summary);
+		if (auto dir = SKSE::log::log_directory()) {
+			std::ofstream out(*dir / "DeDDowned_Test.txt", std::ios::trunc);
+			for (const auto& l : g_test.lines) out << l << "\n";
+			out << "DONE " << summary << "\n";
+		}
+		if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton()) {   // draft text (register 105)
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			auto* args = RE::MakeFunctionArguments(RE::BSFixedString(std::format(
+				"DeD Downed test: {}.\n\nDetails: DeDDowned.log (TEST lines) and SKSE/DeDDowned_Test.txt.\n\nStill by hand: a real defeat with a SexLab scene, LoreRim's respawn, a guard rescue, how the crawl and the camera feel, the DeD menu reopened a few times.",
+				summary).c_str()));
+			vm->DispatchStaticCall("Debug", "MessageBox", args, cb);
+			delete args;
+		}
+		(void)pc;
+	}
+
+	void TBuild()
+	{
+		g_testSteps.clear();
+		auto& T = g_test;
+		const auto pc = []() { return RE::PlayerCharacter::GetSingleton(); };
+		const auto down = [](std::uint32_t id) { return g_api->GetPhase(id) == DeDDowned::Phase::Downed; };
+
+		// T01-T03 a party defeat, the lock, the re-down
+		g_testSteps.push_back({ "T01.defeat", 16.0f, [=, &T](float t) {
+			if (t == 0.0f) {
+				auto* a = TSpawnBandit(350.0f, 0.0f);
+				if (!a) { TSkip("T01-T07", "no bandit base found by editor ID - the defeat steps are skipped"); T.a = 0; return true; }
+				T.a = a->GetFormID();
+				T.n = 0;
+				return false;
+			}
+			if (T.n == 0) {   // S376 AB1 / S377 AC1: loaded -> hostile and fighting you -> a lost fight: you and the companion down
+				if (t < 1.5f) return false;
+				T.n = 1;
+				TFight(TActor(T.a));
+				return false;
+			}
+			if (T.n == 1) {
+				if (t < 3.0f) return false;
+				T.n = 2;
+				TDownCompanions(T.a);   // S378 AD1: every companion near (was the first one found)
+				TDown(0x14, T.a, "lethal");
+				return false;
+			}
+			if (!g_encounter.load() || g_enc.stage == Encounter::Stage::Idle) return false;
+			TCheck("T01.kind", KindOf(0x14) == "party", "your down is a party defeat (kind " + KindOf(0x14) + ")");
+			TCheck("T01.roster", RoleOf(0x14) == "party" && RoleOf(T.a) == "victor", "the roster: you 'party', the bandit 'victor'");
+			return true;
+		} });
+		g_testSteps.push_back({ "T02.lock", 4.0f, [=, &T](float t) {
+			if (!T.a) return true;
+			if (t == 0.0f) { TPapyrusRecover(pc()); return false; }
+			if (t < 2.0f) return false;
+			TCheck("T02.lock", down(0x14), "a script's RecoverActor / ReleaseActor on you was refused (still down)");
+			return true;
+		} });
+		g_testSteps.push_back({ "T03.redown", 6.0f, [=, &T](float t) {
+			if (!T.a) return true;
+			if (t == 0.0f) { g_api->Recover(0x14, true); return false; }   // a stand-up DeD did not make
+			if (!down(0x14)) return false;
+			TCheck("T03.redown", g_encounter.load(), "stood up mid-encounter -> back down, the encounter kept");
+			return true;
+		} });
+		// T04-T05 the interruption and the takeover
+		g_testSteps.push_back({ "T04.interrupt", 12.0f, [=, &T](float t) {
+			if (!T.a) return true;
+			auto* a = TActor(T.a);
+			if (t == 0.0f) {
+				auto* b = TSpawnBandit(450.0f, 150.0f);
+				if (!b || !a) { TSkip("T04", "no second bandit"); T.b = 0; return true; }
+				T.b = b->GetFormID();
+				T.n = 0;
+				return false;
+			}
+			if (!T.b) return true;
+			if (T.n == 0) {   // S376 AB1: loaded -> hostile, then the fight with the victor
+				if (t < 1.5f) return false;
+				T.n = 1;
+				auto* b = TActor(T.b);
+				TArm(b);
+				if (b && a) {
+					b->StartCombat(a);
+					a->StartCombat(b);
+				}
+				return false;
+			}
+			if (!g_int.on) {
+				if (auto* b = TActor(T.b); b && a && !b->IsInCombat()) b->StartCombat(a);
+				NoteHit(T.a, T.b);   // S378 AD1: the blows a real fight leaves (two bandits are allies: forced combat may not hold)
+				return false;
+			}
+			TCheck("T04.interrupt", RoleOf(T.b) == "third", "a third party fighting the victor interrupts the encounter");
+			TCheck("T04.held", down(0x14) && RoleOf(0x14) == "party", "you stay down and held during the interruption");
+			return true;
+		} });
+		g_testSteps.push_back({ "T05.takeover", 10.0f, [=, &T](float t) {
+			if (!T.a || !T.b) return true;
+			if (t == 0.0f) { if (auto* a = TActor(T.a)) a->KillImmediate(); return false; }
+			if (RoleOf(T.b) != "victor") return false;
+			TCheck("T05.takeover", !g_int.on, "the victor dead, the hostile third party takes over as the victors");
+			return true;
+		} });
+		g_testSteps.push_back({ "T06.timer", 22.0f, [=, &T](float t) {
+			if (!T.a) return true;
+			if (t == 0.0f) {   // a fresh defeat, a third party, then the hold time runs out
+				TPlayerUp();
+				TDespawn();
+				T.woundBefore = g_api->GetSetting("wound.on", 0.0f) >= 0.5f;
+				auto* c = TSpawnBandit(350.0f, 0.0f);
+				if (!c) { TSkip("T06", "no bandit"); T.a = 0; return true; }
+				T.a = c->GetFormID();
+				T.b = 0;
+				T.n = 0;
+				return false;
+			}
+			if (T.n == 0) {   // S376 AB1 / S377 AC1: 3 s after the stand-up (no re-down mid get-up), fighting you first
+				if (t < 1.5f) return false;
+				T.n = 1;
+				TFight(TActor(T.a));
+				return false;
+			}
+			if (T.n == 1) {
+				if (t < 3.0f) return false;
+				T.n = 2;
+				TDownCompanions(T.a);   // S378 AD1: every companion near
+				TDown(0x14, T.a, "lethal");
+				return false;
+			}
+			if (!T.b) {
+				if (!g_encounter.load() || g_enc.stage == Encounter::Stage::Idle || t < 4.0f) return false;
+				auto* d = TSpawnBandit(450.0f, -150.0f);
+				auto* c = TActor(T.a);
+				if (!d || !c) { TSkip("T06", "no second bandit"); return true; }
+				T.b = d->GetFormID();
+				TArm(d);
+				d->StartCombat(c);
+				c->StartCombat(d);
+				return false;
+			}
+			if (!g_int.on && down(0x14)) {
+				if (auto* d = TActor(T.b); d && !d->IsInCombat()) if (auto* c = TActor(T.a)) d->StartCombat(c);
+				NoteHit(T.a, T.b);   // S378 AD1: as in T04
+				return false;
+			}
+			if (g_int.on) { g_int.deadline = Now(); return false; }   // the hold time is over now
+			TCheck("T06.timer", !down(0x14) && !AfterActive(), "the hold time over: you get up where you lie, no fade");
+			if (Setting("after.wounded") >= 0.5f) TCheck("T06.hurt", g_api->GetSetting("wound.on", 0.0f) >= 0.5f, "you get up hurt (the Wounded effect)");
+			else TSkip("T06.hurt", "Wounded is off in the settings");
+			if (!T.woundBefore) ClearWound("the test");
+			return true;
+		} });
+		// T07-T09 a Baka down: no encounter; the crawl; the camera
+		g_testSteps.push_back({ "T07.bakadown", 9.0f, [=, &T](float t) {
+			if (t == 0.0f) { TPlayerUp(); TDespawn(); if (auto* p = pc()) p->StopCombat(); T.n = 0; return false; }
+			if (t < 3.0f) return false;   // S377 AC1: not mid get-up
+			if (T.n == 0) { T.n = 1; TDown(0x14, 0, "api:baka"); return false; }
+			if (t < 7.5f) return false;
+			T.n = 0;
+			TCheck("T07.kind", KindOf(0x14) == "baka", "a Baka down with no fight is kind 'baka' (got '" + KindOf(0x14) + "')");
+			TCheck("T07.noenc", !g_encounter.load(), "a Baka down starts no encounter");
+			return true;
+		} });
+		g_testSteps.push_back({ "T08.crawl", 5.0f, [=, &T](float t) {
+			auto* p = pc();
+			if (!p || !down(0x14)) { TSkip("T08", "not down"); return true; }
+			if (Setting("crawl.on") < 0.5f) { TSkip("T08", "crawling is off in the settings"); return true; }
+			if (t == 0.0f) { T.pos = p->GetPosition(); g_in.f = true; return false; }
+			if (t < 2.5f) return false;
+			g_in.f = false;
+			const float moved = p->GetPosition().GetDistance(T.pos);
+			TCheck("T08.crawl", moved >= 15.0f, std::format("Forward held 2.5 s while down: moved {:.0f} units (CRAWL lines in the log)", moved));
+			return true;
+		} });
+		g_testSteps.push_back({ "T09.look", 3.0f, [=, &T](float t) {
+			auto* cam = RE::PlayerCamera::GetSingleton();
+			RE::ThirdPersonState* tps = nullptr;
+			if (cam && cam->currentState && (cam->currentState->id == RE::CameraStates::kThirdPerson || cam->currentState->id == RE::CameraStates::kBleedout))
+				tps = static_cast<RE::ThirdPersonState*>(cam->currentState.get());
+			if (!tps || !down(0x14)) { TSkip("T09", "no third-person camera while down"); return true; }
+			if (t == 0.0f) { T.f0 = tps->freeRotation.x; g_in.mdx = 400.0f; return false; }
+			if (t < 1.0f) return false;
+			TCheck("T09.look", std::fabs(tps->freeRotation.x - T.f0) > 0.01f, std::format("the mouse turns the camera while down ({:.3f} -> {:.3f})", T.f0, tps->freeRotation.x));
+			return true;
+		} });
+		g_testSteps.push_back({ "T10.upgrade", 8.0f, [=, &T](float t) {
+			if (!down(0x14) || KindOf(0x14) != "baka") { TSkip("T10", "no Baka down to upgrade"); return true; }
+			if (t == 0.0f) {
+				auto* e = TSpawnBandit(300.0f, 0.0f);
+				if (!e) { TSkip("T10", "no bandit"); return true; }
+				T.b = e->GetFormID();
+				T.n = 0;
+				return false;
+			}
+			if (t < 1.5f) return false;   // S376 AB1 / S377 AC1: loaded -> hostile and fighting -> 1.5 s later the blow
+			if (T.n == 0) {
+				T.n = 1;
+				TFight(TActor(T.b));
+				return false;
+			}
+			if (t < 3.0f) return false;
+			T.n = 0;
+			if (auto* e = TActor(T.b)) Decide(pc(), e, -5.0f, "test");
+			TCheck("T10.upgrade", KindOf(0x14) == "party", "a hostile's blow turns the Baka down into a party defeat");
+			return true;
+		} });
+		// T11 the graph watch
+		g_testSteps.push_back({ "T11.graph", 12.0f, [=, &T](float t) {
+			auto* p = pc();
+			if (t == 0.0f) { TPlayerUp(); TDespawn(); T.n = 0; return false; }
+			if (t < 3.0f || !p) return false;
+			if (T.n == 0) {
+				auto mgr = GraphsOf(p);
+				bool set = false;
+				if (mgr && g_iStateBleedout >= 0)
+					for (const auto& g : mgr->graphs)
+						if (g && IsFirstPersonGraph(g.get())) set = g->SetGraphVariableInt("iState", g_iStateBleedout);
+				if (!set) { TSkip("T11", "no first-person graph / bleedout value to break"); return true; }
+				T.n = 1;
+				return false;
+			}
+			if (AnyGraphBleedout(p)) return false;
+			T.n = 0;
+			TCheck("T11.graph", true, "a first-person graph left in bleedout while you stand is cleaned by the graph watch");
+			return true;
+		} });
+		// T12 brawls
+		g_testSteps.push_back({ "T12.brawl", 3.0f, [=, &T](float t) {
+			auto* p = pc();
+			if (!p) return true;
+			TLine("INFO", "T12.quest", g_brawlQuest ? "DGIntimidateQuest found" : "DGIntimidateQuest not found (the unarmed belt still applies)");
+			RE::Actor* npc = nullptr;
+			if (auto* pl = RE::ProcessLists::GetSingleton())
+				pl->ForEachHighActor([&](RE::Actor* a) {
+					if (!npc && a && !a->IsDead() && !IsCompanion(a) && a->GetDistance(p) < 3000.0f && !a->IsHostileToActor(p) && Unarmed(a) &&
+						a->HasKeywordString("ActorTypeNPC") && !a->IsInCombat())
+						npc = a;
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			if (npc) TCheck("T12.brawl", IsBrawl(p, npc), "a fistfight with " + Name(npc) + " (not hostile, unarmed) is left to the brawl");
+			else TSkip("T12.brawl", "no unarmed, non-hostile NPC within 3000 units");
+			auto* e = TSpawnBandit(400.0f, 0.0f);
+			if (e) TCheck("T12.notbrawl", !IsBrawl(p, e), "a hostile bandit's blow is not a brawl");
+			TDespawn();
+			return true;
+		} });
+		// T13-T15 Ronja: her own potion refused, a given potion heals visibly, 30% stands her up
+		g_testSteps.push_back({ "T13.selfheal", 6.0f, [=, &T](float t) {
+			auto* p = pc();
+			if (t == 0.0f) {
+				RE::Actor* c = nullptr;
+				if (auto* pl = RE::ProcessLists::GetSingleton())
+					pl->ForEachHighActor([&](RE::Actor* a) {
+						if (!c && a && IsCompanion(a) && !a->IsDead() && p && a->GetDistance(p) < 2500.0f && a->HasKeywordString("ActorTypeNPC")) c = a;
+						return RE::BSContainer::ForEachResult::kContinue;
+					});
+				if (!c) { TSkip("T13-T16", "no companion within 2500 units"); T.comp = 0; return true; }
+				T.comp = c->GetFormID();
+				g_api->DownActor(T.comp, 0, "lethal");
+				return false;
+			}
+			if (!T.comp) return true;
+			auto* c = TActor(T.comp);
+			if (t < 1.5f || !c) return false;
+			auto* potion = TPotion("RestoreHealth03");
+			if (T.n == 0) {
+				if (!potion) { TSkip("T13", "no RestoreHealth03 potion form"); return true; }
+				T.f0 = c->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth);
+				if (auto* mc = c->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) mc->CastSpellImmediate(potion, false, c, 1.0f, false, 0.0f, c);
+				T.n = 1;
+				return false;
+			}
+			if (t < 4.0f) return false;
+			T.n = 0;
+			const float now = c->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth);
+			TCheck("T13.selfheal", now <= T.f0 + 1.0f, std::format("{}'s own potion while downed is refused (health {:.0f} -> {:.0f})", Name(c), T.f0, now));
+			return true;
+		} });
+		g_testSteps.push_back({ "T14.given", 8.0f, [=, &T](float t) {
+			auto* c = TActor(T.comp);
+			auto* p = pc();
+			if (!c || !p || !down(T.comp)) { if (T.comp) TSkip("T14", "the companion is not down"); return true; }
+			auto* minorPotion = TPotion("RestoreHealth01");
+			if (t == 0.0f) {   // a spawned helper hands it over, so none of your own potions are spent
+				auto* h = TSpawnBandit(250.0f, -120.0f);
+				if (!minorPotion || !h) { TSkip("T14", "no RestoreHealth01 potion form / no helper"); return true; }
+				T.a = h->GetFormID();
+				h->AddObjectToContainer(minorPotion, nullptr, 1, nullptr);
+				T.f0 = c->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth);
+				g_api->GiveHealing(T.a, T.comp);
+				return false;
+			}
+			if (t < 4.0f) return false;
+			const float now = c->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth);
+			TCheck("T14.given", now > T.f0 + 1.0f || !down(T.comp), std::format("a potion you give heals {} visibly (health {:.0f} -> {:.0f})", Name(c), T.f0, now));
+			return true;
+		} });
+		g_testSteps.push_back({ "T15.up", 10.0f, [=, &T](float t) {
+			auto* c = TActor(T.comp);
+			if (!c) return true;
+			if (!down(T.comp)) { TCheck("T15.up", true, Name(c) + " is up (30% reached)"); return true; }
+			auto* big = TPotion("RestoreHealth05");
+			auto* h = TActor(T.a);
+			if (t == 0.0f) {
+				if (!big || !h) { TSkip("T15", "no RestoreHealth05 potion form / no helper"); return true; }
+				h->AddObjectToContainer(big, nullptr, 3, nullptr);
+				T.n = 0;
+			}
+			if (h && t >= T.n * 2.5f && T.n < 3) {   // a given potion every 2.5 s, three at most
+				++T.n;
+				g_api->GiveHealing(T.a, T.comp);
+			}
+			return false;   // waits for the stand-up; the timeout fails it
+		} });
+		// T16 a companion and a beaten enemy (the loot outcome)
+		g_testSteps.push_back({ "T16.spoils", 20.0f, [=, &T](float t) {
+			auto* p = pc();
+			auto* c = TActor(T.comp);
+			if (!c || !p) { TSkip("T16", "no companion"); return true; }
+			auto* gold = RE::TESForm::LookupByID<RE::TESBoundObject>(0xF);
+			if (t == 0.0f) {
+				if (down(T.comp)) g_api->Recover(T.comp, true);
+				auto* e = TSpawnBandit(300.0f, 100.0f);
+				if (!e || !gold) { TSkip("T16", "no bandit"); return true; }
+				T.b = e->GetFormID();
+				e->AddObjectToContainer(gold, nullptr, 77, nullptr);
+				T.goldBefore = CountOf(p, gold);
+				if (!T.saved.contains("spoils.rob")) T.saved["spoils.rob"] = g_api->GetSetting("spoils.rob", 2.0f);
+				g_api->SetSetting("spoils.rob", 2.0f);
+				g_testSpoils = "rob";
+				g_sp = {};
+				g_api->DownActor(T.b, 0x14, "lethal");
+				return false;
+			}
+			if (CountOf(p, gold) < T.goldBefore + 77) return false;
+			TCheck("T16.spoils", true, Name(c) + " acted on the beaten bandit and looted it for you (+77 gold)");
+			p->RemoveItem(gold, 77, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);   // the test's gold goes again
+			g_testSpoils.clear();
+			return true;
+		} });
+		// T17 the target roll and the spread rule (logic only)
+		g_testSteps.push_back({ "T17.targets", 1.0f, [=, &T](float) {
+			const auto savedTargets = g_enc.targets;
+			const std::uint32_t other = T.comp ? T.comp : 0xFF000001;
+			g_enc.targets = { { "t0", 0x14 }, { "t1", other } };
+			VictorChoice vc;
+			vc.top = "leave";
+			vc.done = true;
+			vc.tprobs = { { "t0", 0.5f }, { "t1", 0.5f } };
+			int t1 = 0, t1spread = 0;
+			for (int i = 0; i < 40; ++i) {
+				g_targetTaken.clear();
+				if (Roll(0xFFFFFFFE, vc).target == other) ++t1;
+			}
+			for (int i = 0; i < 40; ++i) {
+				g_targetTaken.clear();
+				g_targetTaken[0x14] = 1;
+				if (Roll(0xFFFFFFFE, vc).target == other) ++t1spread;
+			}
+			g_enc.vs.erase(0xFFFFFFFE);
+			g_targetTaken.clear();
+			g_enc.targets = savedTargets;
+			TCheck("T17.roll", t1 >= 8 && t1 <= 32, std::format("even odds: the second target picked {} / 40 (the player no longer always first)", t1));
+			TCheck("T17.spread", t1spread > t1 - 4 && t1spread >= 18, std::format("the player already taken: the second target picked {} / 40", t1spread));
+			return true;
+		} });
+	}
+
+	void TStart()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc || g_test.on) return;
+		if (pc->IsDead() || g_api->GetPhase(0x14) != DeDDowned::Phase::None || g_encounter.load() || pc->IsInCombat() || InScene(pc)) {
+			PapyrusNotify("DeD Downed test: not now - be up, out of combat and out of any scene.");   // draft (register 105)
+			SKSE::log::info("{} TEST refused: down, in an encounter, in combat or in a scene.", kTag);
+			return;
+		}
+		g_test = {};
+		g_test.on = true;
+		g_testQuiet = true;
+		g_testAct = "threaten";
+		TBuild();
+		SKSE::log::info("{} TEST START: {} steps, quiet (nothing reaches SkyrimNet).", kTag, g_testSteps.size());
+		PapyrusNotify("DeD Downed test running - about three minutes. Do not touch the controls.");   // draft (register 105)
+	}
+
+	void TestTick()
+	{
+		TSweepDeletes();   // S375b: spawned test actors, deleted only after they are disabled
+		if (!g_test.on) return;
+		if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return;
+		if (g_test.step >= g_testSteps.size()) {
+			TFinish();
+			return;
+		}
+		auto& st = g_testSteps[g_test.step];
+		if (!g_test.stepBegun) {
+			g_test.stepBegun = true;
+			g_test.stepAt = Now();
+			g_test.n = 0;
+		}
+		static std::size_t firstOf = static_cast<std::size_t>(-1);
+		const bool first = firstOf != g_test.step;
+		firstOf = g_test.step;
+		const float t = first ? 0.0f : std::max(0.0001f, Now() - g_test.stepAt);
+		bool done = false;
+		try {
+			done = st.fn(t);
+		} catch (...) {
+			TLine("FAIL", st.id, "the step threw");
+			done = true;
+		}
+		if (!done && t > st.timeout) {
+			TLine("FAIL", st.id, std::format("timed out after {:.0f} s", st.timeout));
+			done = true;
+		}
+		if (done) {
+			++g_test.step;
+			g_test.stepBegun = false;
+			firstOf = static_cast<std::size_t>(-1);
+		}
 	}
 
 	// ---- H4: timers ----
@@ -4393,6 +7035,10 @@ namespace
 			HandbackFrame();     // S363 M3
 			HoldDownedFrame();   // S363 M5
 			PlayerPoseFrame();   // S363 P3
+			CrawlFrame(a_delta); // S369 Y4
+			LookFrame(a_delta);  // S374 AA5
+			ReposeFrame();       // S377 AC2
+			TestTick();          // S375 the Downed test
 			PassOutFrame();      // S363 U4
 			static float acc = 0.0f;
 			acc += a_delta;
@@ -4410,6 +7056,10 @@ namespace
 				CreatureTick();      // S363 O3 / E8
 				if (g_api->GetPhase(0x14) == DeDDowned::Phase::None && !g_rawHold) ResetBleedoutCamera("watchdog");   // S363 T1
 				PlayerHoldTick();    // S363 O1
+				RestoreTick();       // S369 W1
+				PostDefeatTick();    // S374 AA4
+				CombatTrace();       // S374 AA9
+				SpoilsTick();        // S374 27.6
 				if (auto* pc = RE::PlayerCharacter::GetSingleton()) UpdateAfter(pc);   // S348 (spec 19.4)
 			}
 		}
@@ -4419,6 +7069,13 @@ namespace
 	// ---- H5: activation on a Downed actor opens the DeD panel on them ----
 	// S363 L5: the player hands a downed companion the strongest health potion (DeDService GiveHealing) and kneels; the
 	// heal plays out (H2). In combat from the activation, out of combat from the downed menu.
+	bool LookAllowed()
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		return pc && !pc->IsDead() && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed && !InScene(pc) && !PlayerTurnAnimated() &&
+			   !AfterActive() && !InHandback(0x14);
+	}
+
 	bool HasHealthPotion(RE::Actor* a_actor)
 	{
 		for (auto& [obj, data] : a_actor->GetInventory()) {
@@ -4537,6 +7194,8 @@ namespace
 	}
 
 	// a SexLab / OStim scene on the downed player sets and clears AI-driven itself: put the hold back when it ends
+	bool PlayerHoldOn() { return g_playerHold; }   // S369 Y4
+
 	void PlayerHoldTick()
 	{
 		static bool wasScene = false;
@@ -4562,13 +7221,198 @@ namespace
 		// S363 Q1: with the engine's own bleedout state held (P2 / P3), movement drives the bleedout crawl clips
 		// (BleedOut_Moving_State) without leaving bleedout. The AI-driven hold (O1) only when crawling is off.
 		const bool crawl = a_downed && Setting("crawl.on") >= 0.5f;
-		map->ToggleControls(F::kMovement, !a_downed || crawl, false);
+		map->ToggleControls(F::kMovement, !a_downed, false);   // S374 AA5: DeD's crawl moves the player, the engine never
 		for (const auto f : { F::kActivate, F::kJumping, F::kSneaking, F::kPOVSwitch })
 			map->ToggleControls(f, !a_downed, false);
 		map->ToggleControls(F::kFighting, a_fighting, false);
 		CrawlSpeed(crawl);                    // G6's SpeedMult cut, kept in the save's settings
 		PlayerHold(a_downed && !crawl);       // S363 O1
 		if (a_downed) SKSE::log::info("{} CRAWL {} (Q1).", kTag, crawl ? "on: movement in the engine's bleedout state" : "off: held still (AI driven)");
+	}
+
+	// ---- S369 W1 (user, after 0.6.1: players still report a camera they cannot control after coming to in a safe place
+	// after a defeat): one full restore of the camera and the controls after every DeD wake-up, run three times (0.5,
+	// 4 and 10 s after vision returns: the safe-place MoveTo is a cell load, and the robbery report opens at 3.5 s),
+	// and on Panic Reset. It audits first (the log line names what was wrong), then fixes, in this order:
+	//  1. the life state: bleedout written by P2 and never put back -> alive (the engine then drops the bleedout graph);
+	//  2. the holds: P2 / P3 raw hold, O1's AI-driven hold, the crawl speed cut;
+	//  3. the camera: free camera (tfc) off; any state but first / third person (bleedout, auto vanity, tween, animated,
+	//     transition, iron sights, a furniture or mount camera with no furniture or mount) -> third person; a camera
+	//     target that is not the player -> the player;
+	//  4. ControlMap: every control flag on (DeD's own toggles write the combined field directly);
+	//  5. Papyrus: Game.EnablePlayerControls() with every argument true - a DisablePlayerControls left by a scene or a
+	//     struggle cut short by the move is saved with the game and survives a reload.
+	// Never while the player is downed, in a scene or sitting / sleeping.
+	struct RestoreAt
+	{
+		float       at;
+		std::string why;
+		bool        full = true;
+	};
+	std::vector<RestoreAt> g_restoreAt;
+
+	// a_full = false (a game load, W1b): only DeD's own leftovers (a bleedout camera or life state while not down, the
+	// raw / AI hold) - controls a quest or another mod disabled on purpose in that save are left alone.
+	void ScheduleRestore(const char* a_why, bool a_full)
+	{
+		const float n = Now();
+		if (a_full) g_restoreAt = { { n + 0.5f, a_why, true }, { n + 4.0f, a_why, true }, { n + 10.0f, a_why, true } };
+		else g_restoreAt = { { n + 2.0f, a_why, false } };
+		SKSE::log::info("{} RESTORE scheduled ({}): {} (W1).", kTag, a_why, a_full ? "0.5, 4 and 10 s" : "light, at 2 s");
+	}
+
+	const char* CamName(int a_id)
+	{
+		static const char* k[] = { "first person", "auto vanity", "VATS", "free", "iron sights", "furniture", "transition", "tween",
+								   "animated", "third person", "mount", "bleedout", "dragon" };
+		return (a_id >= 0 && a_id < 13) ? k[a_id] : "none";
+	}
+
+	void RestoreAfterWake(const char* a_why, bool a_full = true)
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		auto* map = RE::ControlMap::GetSingleton();
+		if (!pc || !cam || !map || pc->IsDead()) return;
+		auto* st = pc->AsActorState();
+		const auto sit = st->GetSitSleepState();
+		if (g_api->GetPhase(pc->GetFormID()) != DeDDowned::Phase::None || InScene(pc) || sit != RE::SIT_SLEEP_STATE::kNormal) {
+			SKSE::log::info("{} RESTORE skipped ({}): {} (W1).", kTag, a_why,
+				g_api->GetPhase(pc->GetFormID()) != DeDDowned::Phase::None ? "the player is down again" : InScene(pc) ? "a scene has the player" : "sitting or sleeping");
+			return;
+		}
+		// the audit
+		const int camId = cam->currentState ? static_cast<int>(cam->currentState->id) : -1;
+		std::uint32_t enabled = 0, stored = 0;
+		map->GetControlsState(enabled, stored);
+		std::int32_t iState = -1;
+		pc->GetGraphVariableInt("iState", iState);
+		const bool bleed = st->IsBleedingOut();
+		const bool free = cam->IsInFreeCameraMode();
+		const bool targetOk = cam->cameraTarget.get().get() == pc;
+		using F = RE::UserEvents::USER_EVENT_FLAG;
+		constexpr std::uint32_t kAllControls = 0xFFF;   // movement .. VATS (bits 0-11)
+		SKSE::log::info("{} CONTROL-AUDIT ({}): camera {} ({}){}{}, controls 0x{:03X} of 0x{:03X} (stored 0x{:X}), life {}{}, graph iState {}, "
+						"graphs [{}], AI hold {}, raw hold {} (W1 / Y3).",
+			kTag, a_why, CamName(camId), camId, free ? ", FREE CAMERA" : "", targetOk ? "" : ", camera target NOT the player",
+			enabled & kAllControls, kAllControls, stored, static_cast<int>(st->GetLifeState()), bleed ? " (BLEEDOUT)" : "", iState,
+			GraphStates(pc), g_playerHold, g_rawHold);
+		std::string fixed;
+		const auto note = [&fixed](const char* a) { fixed += (fixed.empty() ? "" : ", ") + std::string(a); };
+		// 1-2. the state and the holds
+		if (g_rawHold) {
+			PlayerPose(false);
+			note("raw hold off");
+		} else if (bleed) {
+			st->actorState1.lifeState = RE::ACTOR_LIFE_STATE::kAlive;
+			note("life state alive");
+		}
+		if (g_playerHold) {
+			PlayerHold(false);
+			note("AI hold off");
+		}
+		if (a_full) pc->SetAIDriven(false);
+		CrawlSpeed(false);
+		// 3. the camera
+		if (free && a_full) {
+			cam->ToggleFreeCameraMode(false);
+			note("free camera off");
+		}
+		// light (a load): only DeD's own camera leftover (the bleedout camera); a full restore fixes any stuck state
+		const bool keep = a_full ? (camId == RE::CameraStates::kFirstPerson || camId == RE::CameraStates::kThirdPerson ||
+									(camId == RE::CameraStates::kMount && pc->IsOnMount()) || camId == RE::CameraStates::kDragon)
+								 : camId != RE::CameraStates::kBleedout;
+		if (!keep && !REL::Module::IsVR()) {
+			if (auto& tp = cam->GetRuntimeData().cameraStates[RE::CameraStates::kThirdPerson]; tp) {
+				cam->SetState(tp.get());
+				note("camera -> third person");
+			}
+		}
+		if (!targetOk && a_full) {
+			cam->cameraTarget = RE::ActorHandle(pc);
+			note("camera target -> the player");
+		}
+		// S369 Y3 suspenders: every graph out of the bleedout behaviour, then the player's own view back (first
+		// person when they had it at the down), and the graphs checked once more with that view active
+		if (const int n = CleanPlayerGraphs(a_why); n > 0) note(n == 1 ? "1 graph out of bleedout" : "graphs out of bleedout");
+		if (g_wasFirstPerson && a_full && !REL::Module::IsVR()) {
+			g_wasFirstPerson = false;
+			cam->ForceFirstPerson();
+			CleanPlayerGraphs("first person given back");
+			note("first person given back");
+		}
+		if (!a_full) {
+			SKSE::log::info("{} RESTORE done ({}, light): {} (W1b).", kTag, a_why, fixed.empty() ? "nothing was wrong" : fixed);
+			return;
+		}
+		// 4. ControlMap
+		if ((enabled & kAllControls) != kAllControls) {
+			map->ToggleControls(static_cast<F>(kAllControls), true, false);
+			note("controls on");
+		}
+		// 5. Papyrus's saved lock
+		if (auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton()) {
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			auto* args = RE::MakeFunctionArguments(true, true, true, true, true, true, true, true, static_cast<std::int32_t>(0));
+			vm->DispatchStaticCall("Game", "EnablePlayerControls", args, cb);
+			delete args;
+		}
+		SKSE::log::info("{} RESTORE done ({}): {}; Game.EnablePlayerControls sent (W1).", kTag, a_why, fixed.empty() ? "nothing was wrong" : fixed);
+	}
+
+	// S369 Y5 (users: after Panic Reset "perpetually pacified" - sneak attacks, no aggro): Panic Reset clears DeD
+	// Downed's own holds too. Everyone not Downed any more leaves the unseen set, the hold package and the stay; the
+	// player's raw / AI holds end; the counts before and after are logged.
+	void PanicSweep()
+	{
+		ClearRoster();   // S374: Panic Reset ends any lock
+		ClearInterrupt("panic reset");
+		std::vector<std::uint32_t> ids;
+		{
+			std::shared_lock lk(g_unseenMx);
+			ids.assign(g_unseen.begin(), g_unseen.end());
+		}
+		{
+			std::lock_guard lk(g_mx);
+			ids.insert(ids.end(), g_posed.begin(), g_posed.end());
+			for (const auto& [id, at] : g_downAt) ids.push_back(id);
+			ids.insert(ids.end(), g_recovering.begin(), g_recovering.end());
+		}
+		std::sort(ids.begin(), ids.end());
+		ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+		std::string before;
+		int freed = 0;
+		for (const auto id : ids) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			before += (before.empty() ? "" : ", ") + Name(a) + (Unseen(id) ? " (unseen)" : "");
+			if (g_api->GetPhase(id) == DeDDowned::Phase::Downed) continue;   // still down in DeDService: the sweep keeps them
+			MarkUnseen(id, false);
+			if (a && !a->IsPlayerRef()) Stay(a, false);
+			{
+				std::lock_guard lk(g_mx);
+				g_posed.erase(id);
+				g_downAt.erase(id);
+				g_recovering.erase(id);
+			}
+			++freed;
+		}
+		if (g_rawHold) PlayerPose(false);
+		if (g_playerHold) PlayerHold(false);
+		CrawlSpeed(false);
+		SKSE::log::info("{} PANIC SWEEP: {} held / unseen actor(s) [{}]; {} freed (not Downed any more); player unseen {} (Y5).", kTag, ids.size(),
+			before.empty() ? "none" : before, freed, Unseen(0x14));
+	}
+
+	void RestoreTick()
+	{
+		if (g_restoreAt.empty() || Now() < g_restoreAt.front().at) return;
+		if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) {   // a menu is open: after it closes
+			g_restoreAt.front().at = Now() + 1.0f;
+			return;
+		}
+		const auto r = g_restoreAt.front();
+		g_restoreAt.erase(g_restoreAt.begin());
+		RestoreAfterWake(r.why.c_str(), r.full);
 	}
 
 	// S363 F4: a downed person stops taking damage that was already rolling (poison, fire, frost, shock over time): the
@@ -4612,6 +7456,29 @@ namespace
 		return on;
 	}
 
+	// S374 AA8 H1: the actor's health regeneration (HealRate; the combat regeneration multiplies it) is cut by a
+	// DeD-owned temporary modifier at the down and given back exactly at the stand-up; the amount is kept in the save's
+	// settings (regen.<FormID>) so a save in between gives it back too.
+	void CutRegen(RE::Actor* a_actor, bool a_on)
+	{
+		if (!a_actor || !g_api) return;
+		auto* av = a_actor->AsActorValueOwner();
+		const auto key = std::format("regen.{:08X}", a_actor->GetFormID());
+		const float applied = g_api->GetSetting(key.c_str(), 0.0f);
+		if (applied > 0.0f) {
+			av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealRate, applied);
+			g_api->SetSetting(key.c_str(), 0.0f);
+			if (!a_on) SKSE::log::info("{} REGEN back: {} HealRate +{:.2f} (AA8).", kTag, Name(a_actor), applied);
+		}
+		if (!a_on) return;
+		const float hr = av->GetActorValue(RE::ActorValue::kHealRate);
+		if (hr > 0.0f) {
+			av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealRate, -hr);
+			g_api->SetSetting(key.c_str(), hr);
+			SKSE::log::info("{} REGEN off: {} HealRate {:.2f} -> 0 while downed (AA8).", kTag, Name(a_actor), hr);
+		}
+	}
+
 	void PoseDown(RE::Actor* a_actor)
 	{
 		{
@@ -4633,7 +7500,22 @@ namespace
 		MarkUnseen(a_actor->GetFormID(), true);     // S363 L2
 		SKSE::log::info("{} UNSEEN {}: out of every combat group, undetected while down (L2).", kTag, Name(a_actor));
 		Stay(a_actor, true);                        // S363 L3 / M7 (companions only)
-		PlayBleedout(a_actor, true);                // S363 M4
+		{   // S377 AC2 (c): a down inside the get-up of the last stand-up waits with the bleedout start
+			float upAt = -1.0f;
+			{
+				std::lock_guard lk(g_reposeMx);
+				if (const auto it = g_upAt.find(a_actor->GetFormID()); it != g_upAt.end()) upAt = it->second;
+				g_reposeLoop.erase(a_actor->GetFormID());
+			}
+			if (upAt >= 0.0f && Now() - upAt < 2.5f) {
+				g_posePending.emplace_back(a_actor->GetFormID(), upAt + 2.5f);
+				SKSE::log::info("{} REPOSE-WAIT {}: down {:.1f} s after the stand-up - the bleedout start waits for the get-up (AC2).", kTag,
+					Name(a_actor), Now() - upAt);
+			} else {
+				HoldBleedoutVars(a_actor);
+				PlayBleedout(a_actor, true);        // S363 M4
+			}
+		}
 		// S363 O2: N1 (SetLifeState) removed - it sends the bleedout event; P2 writes the state instead
 		if (a_actor->IsPlayerRef()) PlayerPose(true);   // S363 P2
 		a_actor->AddAnimationGraphEventSink(&g_graphSink);   // S363 M6
@@ -4657,11 +7539,24 @@ namespace
 		Stay(a_actor, false);            // S363 L3
 		if (!a_pacified) MarkUnseen(a_actor->GetFormID(), false);   // S363 L2 (Recovering stays unseen until its refresh)
 		a_actor->RemoveAnimationGraphEventSink(&g_graphSink);   // S363 M6
+		CutRegen(a_actor, false);   // S374 AA8
+		g_healBase.erase(a_actor->GetFormID());
+		g_healBanked.erase(a_actor->GetFormID());
+		g_leakLogged.erase(a_actor->GetFormID());
+		g_healLanded.erase(a_actor->GetFormID());
 		g_healBank.erase(a_actor->GetFormID());
 		g_downPos.erase(a_actor->GetFormID());
+		g_anchor.erase(a_actor->GetFormID());   // S377 AC2
+		std::erase_if(g_posePending, [&](const auto& p) { return p.first == a_actor->GetFormID(); });
+		{
+			std::lock_guard lk(g_reposeMx);
+			g_reposeLoop.erase(a_actor->GetFormID());
+			if (posed) g_upAt[a_actor->GetFormID()] = Now();
+		}
 		if (a_actor->IsPlayerRef()) {
 			PlayerPose(false);                 // S363 P2
 			ResetBleedoutCamera("stand-up");   // S363 T1
+			CleanPlayerGraphs("stand-up");     // S369 Y3
 		}
 		if (posed) PlayBleedout(a_actor, false);   // S363 M4
 		if (a_actor->IsPlayerRef()) PlayerControls(false, !a_pacified);
@@ -4678,6 +7573,13 @@ namespace
 			const std::string name = Lower(a_ev->eventName.c_str() ? a_ev->eventName.c_str() : "");
 			// S363: every event this sink handles is DeD_*; other mods' events are never read past the name, so their
 			// sender pointer (stale in the 1.5.97 report, crash at DeDDowned.dll+0x1479) is never touched.
+			if (name == "dhlp-suspend" || name == "dhlp-resume") {   // S371: SS++ and other captivity mods' stand-down
+				const bool on = name == "dhlp-suspend";
+				if (g_api) g_api->SetSetting("state.dhlp", on ? 1.0f : 0.0f);   // kept in the save (DWND settings store)
+				SKSE::log::info("{} STAND-DOWN {}: the player's killing blows are {} (dhlp, S371).", kTag, on ? "ON" : "OFF",
+					on ? "no longer caught" : "caught again");
+				return RE::BSEventNotifyControl::kContinue;
+			}
 			if (name.rfind("ded_", 0) != 0) return RE::BSEventNotifyControl::kContinue;
 			const std::string str = Lower(a_ev->strArg.c_str() ? a_ev->strArg.c_str() : "");
 			const bool active = Active();
@@ -4692,13 +7594,24 @@ namespace
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
+			if (name == "ded_downedtest") {   // S375: the MCM's "Run Downed test"
+				SKSE::GetTaskInterface()->AddTask([]() { TStart(); });
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			if (name == "ded_restorecontrols") {   // S369 W1: Panic Reset (and any module that wants it)
+				if (str.empty() || str == "panic reset") PanicSweep();   // S369 Y5
+				ScheduleRestore(str.empty() ? "panic reset" : str.c_str());
+				return RE::BSEventNotifyControl::kContinue;
+			}
 			if (name == "ded_downedstruggle") {   // S363 flow: Baka's struggle result (won / escaped / direct)
 				SKSE::log::info("{} STRUGGLE {}: {} (Baka, flow).", kTag, Name(actor), str);
 				if (auto* v = g_enc.curVictor ? RE::TESForm::LookupByID<RE::Actor>(g_enc.curVictor) : nullptr; v && !v->IsDead()) {   // S363 V2; drafts (register 99)
+					if (str == "won") HistAct(std::format("{} choked {} into submission", NameOf(v), HistWho(actor)));   // S377 (drafts, register 106)
+					else if (str == "escaped") HistAct(std::format("{} broke free of {}", HistWho(actor), NameOf(v)));
 					if (str == "won")
-						Speak("speak.struggleend", std::format("{} overpowers {} and chokes the last fight out of them.", NameOf(v), NameOf(actor)), v, actor, "the struggle is won, V2");
+						Beat("speak.struggleend", "ded_downed_struggle", std::format("{} overpowers {} and chokes the last fight out of them.", NameOf(v), NameOf(actor)), v, actor, "the struggle is won, V2");
 					else if (str == "escaped")
-						Speak("speak.struggleend", std::format("{} breaks free of {}'s grip.", NameOf(actor), NameOf(v)), v, actor, "the victim broke free, V2");
+						Beat("speak.struggleend", "ded_downed_struggle", std::format("{} breaks free of {}'s grip.", NameOf(actor), NameOf(v)), v, actor, "the victim broke free, V2");
 				}
 				if (str == "won" || str == "direct") {   // subdued: their later scenes this encounter go straight in
 					g_enc.struggled.insert(actor->GetFormID());
@@ -4708,6 +7621,35 @@ namespace
 						kTag, Name(actor), g_enc.curVictor);
 					if (g_enc.running && g_enc.turn < g_enc.turns.size() && g_enc.turns[g_enc.turn].target == actor->GetFormID())
 						g_enc.endNow = "the victim won the struggle";
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			if (name == "ded_downedvictoractdone") {   // S377 AC4 (b) + the defeat history: Baka's outcome is done ("action|ok|detail")
+				const std::string raw = a_ev->strArg.c_str() ? a_ev->strArg.c_str() : "";
+				const auto p1 = raw.find('|');
+				const auto p2 = p1 == std::string::npos ? std::string::npos : raw.find('|', p1 + 1);
+				const std::string act = Lower(raw.substr(0, p1));
+				const bool ok = p1 != std::string::npos && raw.substr(p1 + 1, p2 == std::string::npos ? std::string::npos : p2 - p1 - 1) == "1";
+				const std::string detail = p2 == std::string::npos ? std::string() : raw.substr(p2 + 1);
+				if (g_enc.running && g_enc.turn < g_enc.turns.size() && g_enc.turns[g_enc.turn].target == actor->GetFormID() &&
+					g_enc.turns[g_enc.turn].action == act) {
+					g_enc.outcomeDoneAt = Now();
+					SKSE::log::info("{} ENCOUNTER turn {}: Baka reports {} done ({}{}) - the turn ends in 6 s (AC4).", kTag, g_enc.turn + 1, act,
+						ok ? "applied" : "not applied", detail.empty() ? std::string() : ": " + detail);
+					auto* v = g_enc.turns[g_enc.turn].victors.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(g_enc.turns[g_enc.turn].victors.front());
+					if (v && ok && (act == "tattoo" || act == "makeup")) {   // drafts (register 106)
+						const std::string what = detail.empty() ? (act == "tattoo" ? std::string("a tattoo") : std::string("makeup")) : detail;
+						HistAct(act == "tattoo" ? std::format("{} tattooed {} on {}", NameOf(v), what, HistWho(actor)) :
+						                          std::format("{} painted {} on {}", NameOf(v), what, HistWho(actor)));
+					}
+					if (g_enc.beatWaits && v) {
+						g_enc.beatWaits = false;
+						std::string line;
+						if (!ok) line = std::format("{} tries to {} the beaten {}, and fails.", NameOf(v), act == "tattoo" ? "tattoo" : "paint", NameOf(actor));
+						else if (act == "tattoo") line = std::format("{} marks the beaten {} with ink ({}) and mocks them.", NameOf(v), NameOf(actor), detail.empty() ? std::string("a tattoo") : detail);
+						else line = std::format("{} paints the beaten {} ({}) and mocks them.", NameOf(v), NameOf(actor), detail.empty() ? std::string("makeup") : detail);
+						Beat(("speak." + act).c_str(), "ded_downed_beat", g_enc.beatPrefix.empty() ? line : g_enc.beatPrefix + " " + line, v, actor, "a victor's turn");
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -4738,11 +7680,33 @@ namespace
 			if (name == "ded_downed") {
 				// the module's own downs get its pose; Baka's API downs keep Baka's own poses until A4
 				// S343: Baka's hand-offs ("api:baka") too: Baka clears its own ground hold when it hands a down over
+				{   // S374 27.2: the down's kind, once
+					const bool party = actor->IsPlayerRef() || IsCompanion(actor);
+					std::string kind;
+					if (str == "lethal" || str == "surrender" || str == "stamina") kind = party ? "party" : "enemy";
+					else if (str == "api:baka") kind = FightGoingOn(actor) ? (party ? "party" : "enemy") : "baka";
+					else if (str.rfind("api:", 0) == 0) kind = "other";
+					if (!kind.empty() && g_api->SetDownKind) {
+						g_api->SetDownKind(actor->GetFormID(), kind.c_str());
+						SKSE::log::info("{} KIND {}: {} ({}) (27).", kTag, Name(actor), kind, str);
+					}
+					if (party && kind == "party") Handover(actor);   // S376 AB3
+					if (actor->IsPlayerRef() && kind == "party")   // S377 the defeat history
+						HistOpen(RE::TESForm::LookupByID<RE::Actor>(g_api->GetAggressor(actor->GetFormID())));
+					else if (IsCompanion(actor) && kind == "party")
+						HistAddUnique("beaten", NameOf(actor));
+					// AA1 v2: a companion that goes down anywhere while a party defeat runs is held by it too
+					if (g_encounter.load() && IsCompanion(actor) && RoleOf(actor->GetFormID()).empty()) {
+						SetRole(actor->GetFormID(), "party");
+						SKSE::log::info("{} HOLD-LOCK on: {} (downed during the encounter) (AA1).", kTag, Name(actor));
+					}
+				}
 				if (str == "lethal" || str == "surrender" || str == "stamina" || str == "api:baka") {
 					if (actor->IsPlayerRef()) PrepPlayerDown(actor);   // S363 E9 / E10
 					PoseDown(actor);
 					if (const int n = DispelHealthDamage(actor); n > 0)
 						SKSE::log::info("{} DISPEL {}: {} damaging effect(s) on health ended at the down (F4).", kTag, Name(actor), n);
+					CutRegen(actor, true);   // S374 AA8 H1
 					if (const int n = DispelHealthRestore(actor); n > 0)   // S363 L4
 						SKSE::log::info("{} DISPEL {}: {} healing effect(s) from before this down ended (L4).", kTag, Name(actor), n);
 					{
@@ -4759,6 +7723,11 @@ namespace
 				const bool player = actor->IsPlayerRef();
 				if (player && AfterActive()) return RE::BSEventNotifyControl::kContinue;   // S348: the "after" stands them up
 				if (player && !g_encounter.load()) {   // S348 (spec 19.4): the timer ran out with nobody staying -> the "after"
+					if (const auto kind = KindOf(actor->GetFormID()); kind == "baka" || kind == "other") {   // S374 AA10
+						SKSE::log::info("{} RECOVER {} (a {} down, timer) - up, no fade (AA10).", kTag, Name(actor), kind);
+						g_api->Recover(actor->GetFormID(), true);
+						return RE::BSEventNotifyControl::kContinue;
+					}
 					StartAfter(false, {});
 					return RE::BSEventNotifyControl::kContinue;
 				}
@@ -4775,10 +7744,21 @@ namespace
 				}
 				SKSE::log::info("{} RECOVERING {} ({}): standing, pacified.", kTag, Name(actor), str);
 			} else if (name == "ded_recovered" || name == "ded_timeskipcleared") {
+				if (name == "ded_recovered" && g_encounter.load() && IsCompanion(actor) && !actor->IsDead() &&
+					RoleOf(actor->GetFormID()) == "party" && !g_ownRecover && g_redowns < 6) {   // S374 AA1
+					++g_redowns;
+					SKSE::log::info("{} ENCOUNTER-HOLD re-down {}: up mid-encounter without DeD ({}) (AA1).", kTag, Name(actor), str);
+					g_api->DownActor(actor->GetFormID(), g_api->GetAggressor(actor->GetFormID()), "lethal");
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				PoseUp(actor, false);
 				{
 					std::lock_guard lk(g_mx);
 					g_recovering.erase(actor->GetFormID());
+				}
+				if (actor->IsPlayerRef() && !g_encounter.load() && !AfterActive()) {   // S377 the defeat history (drafts, register 106)
+					HistEnd(str == "rescue" ? "Someone helped you back up." : "You came round and got back up.");
+					HistClose("you are up");
 				}
 				SKSE::log::info("{} RECOVERED {} ({} {}): back to normal.", kTag, Name(actor), name, str);
 			}
@@ -4822,6 +7802,10 @@ namespace
 			if (g_api->GetPhase(id) != DeDDowned::Phase::None) {
 				g_api->Release(id);
 				SKSE::log::info("{} DEATH {}: downed state released.", kTag, Name(a_ev->actorDying.get()));
+			}
+			if (auto* da = a_ev->actorDying->As<RE::Actor>()) {
+				CutRegen(da, false);   // S374 AA8
+				if (g_int.on && IsVictor(da->GetFormID())) ReturnGoods(da);   // S374 AA6 / D-AA2
 			}
 			std::lock_guard lk(g_mx);
 			g_downAt.erase(id);
@@ -4933,6 +7917,64 @@ namespace
 		return json{ { "module", "downed" }, { "section", "settings" }, { "settings", groups } }.dump();
 	}
 
+	// S377: the Downed section's tabs (the "Defeats" history always; "Robbed" while there is a report)
+	nlohmann::json DownedTabs()
+	{
+		auto tabs = nlohmann::json::array({ { { "id", "status" }, { "label", "Downed now" } } });
+		if (!g_robReport.empty()) tabs.push_back({ { "id", "robbed" }, { "label", "Robbed" } });
+		std::size_t n = 0;
+		{
+			std::lock_guard lk(g_histMx);
+			n = g_history.size();
+		}
+		tabs.push_back({ { "id", "history" }, { "label", "Defeats" }, { "count", n } });   // draft (register 106)
+		return tabs;
+	}
+
+	// S377 the defeat history: the list (newest first), or one defeat line by line. Drafts (register 106).
+	std::string HistoryJson(int a_index)
+	{
+		using nlohmann::json;
+		std::lock_guard lk(g_histMx);
+		json items = json::array();
+		json out{ { "module", "downed" }, { "section", "main" }, { "tab", "history" }, { "layout", "list" },
+			{ "header", { { "eyebrow", "DeD Downed" }, { "name", "Defeats" } } } };
+		if (a_index < 0 || a_index >= static_cast<int>(g_history.size())) {
+			g_histView = -1;
+			for (int i = static_cast<int>(g_history.size()) - 1; i >= 0; --i) {
+				const auto& r = g_history[static_cast<std::size_t>(i)];
+				const std::string by = HistJoin(r.value("by", json::array()));
+				const auto acts = r.value("acts", json::array()).size();
+				items.push_back({ { "id", std::format("hist:{}", i) }, { "stay", true },
+					{ "label", std::format("{} - {}{}{}", r.value("when", std::string{}), r.value("where", std::string{}),
+								   by.empty() ? std::string() : " - beaten by " + by,
+								   acts ? std::format(" ({} thing{} done)", acts, acts == 1 ? "" : "s") : std::string()) } });
+			}
+			if (items.empty())
+				out["notice"] = { { "title", "No defeats yet" },
+					{ "text", "When you are beaten, who beat you and what they did to you and your companions is kept here." } };
+		} else {
+			g_histView = a_index;
+			const auto& r = g_history[static_cast<std::size_t>(a_index)];
+			out["header"] = { { "eyebrow", "Defeat" }, { "name", r.value("when", std::string{}) } };
+			items.push_back({ { "id", "hist:list" }, { "label", "Back to all defeats" }, { "stay", true } });
+			items.push_back({ { "id", "histrow:where" }, { "label", "Where: " + r.value("where", std::string{}) }, { "stay", true } });
+			if (const auto by = HistJoin(r.value("by", json::array())); !by.empty())
+				items.push_back({ { "id", "histrow:by" }, { "label", "Beaten by: " + by }, { "stay", true } });
+			if (const auto also = HistJoin(r.value("beaten", json::array())); !also.empty())
+				items.push_back({ { "id", "histrow:beaten" }, { "label", "Beaten with you: " + also }, { "stay", true } });
+			const auto acts = r.value("acts", json::array());
+			int i = 0;
+			for (const auto& a : acts)
+				if (a.is_string()) items.push_back({ { "id", std::format("histrow:{}", i++) }, { "label", a.get<std::string>() }, { "stay", true } });
+			if (acts.empty()) items.push_back({ { "id", "histrow:none" }, { "label", "Nothing was done to you." }, { "stay", true } });
+			if (const auto end = r.value("end", std::string{}); !end.empty())
+				items.push_back({ { "id", "histrow:end" }, { "label", "How it ended: " + end }, { "stay", true } });
+		}
+		out["items"] = items;
+		return out.dump();
+	}
+
 	std::string MainJson(std::uint32_t a_target = 0)
 	{
 		using nlohmann::json;
@@ -4974,8 +8016,7 @@ namespace
 			}
 		}
 		json out{ { "module", "downed" }, { "section", "main" }, { "tab", "status" }, { "layout", "list" },
-			{ "tabs", g_robReport.empty() ? json::array({ { { "id", "status" }, { "label", "Downed now" } } }) :
-				json::array({ { { "id", "status" }, { "label", "Downed now" } }, { { "id", "robbed" }, { "label", "Robbed" } } }) },   // S363 N3
+			{ "tabs", DownedTabs() },   // S363 N3 / S377
 			{ "header", { { "eyebrow", "DeD Downed" }, { "name", Active() ? "Active" : "Off" } } }, { "items", items } };
 		if (!Active() && g_acheron)
 			out["notice"] = { { "title", "DeD Downed is off" }, { "text", "Acheron is switched on. Turn off Acheron's Enabled option in its MCM, then save and reload; or remove Acheron after the Prepare to Remove Acheron button in the DeD MCM." } };
@@ -5039,11 +8080,34 @@ namespace
 				return;
 			}
 		}
+		if (kind == "act") {   // S377 the defeat history: a defeat picked, back to the list, or a row of the open one
+			const std::string pick = (!j.is_discarded() && j.contains("pick") && j["pick"].is_string()) ? j["pick"].get<std::string>() :
+			                         data.value("pick", std::string{});
+			if (pick.rfind("hist", 0) == 0) {
+				int idx = -1;
+				if (pick.rfind("hist:", 0) == 0 && pick != "hist:list") {
+					try { idx = std::stoi(pick.substr(5)); } catch (...) { idx = -1; }
+				} else if (pick.rfind("histrow:", 0) == 0) {
+					std::lock_guard lk(g_histMx);
+					idx = g_histView;
+				}
+				auto pj = nlohmann::json::parse(HistoryJson(idx), nullptr, false);
+				if (!pj.is_discarded()) pj["tabs"] = DownedTabs();
+				g_ui->PanelPush("downed", pj.dump().c_str());
+				return;
+			}
+		}
+		if (kind == "req" && data.value("tab", std::string{}) == "history") {   // S377
+			auto pj = nlohmann::json::parse(HistoryJson(-1), nullptr, false);
+			if (!pj.is_discarded()) pj["tabs"] = DownedTabs();
+			g_ui->PanelPush("downed", pj.dump().c_str());
+			return;
+		}
 		if (kind == "req" && data.value("tab", std::string{}) == "robbed" && !g_robReport.empty()) {   // S363 N3 (register 91)
 			std::string text;
 			for (const auto& l : g_robReport) text += (text.empty() ? "" : " ") + l;
 			nlohmann::json out{ { "module", "downed" }, { "section", "main" }, { "tab", "robbed" }, { "layout", "list" },
-				{ "tabs", nlohmann::json::array({ { { "id", "status" }, { "label", "Downed now" } }, { { "id", "robbed" }, { "label", "Robbed" } } }) },
+				{ "tabs", DownedTabs() },   // S377
 				{ "header", { { "eyebrow", "DeD Downed" }, { "name", "Robbed" } } }, { "items", nlohmann::json::array() },
 				{ "notice", { { "title", "Robbed" }, { "text", text } } } };
 			g_ui->PanelPush("downed", out.dump().c_str());
@@ -5112,6 +8176,9 @@ namespace
 			return;
 		}
 		g_slFaction = RE::TESForm::LookupByEditorID<RE::TESFaction>("SexLabAnimatingFaction");
+		g_brawlQuest = RE::TESForm::LookupByEditorID<RE::TESQuest>("DGIntimidateQuest");   // S374 27.5
+		SKSE::log::info("{} BRAWL quest (DGIntimidateQuest): {} - unarmed fights between non-hostile actors are left alone too (27).",
+			kTag, g_brawlQuest ? "found" : "not found");
 		g_osFaction = data ? data->LookupForm<RE::TESFaction>(0xECA, "OStim.esp") : nullptr;
 		g_followerFaction = RE::TESForm::LookupByID<RE::TESFaction>(0x0005C84E);   // CurrentFollowerFaction
 		SKSE::log::info("{} scene factions: SexLab={} OStim={}; follower faction={}.", kTag, g_slFaction != nullptr,
@@ -5120,6 +8187,15 @@ namespace
 		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], 0x104);
 		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], 0x104);
 		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], 0xE4);
+		if (!REL::Module::IsVR()) {   // S374 AA5
+			REL::Relocation<std::uintptr_t> tpsVtbl{ RE::VTABLE_ThirdPersonState[0] };
+			g_tpsUpdate = reinterpret_cast<CamUpdateFn>(*reinterpret_cast<std::uintptr_t*>(tpsVtbl.address() + 8 * 0x3));
+			Hook<BleedoutCamUpdate>("AA5 BleedoutCameraState::Update", RE::VTABLE_BleedoutCameraState[0], 0x3);
+		}
+		if (auto* idm = RE::BSInputDeviceManager::GetSingleton()) {
+			idm->AddEventSink<RE::InputEvent*>(&g_inputSink);
+			SKSE::log::info("{} INPUT sink registered: the crawl and the camera read the keys, sticks and mouse while you are down (AA5).", kTag);
+		}
 		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], 0x127);
 		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], 0x127);
 		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], 0x10F);
@@ -5196,8 +8272,14 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
+	if (auto* ser = SKSE::GetSerializationInterface()) {   // S377 the defeat history in the save
+		ser->SetUniqueID(0x44444849);   // DDHI
+		ser->SetSaveCallback(HistSave);
+		ser->SetLoadCallback(HistLoad);
+		ser->SetRevertCallback(HistRevert);
+	}
 	const auto ver = REL::Module::get().version();
-	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S363 fixes V1-V4 + diagnostics).", kTag, ver.major(), ver.minor(), ver.patch(),
+	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S378 AD-set: the test as a real fight + aggression-hostile enemies).", kTag, ver.major(), ver.minor(), ver.patch(),
 		REL::Module::IsVR() ? " VR" : "");
 	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_msg) {
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) Arm();
@@ -5211,6 +8293,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 					base && base->IsEssential(), pc->IsProtected(), DiagState(pc));
 			}
 			SyncWound("load");   // S351 (D-A69)
+			if (Active() && g_api->GetPhase(0x14) == DeDDowned::Phase::None) ScheduleRestore("game load", false);   // S369 W1b: a save stuck before the fix
 			g_n1On = false;      // S363 N1: per session
 			if (auto* p = RE::PlayerCharacter::GetSingleton(); p && Active() && p->AsActorState()->IsBleedingOut() &&
 				g_api->GetPhase(0x14) != DeDDowned::Phase::Downed) {

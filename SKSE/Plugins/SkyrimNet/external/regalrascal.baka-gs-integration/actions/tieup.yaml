@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_TieUp
 name: TieUp
 description: |
   Bind a DEFEATED character hand and foot, leaving them tied on the ground as a prisoner. Use when a
@@ -15,7 +16,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: TieUp_Execute
+executionFunctionName: DownedAct_TieUp
 
 parameterMapping:
   - type: speaker
@@ -28,3 +29,11 @@ parameterMapping:
 enabled: true
 defaultPriority: 6
 customCategory: SNBaka_Downed
+eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true

@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_Release
 name: Release
 description: |
   The initiator chooses NOT to escalate against the downed victim — they step back
@@ -48,7 +49,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: Release_Execute
+executionFunctionName: DownedAct_Release
 
 parameterMapping:
   - type: speaker
@@ -62,6 +63,13 @@ enabled: true
 defaultPriority: 9
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

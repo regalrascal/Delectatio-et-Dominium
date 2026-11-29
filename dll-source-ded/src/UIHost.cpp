@@ -287,6 +287,7 @@ namespace DeD
 			return false;
 		}
 		m_ml->ShowView(v->id, true);
+		v->openCall = (a_jsCall && *a_jsCall) ? a_jsCall : "";   // S373 Z2: sent again if the page reloads while open
 		if (a_jsCall && *a_jsCall) {
 			if (v->domReady) m_ml->InvokeJS(v->id, a_jsCall);
 			else v->pending.emplace_back(a_jsCall);
@@ -326,6 +327,7 @@ namespace DeD
 		if (!m_available || !v) return false;
 		const bool wasFocused = v->focused;
 		v->open = v->focused = false;
+		v->openCall.clear();
 		if (wasFocused && m_ml->GetUIModeOwner() == m_mod) {
 			++v->expectExit;   // the exit event this causes is ours, not the player's
 			m_ml->ReleaseUIMode(m_mod);
@@ -356,7 +358,7 @@ namespace DeD
 		View* v = (a_module && a_view) ? Find(a_module, a_view) : nullptr;
 		if (!m_available || !v || !a_channel || !*a_channel) return false;
 		if (v->domReady) m_ml->InteropCall(v->id, a_channel, a_text.c_str());
-		else v->pendingInterop.emplace_back(a_channel, a_text);
+		else Queue(*v, a_channel, a_text);
 		return true;
 	}
 
@@ -374,8 +376,40 @@ namespace DeD
 		}
 		v->open = v->focused = true;
 		if (v->domReady) m_ml->InteropCall(v->id, "dedOpen", a_ctxJson.c_str());
-		else v->pendingInterop.emplace_back("dedOpen", a_ctxJson);
+		else Queue(*v, "dedOpen", a_ctxJson);
 		return true;
+	}
+
+	// S373 Z1 (a user's menu stuck on "Gathering...": every message to the page sat in pendingInterop after one
+	// reload): send everything that waited for the page, scripts first, then the interop calls in order.
+	void UIHost::Flush(View& a_v)
+	{
+		for (const auto& s : a_v.pending) m_ml->InvokeJS(a_v.id, s.c_str());
+		for (const auto& [ch, text] : a_v.pendingInterop) m_ml->InteropCall(a_v.id, ch.c_str(), text.c_str());
+		a_v.pending.clear();
+		a_v.pendingInterop.clear();
+		a_v.queuedNoted = false;
+	}
+
+	// S373 Z5: the queue for a page that is not loaded yet - one open context at most (a newer one replaces the old,
+	// which would only reset the page twice), never more than 64 calls, and one log line per wait.
+	void UIHost::Queue(View& a_v, const char* a_channel, const std::string& a_text)
+	{
+		const std::string ch = a_channel;
+		if (ch == "dedOpen") {
+			std::erase_if(a_v.pendingInterop, [](const auto& p) { return p.first == "dedOpen"; });
+		}
+		if (a_v.pendingInterop.size() >= 64) {
+			a_v.pendingInterop.erase(a_v.pendingInterop.begin());
+			SKSE::log::warn("[DeDService][UI] view {}.{}: 64 calls already wait for the page -- the oldest dropped (S373 Z5).",
+				a_v.module, a_v.name);
+		}
+		a_v.pendingInterop.emplace_back(ch, a_text);
+		if (!a_v.queuedNoted) {
+			a_v.queuedNoted = true;
+			SKSE::log::info("[DeDService][UI] view {}.{} not loaded yet -- '{}' and anything after it wait for its DOM ready (S373 Z5).",
+				a_v.module, a_v.name, ch);
+		}
 	}
 
 	void UIHost::NotifyClosed(const std::string& a_module, const std::string& a_view, DeDUI::CloseReason a_reason)
@@ -397,6 +431,7 @@ namespace DeD
 		if (!self || !a_ev) return;
 		std::string notifyModule, notifyView;
 		DeDUI::CloseReason reason = DeDUI::CloseReason::Escape;
+		bool panelReloaded = false;   // S373 Z2: the panel page lost its state while open -> its context again
 		{
 			std::lock_guard lk(self->m_mx);
 			if (a_ev->type == ML::Event::RenderDead) {
@@ -410,19 +445,48 @@ namespace DeD
 				}
 			} else if (View* v = self->FindById(a_ev->view)) {
 				switch (a_ev->type) {
-				case ML::Event::ViewDomReady:
+				case ML::Event::ViewDomReady: {
 					v->domReady = true;
-					for (const auto& s : v->pending) self->m_ml->InvokeJS(v->id, s.c_str());
-					if (!v->pending.empty()) {
-						SKSE::log::info("[DeDService][UI] view {}.{} ready -- {} queued call(s) run.", v->module, v->name, v->pending.size());
+					++v->loads;
+					const auto queued = v->pending.size() + v->pendingInterop.size();
+					if (v->loads == 1 || queued) {
+						SKSE::log::info("[DeDService][UI] view {}.{} ready ({}) -- {} queued call(s) sent.", v->module, v->name,
+							v->loads == 1 ? "first load" : "loaded again", queued);
 					}
-					v->pending.clear();
-					for (const auto& [ch, text] : v->pendingInterop) self->m_ml->InteropCall(v->id, ch.c_str(), text.c_str());
-					v->pendingInterop.clear();
+					self->Flush(*v);
 					break;
-				case ML::Event::ViewReloaded:
+				}
+				case ML::Event::ViewReloaded: {
+					// S373 Z1: Magelight sends ViewReloaded AFTER the reloaded page's DOM ready (MagelightUI_API.h:
+					// "ReloadView ... ViewReloaded follows DOM ready"; "the next load of a view the low-memory guard
+					// released (DOM ready again; re-send state)"). It used to clear domReady here, which left every later
+					// message to the page queued for good (the menu opened and stayed on "Gathering..."). The page IS
+					// ready: send what waited, and give an open view its state again (its script state is gone).
+					v->domReady = true;
+					const auto queued = v->pending.size() + v->pendingInterop.size();
+					SKSE::log::info("[DeDService][UI] view {}.{} RELOADED by Magelight (a rebuild, or the low-memory guard released "
+						"it while hidden) -- {} queued call(s) sent; open {} (S373 Z1).", v->module, v->name, queued, v->open);
+					self->Flush(*v);
+					if (v->open) {
+						if (v->module == PanelHost::kModule && v->name == PanelHost::kView) {
+							panelReloaded = true;
+						} else if (!v->openCall.empty()) {
+							self->m_ml->InvokeJS(v->id, v->openCall.c_str());
+							SKSE::log::info("[DeDService][UI] view {}.{}: its open call sent again after the reload (S373 Z2).", v->module, v->name);
+						}
+					}
+					break;
+				}
 				case ML::Event::ViewDestroyed:
 					v->domReady = false;
+					break;
+				case ML::Event::ConsoleMessage:
+					// S373 Z5: a page script error of a DeD view lands in this log (the first 30 of a run).
+					if (a_ev->x >= 2 && self->m_pageErrors < 30) {
+						++self->m_pageErrors;
+						SKSE::log::error("[DeDService][UI] page error in {}.{} (line {}): {}{}", v->module, v->name, a_ev->y,
+							Str(a_ev->detail), self->m_pageErrors == 30 ? " -- (the last one logged this run)" : "");
+					}
 					break;
 				case ML::Event::UIModeExited:
 				case ML::Event::UIModeRefused:
@@ -449,6 +513,7 @@ namespace DeD
 		}
 		if (notifyModule == PanelHost::kModule) PanelHost::GetSingleton().OnClosed(static_cast<int>(reason));
 		else if (!notifyModule.empty()) self->NotifyClosed(notifyModule, notifyView, reason);
+		if (panelReloaded) PanelHost::GetSingleton().ResendContext("the page was reloaded");   // S373 Z2
 	}
 
 	// RENDER thread (or Magelight's page thread): copy, then hand to the game thread.

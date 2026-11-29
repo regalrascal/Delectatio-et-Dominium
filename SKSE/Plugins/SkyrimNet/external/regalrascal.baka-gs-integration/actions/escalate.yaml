@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_Escalate
 name: Escalate
 description: |
   The initiator takes what they have won. The victim is down — beaten, pinned, past
@@ -29,7 +30,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: Escalate_Execute
+executionFunctionName: DownedAct_Escalate
 
 parameterMapping:
   - type: speaker
@@ -43,6 +44,13 @@ enabled: true
 defaultPriority: 10
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

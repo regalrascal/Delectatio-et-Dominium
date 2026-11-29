@@ -633,7 +633,7 @@ Function _FireCumCue(SkyrimNet_BakaIntegration akHost, Actor orgasmer, Actor tar
             desc = orgasmer.GetDisplayName() + " just came."
         EndIf
     EndIf
-    SkyrimNetApi.RegisterEvent("sdb_cum_applied", desc, orgasmer, target)
+    _Emit("sdb_cum_applied", desc, orgasmer, target)
 EndFunction
 
 ; ---- SEXLAB ORGASM-HOOK PROXY (amendment 2a-ii; verdict of record: PROXY) ----
@@ -752,7 +752,7 @@ Function HandleSLStageEnd(SkyrimNet_BakaIntegration akHost, Int aiThreadID, Bool
         desc = lead.GetDisplayName() + " just came."
     EndIf
     akHost._Log("[SNBaka] OnSLStageEnd: thread=" + threadID + " lead=" + lead.GetDisplayName() + " -> sdb_cum_applied (SL proxy)")
-    SkyrimNetApi.RegisterEvent("sdb_cum_applied", desc, lead, None)
+    _Emit("sdb_cum_applied", desc, lead, None)
 EndFunction
 
 ; REV-120 D2: source resolution for the keyword-reconciliation leg (caller
@@ -1070,11 +1070,11 @@ Function HandleCumAmbientDue(SkyrimNet_BakaIntegration akHost, Float afNumArg, F
     ; emission (P2 trigger-bus class).
     String desc = _AmbientDesc(wearer)
     akHost._Log("[SNBaka] sdb_cum_ambient_due: ambient cue fired (sender=" + akSender + "; " + StorageUtil.FormListCount(None, "SNBaka.CumMarked") + " tracked; S365 leg 2)")
-    SkyrimNetApi.RegisterEvent("sdb_cum_ambient", desc, narrTarget, None)
+    _Emit("sdb_cum_ambient", desc, narrTarget, None)
     ; REV-134f: the MCM-gated follow-up narration (separate event type; plain marker desc).
     If akHost.bCumFollowUpNarration
         akHost._Log("[SNBaka] sdb_cum_ambient_due: follow-up prompt ON -- narration event fired (REV-134f)")
-        SkyrimNetApi.RegisterEvent("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", narrTarget, None)
+        _Emit("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", narrTarget, None)
     EndIf
 EndFunction
 
@@ -1306,6 +1306,10 @@ EndFunction
 String Function _WashReason(Actor a) Global
     If !a
         Return ""
+    EndIf
+    String tw = StorageUtil.GetStringValue(None, "DeD.Test.Wash", "")    ; S367 self-test override
+    If tw != ""
+        Return tw
     EndIf
     If a.IsSwimming()
         Return "swimming"
@@ -1670,7 +1674,7 @@ String Function WipeCum(Actor akWiper, Actor akTarget, String asPart, String asS
     If listener == akWiper
         listener = None
     EndIf
-    SkyrimNetApi.RegisterEvent("sdb_cum_wiped", desc, akWiper, listener)
+    _Emit("sdb_cum_wiped", desc, akWiper, listener)
     _EndWipeAnim(akWiper)
     Debug.Trace("[SNBaka] cum wipe DONE: " + akWiper.GetDisplayName() + " -> " + akTarget.GetDisplayName() + " part=" + part + " style=" + style + " cloth=" + cloth.GetName() + " (S365 leg 2)")
     Return ""
@@ -1909,6 +1913,9 @@ EndFunction
 ; looping second stage is stopped after one pass). Wiping someone else, or no BiS: vanilla IdleWipeBrow
 ; (Skyrim.esm 0x0977EC). Skipped in combat, mounted, swimming or seated.
 Function _PlayWipeAnim(Actor akWiper, Actor akTarget) Global
+    If StorageUtil.GetIntValue(None, "DeD.Test.Quiet", 0) == 1
+        Return    ; S367: no animation during the self-test
+    EndIf
     If !akWiper || akWiper.IsInCombat() || akWiper.IsOnMount() || akWiper.IsSwimming() || akWiper.GetSitState() != 0
         Return
     EndIf
@@ -2188,4 +2195,15 @@ String Function _PanelStatusJson(Actor akTarget) Global
         out += ",\"notice\":" + notice
     EndIf
     Return out + "}"
+EndFunction
+
+; S367: every SkyrimNet cue of this module goes through here. The self-test's quiet mode (DeD.Test.Quiet) captures it
+; ("type|text" in DeD.Test.Emitted) instead of sending it, so a test run never reaches the AI.
+Function _Emit(String asType, String asDesc, Actor akA, Actor akB) Global
+    If StorageUtil.GetIntValue(None, "DeD.Test.Quiet", 0) == 1
+        StorageUtil.StringListAdd(None, "DeD.Test.Emitted", asType + "|" + asDesc, True)
+        Debug.Trace("[DeD.Test] captured " + asType + ": " + asDesc)
+        Return
+    EndIf
+    SkyrimNetApi.RegisterEvent(asType, asDesc, akA, akB)
 EndFunction

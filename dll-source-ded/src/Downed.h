@@ -59,6 +59,15 @@ namespace DeD
 		bool DownActor(std::uint32_t a_victim, std::uint32_t a_aggressor, const std::string& a_reason);
 		bool Recover(std::uint32_t a_actor, bool a_fullRescue);
 		bool Release(std::uint32_t a_actor);
+		bool PanicRelease(std::uint32_t a_actor);   // S369 Y5: Release + the restraint (Panic Reset only)
+
+		// S374 (spec 27): a down's kind and the party defeat's roster (runtime only)
+		void SetDownKind(std::uint32_t a_actor, const std::string& a_kind);
+		std::string GetDownKind(std::uint32_t a_actor) const;
+		void SetEncounterRole(std::uint32_t a_actor, const std::string& a_role);
+		std::string GetEncounterRole(std::uint32_t a_actor) const;
+		void ClearRoster();
+		bool EncounterHolds(std::uint32_t a_actor) const;   // role "party" (AA1)
 		void ScenePacifyBegin(std::uint32_t a_actor);
 		void ScenePacifyEnd(std::uint32_t a_actor);
 		void SetRestrained(std::uint32_t a_actor, bool a_on, const std::string& a_source, float a_gameHours = 0.0f);
@@ -121,5 +130,7 @@ namespace DeD
 		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> m_givenAt;   // S363 G2: GiveHealing targets
 		std::unordered_map<std::uint32_t, std::uint32_t> m_givenPotion;                      // S363 H2: target -> potion
 		std::atomic<std::uint32_t> m_talkPass{ 0 };          // S344: one activation that opens dialogue
+		std::unordered_map<std::uint32_t, std::string> m_kinds;   // S374: down kind per actor (never saved)
+		std::unordered_map<std::uint32_t, std::string> m_roles;   // S374: the party defeat's roster (never saved)
 	};
 }

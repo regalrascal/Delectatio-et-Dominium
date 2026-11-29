@@ -1,0 +1,22 @@
+# S374 (DeD Downed AA7 / 26.4): DRAFT text at the user's pen (register 104). ASCII.
+name: "ded_downed_leave"
+description: "DeD Downed (S374 26.4): a victor is done with a beaten, downed person and walks away, leaving them in the dirt without further interference."
+
+eventCriteria:
+  eventType: "ded_downed_leave"
+
+response:
+  type: "direct_narration"
+  content: |
+    The winner is done with the beaten person at their feet and is walking away,
+    leaving them lying in the dirt. Voice the winner's parting words, in character, in
+    a line: no more harm, just the leaving.
+    {{ event_data }}
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 8
+priority: 8
+interrupt: false

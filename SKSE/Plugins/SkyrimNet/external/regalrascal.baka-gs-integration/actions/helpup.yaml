@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_HelpUp
 name: HelpUp
 description: |
   The initiator helps a DOWNED character back to their feet — crouching over them to
@@ -29,7 +30,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: HelpUp_Execute
+executionFunctionName: DownedAct_HelpUp
 
 parameterMapping:
   - type: speaker
@@ -46,6 +47,13 @@ customCategory: SNBaka_Downed
 # in or right after a fight. We still block it mid-sex-scene. The actual "is the target down?" check
 # is enforced in HelpUp_Execute (and made obvious in the description) rather than via a decorator.
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

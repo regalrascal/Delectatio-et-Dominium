@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_ChokeHelpless
 name: ChokeHelpless
 description: |
   Choke a DOWNED, helpless victim by the throat while they lie defeated on the ground — dominating, near-lethal punishment. Valid even while combat is still nominally live, because the target is already beaten and cannot resist. Pure violent domination, not sex.
@@ -25,7 +26,7 @@ description: |
   
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: ChokeHelpless_Execute
+executionFunctionName: DownedAct_ChokeHelpless
 
 parameterMapping:
   - type: speaker
@@ -39,6 +40,13 @@ enabled: true
 defaultPriority: 4
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

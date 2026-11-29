@@ -25,7 +25,7 @@
    DeDDowned.dll then takes the first target. #}
 {% if targets|length > 1 %}
 [ question target choice ]
-    Which of the people in `downed` does {{ decnpc(victor).name }} turn to{% if again %} next{% endif %}? Judge from `victor`: who they want, resent or have business with.
+    Which of the people in `downed` does {{ decnpc(victor).name }} turn to{% if again %} next{% endif %}? Judge from `victor`: who they want, resent or have business with, and anything they just said about who they want. Victors often split their prey: the player is not always the one they turn to.
     [ criteria ]
     {% for t in targets %}{{ t.key }}: {{ t.name }}
     {% endfor %}
@@ -42,6 +42,8 @@
     {% endif %}{% if offer.tattoo %}tattoo: marks their skin with a tattoo as a trophy or a humiliation
     {% endif %}{% if offer.makeup %}makeup: paints their face to mock and humiliate them
     {% endif %}{% if offer.execute %}execute: kills them where they lie
+    {% endif %}{% if offer.sell %}sell: hauls the player off to be sold at a slave auction (only ever the player)
+    {% endif %}{% if offer.enslave %}enslave: takes a beaten companion away as their slave (never the player)
     {% endif %}leave: {% if again %}has had enough and leaves them{% else %}leaves them where they lie{% endif %}
     [ end criteria ]
 [ end question ]

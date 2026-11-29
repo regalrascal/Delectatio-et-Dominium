@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <string_view>
 #include <cstring>
+#include <thread>
 
 namespace DeD
 {
@@ -219,6 +220,7 @@ namespace DeD
 				r.left = 0.0f;
 				ev = "DeD_Recovered";
 				SKSE::log::info("[DeDService][DOWNED] RECOVER {} -> None (full rescue).", Who(a_actor));
+				m_kinds.erase(a_actor);   // S374
 				EraseIfEmpty(a_actor);
 			} else if (r.phase == Phase::Downed) {
 				r.phase = Phase::Recovering;
@@ -247,10 +249,38 @@ namespace DeD
 			r.sceneRefs = 0;
 			r.expiryHeld = false;
 			SKSE::log::info("[DeDService][DOWNED] RELEASE {} (every temporary state cleared).", Who(a_actor));
+			m_kinds.erase(a_actor);   // S374
 			EraseIfEmpty(a_actor);
 		}
 		if (was) Send("DeD_Recovered", a_actor, "release");
 		return was;
+	}
+
+	// S369 Y5 (a user's agent, confirmed: Release() keeps `restrained`, which IsPacified reads - a restrained-only actor
+	// stayed pacified / undetectable through Panic Reset): Panic Reset's release clears the restraint too.
+	bool Downed::PanicRelease(std::uint32_t a_actor)
+	{
+		bool restrained = false;
+		{
+			std::lock_guard lk(m_mx);
+			const auto it = m_rows.find(a_actor);
+			if (it != m_rows.end() && it->second.restrained) {
+				restrained = true;
+				it->second.restrained = false;
+				it->second.restrainedSource.clear();
+				it->second.restrainedUntil = 0.0f;
+			}
+		}
+		const bool was = Release(a_actor);
+		if (restrained) {
+			SKSE::log::info("[DeDService][DOWNED] PANIC-RELEASE {}: the restraint cleared too (Y5).", Who(a_actor));
+			Send("DeD_RestraintChanged", a_actor, "off:panic");
+		}
+		{
+			std::lock_guard lk(m_mx);
+			EraseIfEmpty(a_actor);
+		}
+		return was || restrained;
 	}
 
 	void Downed::ScenePacifyBegin(std::uint32_t a_actor)
@@ -592,15 +622,53 @@ namespace DeD
 			m_givenAt[a_target] = std::chrono::steady_clock::now();   // S363 G2: this drink is allowed
 			m_givenPotion[a_target] = potion->GetFormID();               // S363 H2: its effects are a helper's heal
 		}
+		// S374 AA8 (test of [S369b]: the drink - ActorEquipManager::EquipObject on an actor in bleedout - never applied, Ronja
+		// stayed at 1.0): the potion is used up and its own magic is cast on the target (the target's instant caster, the
+		// giver to blame), the path the engine's own potion use takes. 1.5 s later a check: no effect of it on the target
+		// -> its restore-health amount is applied directly.
 		SKSE::GetTaskInterface()->AddTask([a_helper, a_target, itemId]() {
 			auto* h = RE::TESForm::LookupByID<RE::Actor>(a_helper);
 			auto* t = RE::TESForm::LookupByID<RE::Actor>(a_target);
 			auto* item = RE::TESForm::LookupByID<RE::AlchemyItem>(itemId);
 			if (!h || !t || !item) return;
-			if (h != t) h->RemoveItem(item, 1, RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, t);
-			RE::ActorEquipManager::GetSingleton()->EquipObject(t, item, nullptr, 1, nullptr, false, false, true, true);
-			SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING drink: {} drinks '{}' from {}.", Who(a_target), item->GetName(), Who(a_helper));
+			h->RemoveItem(item, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			auto* caster = t->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
+			if (caster) caster->CastSpellImmediate(item, false, t, 1.0f, false, 0.0f, h);
+			SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING cast: '{}' from {} on {} (its own magic, AA8){}.", item->GetName(), Who(a_helper),
+				Who(a_target), caster ? "" : " - NO caster");
 		});
+		std::thread([a_target, itemId]() {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+			SKSE::GetTaskInterface()->AddTask([a_target, itemId]() {
+				auto* t = RE::TESForm::LookupByID<RE::Actor>(a_target);
+				auto* item = RE::TESForm::LookupByID<RE::AlchemyItem>(itemId);
+				if (!t || !item || t->IsDead()) return;
+				bool landed = false;
+				if (auto* mt = t->AsMagicTarget()) {
+					if (auto* list = mt->GetActiveEffectList()) {
+						for (auto* ae : *list)
+							if (ae && ae->spell == item) {
+								landed = true;
+								break;
+							}
+					}
+				}
+				if (landed) {
+					SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING check: '{}' is working on {} (AA8).", item->GetName(), Who(a_target));
+					return;
+				}
+				float amount = 0.0f;
+				for (auto* e : item->effects) {
+					if (!e || !e->baseEffect) continue;
+					const auto* mgef = e->baseEffect;
+					if (mgef->data.primaryAV == RE::ActorValue::kHealth && !mgef->IsDetrimental())
+						amount += e->effectItem.magnitude * std::max(1.0f, static_cast<float>(e->effectItem.duration));
+				}
+				if (amount > 0.0f) t->AsActorValueOwner()->RestoreActorValue(RE::ActorValue::kHealth, amount);
+				SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING check: no effect of '{}' on {} -> +{:.0f} health applied (AA8).", item->GetName(),
+					Who(a_target), amount);
+			});
+		}).detach();
 		SKSE::log::info("[DeDService][DOWNED] GIVE-HEALING {} gives '{}' (value {}) to {}: the heal plays out (S363).", Who(a_helper), name,
 			value, Who(a_target));
 		return 1;
@@ -797,9 +865,59 @@ namespace DeD
 		return true;
 	}
 
+	// ---- S374 (spec 27): the kind of each down and the running party defeat's roster. Runtime only: a load starts
+	// with none (a restored down reads "" and DeDDowned.dll treats it by its old rules).
+	void Downed::SetDownKind(std::uint32_t a_actor, const std::string& a_kind)
+	{
+		std::lock_guard lk(m_mx);
+		if (a_kind.empty()) m_kinds.erase(a_actor);
+		else m_kinds[a_actor] = a_kind;
+	}
+
+	std::string Downed::GetDownKind(std::uint32_t a_actor) const
+	{
+		std::lock_guard lk(m_mx);
+		const auto it = m_kinds.find(a_actor);
+		return it == m_kinds.end() ? std::string{} : it->second;
+	}
+
+	void Downed::SetEncounterRole(std::uint32_t a_actor, const std::string& a_role)
+	{
+		std::lock_guard lk(m_mx);
+		if (a_role.empty()) m_roles.erase(a_actor);
+		else m_roles[a_actor] = a_role;
+	}
+
+	std::string Downed::GetEncounterRole(std::uint32_t a_actor) const
+	{
+		std::lock_guard lk(m_mx);
+		const auto it = m_roles.find(a_actor);
+		return it == m_roles.end() ? std::string{} : it->second;
+	}
+
+	void Downed::ClearRoster()
+	{
+		std::size_t n = 0;
+		{
+			std::lock_guard lk(m_mx);
+			n = m_roles.size();
+			m_roles.clear();
+		}
+		if (n) SKSE::log::info("[DeDService][DOWNED] ROSTER cleared ({} actor(s)) (S374 / spec 27).", n);
+	}
+
+	bool Downed::EncounterHolds(std::uint32_t a_actor) const
+	{
+		std::lock_guard lk(m_mx);
+		const auto it = m_roles.find(a_actor);
+		return it != m_roles.end() && it->second == "party";
+	}
+
 	void Downed::Revert()
 	{
 		std::lock_guard lk(m_mx);
+		m_kinds.clear();   // S374
+		m_roles.clear();
 		m_rows.clear();
 		m_settings.clear();
 		m_migrated = false;
@@ -848,6 +966,18 @@ namespace DeD
 		int A_GiveHealing(std::uint32_t h, std::uint32_t t) { return Downed::GetSingleton().GiveHealing(h, t); }
 		bool A_HealingGivenRecently(std::uint32_t t) { return Downed::GetSingleton().HealingGivenRecently(t); }
 		std::uint32_t A_GivenPotion(std::uint32_t t) { return Downed::GetSingleton().GivenPotion(t); }
+		void Copy(const std::string& s, char* buf, std::uint32_t n)
+		{
+			if (!buf || !n) return;
+			const auto c = std::min<std::size_t>(s.size(), n - 1);
+			std::memcpy(buf, s.data(), c);
+			buf[c] = 0;
+		}
+		void A_SetDownKind(std::uint32_t a, const char* k) { Downed::GetSingleton().SetDownKind(a, k ? k : ""); }
+		void A_GetDownKind(std::uint32_t a, char* b, std::uint32_t n) { Copy(Downed::GetSingleton().GetDownKind(a), b, n); }
+		void A_SetEncounterRole(std::uint32_t a, const char* r) { Downed::GetSingleton().SetEncounterRole(a, r ? r : ""); }
+		void A_GetEncounterRole(std::uint32_t a, char* b, std::uint32_t n) { Copy(Downed::GetSingleton().GetEncounterRole(a), b, n); }
+		void A_ClearRoster() { Downed::GetSingleton().ClearRoster(); }
 
 		const DeDDowned::Api1 kApi1{
 			DeDDowned::kApiVersion1,
@@ -861,7 +991,8 @@ namespace DeD
 			A_SetNonViolent, A_IsNonViolent,
 			A_GiveHealing,
 			A_HealingGivenRecently,
-			A_GivenPotion
+			A_GivenPotion,
+			A_SetDownKind, A_GetDownKind, A_SetEncounterRole, A_GetEncounterRole, A_ClearRoster   // S374
 		};
 	}
 

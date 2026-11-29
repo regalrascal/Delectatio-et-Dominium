@@ -56,6 +56,9 @@ namespace DeD
 			std::uint32_t            expectExit = 0;    // UI-mode exits we caused (CloseView) and must ignore
 			std::vector<std::string> pending;           // scripts waiting for DOM ready
 			std::vector<std::pair<std::string, std::string>> pendingInterop;   // (channel, text) waiting for DOM ready
+			std::string              openCall;          // S373 Z2: the open script of this opening (sent again after a reload)
+			bool                     queuedNoted = false;   // S373 Z5: "queued until the page is ready" logged once per wait
+			std::uint32_t            loads = 0;         // S373 Z5: DOM-ready count (1 = the first load)
 		};
 		struct Handler
 		{
@@ -77,6 +80,9 @@ namespace DeD
 		void     NotifyClosed(const std::string& a_module, const std::string& a_view, DeDUI::CloseReason a_reason);
 		bool     CreateView(const std::string& a_module, const ViewSpec& a_spec, const std::filesystem::path& a_dedRoot);
 
+		void     Flush(View& a_v);   // S373 Z1: send what waited for the page
+		void     Queue(View& a_v, const char* a_channel, const std::string& a_text);   // S373 Z5
+
 		static void OnEvent(const MAGELIGHT_API::EventData* a_ev, void* a_user);
 		static void OnJs(MAGELIGHT_API::ViewId a_view, const char* a_payload, void* a_user);
 
@@ -87,5 +93,6 @@ namespace DeD
 		std::deque<View>                 m_views;      // deque: stable addresses
 		std::vector<Handler>             m_handlers;
 		std::deque<ListenerCtx>          m_listeners;  // never shrinks
+		std::uint32_t                    m_pageErrors = 0;   // S373 Z5: page script errors logged this run (capped)
 	};
 }

@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_Capture
 name: Capture
 description: |
   The initiator takes a DOWNED, defeated character PRISONER instead of killing, robbing, or walking
@@ -18,7 +19,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: Capture_Execute
+executionFunctionName: DownedAct_Capture
 
 parameterMapping:
   - type: speaker
@@ -32,6 +33,13 @@ enabled: true
 defaultPriority: 8
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

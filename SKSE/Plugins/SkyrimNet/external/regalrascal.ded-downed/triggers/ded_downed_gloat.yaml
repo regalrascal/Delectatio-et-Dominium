@@ -1,0 +1,22 @@
+# S377 (DeD Downed AC4 c): DRAFT text at the user's pen (register 106). ASCII.
+name: "ded_downed_gloat"
+description: "DeD Downed (S377 AC4): a victor's turn has gone quiet - they gloat over, taunt or threaten the beaten, downed person in front of them. The event text says who."
+
+eventCriteria:
+  eventType: "ded_downed_gloat"
+
+response:
+  type: "direct_narration"
+  content: |
+    A winner stands over a beaten, helpless person on the ground and has not said anything
+    for a while. Voice the winner, in character, in a line or two: they gloat, taunt or
+    threaten, or tell the person what happens next.
+    {{ event_data }}
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 8
+priority: 8
+interrupt: false

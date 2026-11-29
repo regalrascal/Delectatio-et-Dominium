@@ -187,6 +187,7 @@ Function HandleSceneStartSL(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Gl
             EndIf
             StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryTier." + a.GetFormID(), tier)
             StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryContext." + a.GetFormID(), ctx)
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), 0.0)
             akHost._Log("[SNBaka] FHU entry-capture: " + a.GetDisplayName() + " arousal tier " + tier + " context " + sCtx + " (thread " + aiThreadID + ")")
         EndIf
         i += 1
@@ -211,8 +212,8 @@ Function HandleSceneEndSL(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Glob
     While i < tc.Positions.Length
         Actor a = tc.Positions[i]
         If a
-            StorageUtil.UnsetIntValue(None, "SNBaka.FHU.EntryTier." + a.GetFormID())
-            StorageUtil.UnsetIntValue(None, "SNBaka.FHU.EntryContext." + a.GetFormID())
+            ; S365 leg 3: kept 60 s after the end (_EntryValid) -- the inflate cue lands up to a poll later.
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), Utility.GetCurrentRealTime())
             akHost._Log("[SNBaka] FHU entry-capture cleared at scene end: " + a.GetDisplayName() + " (thread " + aiThreadID + ")")
         EndIf
         i += 1
@@ -254,10 +255,20 @@ Function PollLevels(SkyrimNet_BakaIntegration akHost, Bool abSeedPass = False) G
     EndIf
     Float sinceAbsorb = Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.AbsorbRT", -9999.0)
     Bool absorbWin = sinceAbsorb >= 0.0 && sinceAbsorb < 30.0
+    _AdvanceFHUClock(abSeedPass)    ; S365 leg 3 (F10)
     Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    Bool purge = abSeedPass && StorageUtil.GetIntValue(None, "SNBaka.FHU.S365Clock", 0) == 0
+    If purge
+        StorageUtil.SetIntValue(None, "SNBaka.FHU.S365Clock", 1)
+    EndIf
     Int i = 0
     While i < n
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
+        If a && purge
+            StorageUtil.UnsetFloatValue(None, "SNBaka.FHU.AmbNext." + a.GetFormID())
+            StorageUtil.UnsetFloatValue(None, "SNBaka.FHU.AmbStart." + a.GetFormID())
+            StorageUtil.UnsetIntValue(None, "SNBaka.FHU.AmbDone." + a.GetFormID())
+        EndIf
         If a
             Float curV = StorageUtil.GetFloatValue(a, "sr.inflater.cum.vaginal", 0.0)
             Float curA = StorageUtil.GetFloatValue(a, "sr.inflater.cum.anal", 0.0)
@@ -288,6 +299,7 @@ Function PollLevels(SkyrimNet_BakaIntegration akHost, Bool abSeedPass = False) G
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast.O." + sId, curO)
             _CheckCreatureAmbient(akHost, a, cur, curV, curA, curO)
             _CheckAmbientExpose(akHost, a, cur)   ; REV-154: bystander reaction pass (30%/60% bands)
+            _CheckPlugged(a, cur, curV, curA)    ; S365 leg 3 (F12)
         EndIf
         i += 1
     EndWhile
@@ -375,28 +387,45 @@ Function _FireChange(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afLa
             sOrifice = "oral"
             sContainer = "stomach"
         EndIf
-        Int ctx = StorageUtil.GetIntValue(None, "SNBaka.FHU.EntryContext." + sId, 0)
-        Int tier = StorageUtil.GetIntValue(None, "SNBaka.FHU.EntryTier." + sId, 0)
+        ; S365 leg 3 (spec 7.4 / 7.5): the sensation grid -- what the body feels, never how to feel about it.
+        Bool entryOk = _EntryValid(sId)
+        Int ctx = 0
+        Int tier = 0
+        If entryOk
+            ctx = StorageUtil.GetIntValue(None, "SNBaka.FHU.EntryContext." + sId, 0)
+            tier = StorageUtil.GetIntValue(None, "SNBaka.FHU.EntryTier." + sId, 0)
+        EndIf
         String sCtx = "agnostic"
-        String desc = akActor.GetDisplayName() + "'s " + sContainer + " is noticeably fuller now, swelling with warmth."
+        Float fillThis = fillV
+        Float curThis = afCurV
+        If orifice == 2
+            fillThis = fillA
+            curThis = afCurA
+        ElseIf orifice == 3
+            fillThis = fillO
+            curThis = afCurO
+        EndIf
+        Int size = _FillSize(orifice, fillThis, curThis, afCur - afCurO)
+        ; S367: every line is the player's text when edited (FHU panel, Reactions tabs), else the default.
+        String nm = akActor.GetDisplayName()
+        String desc = _Line(_OrificeKey(orifice) + "." + size, nm)
+        If tier >= 1 && tier <= 3
+            desc = _Join(desc, _Line("fact.ar" + tier, nm))
+        EndIf
         If ctx == 2
             sCtx = "non-consensual"
-            desc = akActor.GetDisplayName() + "'s " + sContainer + " swells fuller, heavy and unwanted."
+            desc = _Join(desc, _Line("fact.nocon", nm))
         ElseIf ctx == 1
             sCtx = "consensual"
-            desc = akActor.GetDisplayName() + "'s " + sContainer + " is noticeably fuller now, warm and welcome."
+            desc = _Join(desc, _Line("fact.con", nm))
         EndIf
-        If tier == 3
-            desc = desc + " A flush of heat rides them."
-        ElseIf tier == 1
-            desc = desc + " A shiver of unease runs through them."
-        EndIf
+        Debug.Trace("[SNBaka] FHU sensation: orifice " + orifice + " size " + size + " context " + sCtx + " tier " + tier + " (S365 leg 3)")
         akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " (fill V " + fillV + " A " + fillA + " O " + fillO + ") -> sdb_fhu_inflate orifice " + sOrifice + " context " + sCtx + " arousal tier " + tier)
-        SkyrimNetApi.RegisterEvent("sdb_fhu_inflate", desc, akActor, None)
+        _Emit("sdb_fhu_inflate", desc, akActor, None)
         ; REV-153: the MCM-gated follow-up narration (separate event type; plain marker desc).
         If akHost.bFHUInflateNarration
             akHost._Log("[SNBaka] FHU inflate: follow-up prompt ON -- narration event fired (REV-153)")
-            SkyrimNetApi.RegisterEvent("sdb_fhu_inflate_narr", "[sdb_fhu_inflate_narr] Follow-up narration moment for the inflation cue.", akActor, None)
+            _Emit("sdb_fhu_inflate_narr", "[sdb_fhu_inflate_narr] Follow-up narration moment for the inflation cue.", akActor, None)
         Else
             akHost._Log("[SNBaka] FHU inflate: follow-up prompt OFF -- narration skipped (REV-153)")
         EndIf
@@ -426,7 +455,7 @@ Function _FireChange(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afLa
         desc = akActor.GetDisplayName() + " doubles over and brings up what was forced down their throat, eyes watering."
     EndIf
     akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " (drop V " + dropV + " A " + dropA + " O " + dropO + ") -> " + evType)
-    SkyrimNetApi.RegisterEvent(evType, desc, akActor, None)
+    _Emit(evType, desc, akActor, None)
 EndFunction
 
 ; ---- REV-149 (d): CREATURE-CUM AMBIENT CUE ----
@@ -457,17 +486,7 @@ Function _CheckCreatureAmbient(SkyrimNet_BakaIntegration akHost, Actor akActor, 
         Return
     EndIf
     StorageUtil.SetIntValue(None, kFlag, 1)
-    Actor inj = None
-    Int nInj = StorageUtil.FormListCount(akActor, "sr.inflater.injector")
-    If nInj > 0
-        inj = StorageUtil.FormListGet(akActor, "sr.inflater.injector", 0) as Actor
-    EndIf
-    If !inj
-        nInj = StorageUtil.FormListCount(akActor, "sr.inflater.analinjector")
-        If nInj > 0
-            inj = StorageUtil.FormListGet(akActor, "sr.inflater.analinjector", 0) as Actor
-        EndIf
-    EndIf
+    Actor inj = _Injector(akActor)    ; S365 leg 3: + the OStim lists and DeD's oral list
     If !inj
         akHost._Log("[SNBaka] FHU creature ambient: no injector recorded for " + akActor.GetDisplayName() + " -- skip (unsupported)")
         Return
@@ -496,7 +515,7 @@ Function _CheckCreatureAmbient(SkyrimNet_BakaIntegration akHost, Actor akActor, 
     EndIf
     String desc = akActor.GetDisplayName() + " feels the " + sRace + " cum sloshing around in their " + sContainer + ". They feel " + _CreatureClassLine(sRace) + "."
     akHost._Log("[SNBaka] FHU creature ambient: firing sdb_fhu_creature_cum for " + akActor.GetDisplayName() + " (injector race " + sRace + ", container " + sContainer + ")")
-    SkyrimNetApi.RegisterEvent("sdb_fhu_creature_cum", desc, akActor, None)
+    _Emit("sdb_fhu_creature_cum", desc, akActor, None)
 EndFunction
 
 ; REV-149: canned-description map (sec.7 DRAFT, rev-149, approval pending);
@@ -560,7 +579,7 @@ Function _CheckAmbientExpose(SkyrimNet_BakaIntegration akHost, Actor akActor, Fl
     If fHeavy < fNotice
         fHeavy = fNotice    ; clamp: the heavy band can never sit below noticeable
     EndIf
-    Float now = Utility.GetCurrentRealTime()
+    Float now = _FHUClock()    ; S365 leg 3 (F10): save-stable
     ; REV-161 4.4: the ambient cadence is MCM-settable (key
     ; SNBaka.FHUAmbientCadence, DEFAULT 60s = the REV-154 historic cadence,
     ; read live at every pass -- the 159 slider pattern, no re-arm needed).
@@ -620,17 +639,7 @@ Function _AmbientFire(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afC
     ; REV-161 4.4: MCM cadence key (read live per fire; default 60s).
     Float fCad = StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 60.0)
     Int iSource = 0
-    Actor inj = None
-    Int nInj = StorageUtil.FormListCount(akActor, "sr.inflater.injector")
-    If nInj > 0
-        inj = StorageUtil.FormListGet(akActor, "sr.inflater.injector", 0) as Actor
-    EndIf
-    If !inj
-        nInj = StorageUtil.FormListCount(akActor, "sr.inflater.analinjector")
-        If nInj > 0
-            inj = StorageUtil.FormListGet(akActor, "sr.inflater.analinjector", 0) as Actor
-        EndIf
-    EndIf
+    Actor inj = _Injector(akActor)    ; S365 leg 3: + the OStim lists and DeD's oral list
     If !inj
         akHost._Log("[SNBaka] FHU ambient expose: no injector recorded for " + akActor.GetDisplayName() + " -- skip (source indeterminate, REV-154)")
     Else
@@ -677,7 +686,7 @@ Function _AmbientFire(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afC
         EndIf
     EndIf
     akHost._Log("[SNBaka] FHU ambient expose: firing sdb_fhu_ambient for " + akActor.GetDisplayName() + " (amount " + afCur + ", band " + sBand + ", source " + sSrc + ")")
-    SkyrimNetApi.RegisterEvent("sdb_fhu_ambient", desc, akActor, None)
+    _Emit("sdb_fhu_ambient", desc, akActor, None)
     StorageUtil.SetFloatValue(None, asNextKey, afNow + fCad)
     ; REV-154 (the 153/134f Follow-up Prompt pattern): the direct narration is
     ; a SEPARATE, MCM-gated surface -- sdb_fhu_ambient_narr.yaml matches the
@@ -686,7 +695,7 @@ Function _AmbientFire(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afC
     ; text lives in the yaml); no template variables per the D8/sec.137 rule.
     If akHost.bFHUAmbientNarration
         akHost._Log("[SNBaka] FHU ambient expose: ambient narration ON -- narration event fired (REV-154)")
-        SkyrimNetApi.RegisterEvent("sdb_fhu_ambient_narr", "[sdb_fhu_ambient_narr] Follow-up narration moment for the ambient bystander cue.", akActor, None)
+        _Emit("sdb_fhu_ambient_narr", "[sdb_fhu_ambient_narr] Follow-up narration moment for the ambient bystander cue.", akActor, None)
     Else
         akHost._Log("[SNBaka] FHU ambient expose: ambient narration OFF -- narration skipped (REV-154)")
     EndIf
@@ -745,57 +754,46 @@ EndFunction
 ; Armed presence-gated on the motherboard (OStim.esp installed; absent esp =
 ; event never sent = listener idle, the 0171 convention).
 Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName, String asSceneID, Float afThreadID, Form akSender) Global
-    ; gate 1: master toggles + FHU runtime present (the standing module gate)
+    ; S365 leg 3 REWRITE (audit F4-F7, spec 7.2 / 7.3 / 7.5). Amount + time = FHU's own SexLab separate-orgasm path.
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
     EndIf
-    ; gate 2: resolve the FHU quest (installed form 0x06000D63 = the ACTIVE
-    ; sr_FillHerUp.esp's sr_inflateQuest, whichever variant is enabled -- the
-    ; base hotfix and the 0.18 patch esp share the 0x000D63 record)
-    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
-    If !srq
+    If StorageUtil.GetIntValue(None, "SNBaka.FHU.OStimDrive", 1) != 1
+        Debug.Trace("[SNBaka] OStim climax: DeD's OStim drive is OFF (panel setting) -- skip (S365 leg 3)")
         Return
     EndIf
-    ; gate 3 (DOUBLE-FIRE GUARD): the 0.18 patch quest fills ocummale from
-    ; OCum's OCumMaleQuest; the 2.11 quest resolves None. Patch active = patch
-    ; owns the OStim lane = this driver stands down.
-    If srq.ocummale != None
-        If StorageUtil.GetIntValue(None, "SNBaka.FHU.OStimGuardNoted", 0) == 0
-            StorageUtil.SetIntValue(None, "SNBaka.FHU.OStimGuardNoted", 1)
-            akHost._Log("[SNBaka] OStim climax: double-fire guard -- ocummale present on sr_inflateQuest 0x000D63 (the SL FHU Baka OStim 0.18 patch owns the OStim lane); driver stands down")
-        EndIf
+    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
+    If !srq
         Return
     EndIf
     Actor cummer = akSender as Actor
     If !cummer
         Return
     EndIf
-    Actor[] actors = OThread.GetActors(afThreadID as Int)
+    Int tid = afThreadID as Int
+    Actor[] actors = OThread.GetActors(tid)
     If !actors || actors.Length == 0
-        akHost._Log("[SNBaka] OStim climax: empty actor list for thread " + (afThreadID as Int) + " -- skip")
-        Return
-    EndIf
-    Int i = actors.Length
-    Int iMaleCount = 0
-    Int iCreatureCount = 0
-    While i > 0
-        i -= 1
-        If OActorUtil.HasSchlong(actors[i])
-            iMaleCount += 1
-        EndIf
-        If !actors[i].HasKeyword(srq.ActorTypeNPC)
-            iCreatureCount += 1
-        EndIf
-    EndWhile
-    If iMaleCount < 1 && iCreatureCount < 1
-        akHost._Log("[SNBaka] OStim climax: no schlong/creature source in scene " + asSceneID + " -- skip")
+        Debug.Trace("[SNBaka] OStim climax: empty actor list for thread " + tid + " -- skip")
         Return
     EndIf
     Int iCummerIndex = actors.Find(cummer)
     If iCummerIndex < 0
         Return
     EndIf
-    ; orifice resolution (the 0.18 chain, verbatim metadata calls)
+    ; Pull-out guard (spec 7.2 layer 1): OStim's "the one who is cumming" external actions mean the load lands outside.
+    String ext = _ExternalClimax(asSceneID, iCummerIndex)
+    If ext != ""
+        Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " finished outside (" + ext + " in " + asSceneID + ") -- no fill (S365 leg 3 pull-out guard)")
+        Return
+    EndIf
+    Bool bCreature = srq.ActorTypeNPC && !cummer.HasKeyword(srq.ActorTypeNPC)
+    Bool bSchlong = bCreature || _HasSchlong(cummer)
+    If !bSchlong && !srq.IsFFCumAllowed()
+        Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " has no schlong and FHU's female-female cum is off -- no fill (S365 leg 3)")
+        Return
+    EndIf
+    ; orifice resolution (the 0.18 chain): the cummer is the actor of vaginalsex / analsex, the target of blowjob /
+    ; deepthroat (OStim action files: "the one with the penis").
     Int iVagIndex = OMetadata.FindActionForActor(asSceneID, iCummerIndex, "vaginalsex")
     Int iAnalIndex = OMetadata.FindActionForActor(asSceneID, iCummerIndex, "analsex")
     Int iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "blowjob")
@@ -817,37 +815,332 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
         iCummedIndex = OMetadata.GetActionActor(asSceneID, iOralIndex)
     EndIf
     If iCummedIndex < 0 || iCummedIndex >= actors.Length || iPool == 0
+        Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " -- no penetration / oral action in " + asSceneID + ", no fill")
         Return
     EndIf
     Actor cummed = actors[iCummedIndex]
-    ; gender gate (user ruling (a): HasSchlong + GetGender, never AppearsFemale)
-    Bool bSchlong = OActorUtil.HasSchlong(cummed)
+    If !cummed || cummed == cummer
+        Return
+    EndIf
+    ; receiver gate (FHU's female / male enabled settings; schlong via faction or HasSchlong, never AppearsFemale)
+    Bool rSchlong = _HasSchlong(cummed)
     Int iGender = srq.sexlab.GetGender(cummed)
     Bool bEligible = False
-    If !bSchlong || iGender == 1
+    If !rSchlong || iGender == 1
         bEligible = srq.config.femaleEnabled
-    ElseIf bSchlong && iGender == 0
+    Else
         bEligible = srq.config.maleEnabled
     EndIf
     If !bEligible
-        akHost._Log("[SNBaka] OStim climax: receiver " + cummed.GetLeveledActorBase().GetName() + " fails the gender/config gate (schlong=" + bSchlong + ", gender=" + iGender + ") -- skip")
+        Debug.Trace("[SNBaka] OStim climax: receiver " + cummed.GetDisplayName() + " fails the gender/config gate (schlong=" + rSchlong + ", gender=" + iGender + ") -- skip")
         Return
     EndIf
     Actor[] cumSource = New Actor[1]
     cumSource[0] = cummer
-    akHost._Log("[SNBaka] OStim climax: lane engaged for " + cummed.GetLeveledActorBase().GetName() + " (scene " + asSceneID + ", pool " + iPool + ")")
-    Int iThread = srq.QueueActor(cummed, True, iPool, srq.GetCumAmountForActor(cummed, cumSource), 3.0)
-    If iThread < 0
-        akHost._Log("[SNBaka] OStim climax: inflation slots full, skipping " + cummed.GetLeveledActorBase().GetName())
-    Else
-        akHost._Log("[SNBaka] OStim climax: queued " + cummed.GetLeveledActorBase().GetName() + " to thread " + iThread)
-        StorageUtil.SetFloatValue(None, "SNBaka.FHU.OStimFills", StorageUtil.GetFloatValue(None, "SNBaka.FHU.OStimFills", 0.0) + 1.0)
-        StorageUtil.SetFloatValue(cummed, "SNBaka.FHU.OStimActorFills." + cummed.GetFormID(), StorageUtil.GetFloatValue(cummed, "SNBaka.FHU.OStimActorFills." + cummed.GetFormID(), 0.0) + 1.0)
+    Float amt = srq.GetCumAmountForActor(cummed, cumSource)
+    If amt <= 0.0 && bSchlong && !bCreature
+        ; a futa SexLab counts as female: FHU's formula skips her source unless FF cum is on -- use FHU's own human
+        ; formula (race cum amount x cum multiplier, sr_inflateQuest.GetCumAmountForActor L870).
+        amt = StorageUtil.GetFloatValue(cummer.GetLeveledActorBase().GetRace(), "sr.inflater.race.cum.amount", 0.75) * srq.cumMult
+        Debug.Trace("[SNBaka] OStim climax: futa source " + cummer.GetDisplayName() + " -- FHU human formula amount " + amt + " (S365 leg 3)")
     EndIf
-    ; queue drain (the 0.18 order: unconditionally after the queue attempt) +
-    ; the immediate poll nudge (the sr.inflater.start convention)
+    If amt <= 0.0
+        Debug.Trace("[SNBaka] OStim climax: amount 0 for " + cummed.GetDisplayName() + " -- skip")
+        Return
+    EndIf
+    ; consent (F7): an aggressive scene at the climax marks the receiver non-consensual
+    If OMetadata.HasSceneTag(asSceneID, "aggressive")
+        StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryContext." + cummed.GetFormID(), 2)
+        StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + cummed.GetFormID(), 0.0)
+    EndIf
+    ; F5: the player's FHU cum effects (FHU's SexLab path: modMod(30) + the fhu.playerInflated callback)
+    String cb = ""
+    If cummed == Game.GetPlayer() && srq.sr_CumEffectsEnabled && srq.sr_CumEffectsEnabled.GetValueInt() > 0
+        If srq.dialogue
+            srq.dialogue.modMod(30)
+        EndIf
+        StorageUtil.SetFormValue(None, "SNBaka.FHU.PendCummer", cummer)
+        StorageUtil.SetIntValue(None, "SNBaka.FHU.PendPool", iPool)
+        cb = "DeD_FHUPlayerInflated"
+    EndIf
+    Debug.Trace("[SNBaka] OStim climax: lane engaged for " + cummed.GetDisplayName() + " by " + cummer.GetDisplayName() + " (scene " + asSceneID + ", pool " + iPool + ", amount " + amt + ")")
+    Int iThread = srq.QueueActor(cummed, True, iPool, amt, 3.0, cb)
+    If iThread < 0
+        Debug.Trace("[SNBaka] OStim climax: inflation slots full, skipping " + cummed.GetDisplayName())
+    Else
+        StorageUtil.SetFloatValue(None, "SNBaka.FHU.OStimFills", StorageUtil.GetFloatValue(None, "SNBaka.FHU.OStimFills", 0.0) + 1.0)
+        _RecordInjector(cummed, cummer, iPool)    ; F4
+    EndIf
     srq.InflateQueued()
     PollLevels(akHost)
+EndFunction
+
+; F4: who filled whom (FHU's FHUSexlabEnd writes these for SexLab scenes only). Vaginal -> sr.inflater.injector,
+; anal -> sr.inflater.analinjector (FHU's own lists, newest last, 4 kept like FHU); oral -> DeD's own list.
+Function _RecordInjector(Actor akCummed, Actor akCummer, Int aiPool) Global
+    If Math.LogicalAnd(aiPool, 1)
+        _PushInjector(akCummed, "sr.inflater.injector", akCummer)
+    EndIf
+    If Math.LogicalAnd(aiPool, 2)
+        _PushInjector(akCummed, "sr.inflater.analinjector", akCummer)
+    EndIf
+    If Math.LogicalAnd(aiPool, 4)
+        _PushInjector(akCummed, "SNBaka.FHU.OralInjector", akCummer)
+    EndIf
+EndFunction
+
+Function _PushInjector(Actor akCummed, String asKey, Actor akCummer) Global
+    StorageUtil.FormListRemove(akCummed, asKey, akCummer, True)
+    StorageUtil.FormListAdd(akCummed, asKey, akCummer, False)
+    While StorageUtil.FormListCount(akCummed, asKey) > 4
+        StorageUtil.FormListRemoveAt(akCummed, asKey, 0)
+    EndWhile
+EndFunction
+
+; The newest recorded source of akActor's load (vaginal, then anal, then oral); None when none.
+Actor Function _Injector(Actor akActor) Global
+    Int n = StorageUtil.FormListCount(akActor, "sr.inflater.injector")
+    If n > 0
+        Return StorageUtil.FormListGet(akActor, "sr.inflater.injector", n - 1) as Actor
+    EndIf
+    n = StorageUtil.FormListCount(akActor, "sr.inflater.analinjector")
+    If n > 0
+        Return StorageUtil.FormListGet(akActor, "sr.inflater.analinjector", n - 1) as Actor
+    EndIf
+    n = StorageUtil.FormListCount(akActor, "SNBaka.FHU.OralInjector")
+    If n > 0
+        Return StorageUtil.FormListGet(akActor, "SNBaka.FHU.OralInjector", n - 1) as Actor
+    EndIf
+    Return None
+EndFunction
+
+; Schlong: OStim's in-scene OStimSchlongifiedFaction (OStim.esp 0x000E9C, "supports both SoS and TNG") or HasSchlong.
+Bool Function _HasSchlong(Actor a) Global
+    If !a
+        Return False
+    EndIf
+    Faction sf = Game.GetFormFromFile(0x000E9C, "OStim.esp") as Faction
+    If sf && a.IsInFaction(sf)
+        Return True
+    EndIf
+    Return OActorUtil.HasSchlong(a)
+EndFunction
+
+; Pull-out guard: the external climax action the cummer performs in this scene, or "".
+String Function _ExternalClimax(String asSceneID, Int aiIndex) Global
+    If OMetadata.FindActionForActor(asSceneID, aiIndex, "cumonvulva") != -1
+        Return "cumonvulva"
+    ElseIf OMetadata.FindActionForActor(asSceneID, aiIndex, "cumonbutt") != -1
+        Return "cumonbutt"
+    ElseIf OMetadata.FindActionForActor(asSceneID, aiIndex, "cumonchest") != -1
+        Return "cumonchest"
+    ElseIf OMetadata.FindActionForActor(asSceneID, aiIndex, "facial") != -1
+        Return "facial"
+    EndIf
+    Return ""
+EndFunction
+
+; F7: OStim thread start -- capture each actor's arousal tier (pre-scene, the REV-149 rule) and consent (the OStim
+; "aggressive" scene tag: schlong-less actors in it are non-consensual). The actor list is kept for the thread end.
+Function HandleOStimThreadStart(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Global
+    If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
+        Return
+    EndIf
+    Actor[] acts = OThread.GetActors(aiThreadID)
+    If !acts || acts.Length == 0
+        Return
+    EndIf
+    Bool aggr = OMetadata.HasSceneTag(OThread.GetScene(aiThreadID), "aggressive")
+    String k = "SNBaka.FHU.OThread." + aiThreadID
+    StorageUtil.FormListClear(None, k)
+    Int i = 0
+    While i < acts.Length
+        Actor a = acts[i]
+        If a
+            StorageUtil.FormListAdd(None, k, a, False)
+            Int ctx = 1
+            If aggr && !_HasSchlong(a)
+                ctx = 2
+            EndIf
+            StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryTier." + a.GetFormID(), akHost._DaemonArousalTier(a))
+            StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryContext." + a.GetFormID(), ctx)
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), 0.0)
+        EndIf
+        i += 1
+    EndWhile
+    Debug.Trace("[SNBaka] FHU OStim entry-capture: thread " + aiThreadID + ", " + acts.Length + " actors, aggressive=" + aggr + " (S365 leg 3)")
+EndFunction
+
+; Thread end: FHU's own scene-end oral-overflow resolution (FHUSexlabEnd's last step) + the context keeps 60 s.
+Function HandleOStimThreadEnd(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Global
+    String k = "SNBaka.FHU.OThread." + aiThreadID
+    Int n = StorageUtil.FormListCount(None, k)
+    If n <= 0
+        Return
+    EndIf
+    sr_inflateQuest srq = None
+    If Installed()
+        srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
+    EndIf
+    Float now = Utility.GetCurrentRealTime()
+    Int i = 0
+    While i < n
+        Actor a = StorageUtil.FormListGet(None, k, i) as Actor
+        If a
+            If srq && StorageUtil.GetFloatValue(a, "sr.inflater.oraloverflow", 0.0) > 0.0
+                srq.HandleOralOverflow(a)
+                Debug.Trace("[SNBaka] FHU OStim thread end: oral overflow resolved for " + a.GetDisplayName() + " (S365 leg 3)")
+            EndIf
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), now)
+        EndIf
+        i += 1
+    EndWhile
+    StorageUtil.FormListClear(None, k)
+EndFunction
+
+; F5: FHU's inflation thread sends the callback (Form actor, Float startVag, Float startAn, Float startOral) when the
+; player's fill finishes -- FHU's PlayerInflationDone, for the OStim source.
+Function HandleFHUPlayerInflated(SkyrimNet_BakaIntegration akHost, Form akActor, Float afVag, Float afAn, Float afOr) Global
+    If (akActor as Actor) != Game.GetPlayer()
+        Return
+    EndIf
+    Actor src = StorageUtil.GetFormValue(None, "SNBaka.FHU.PendCummer", None) as Actor
+    Int pool = StorageUtil.GetIntValue(None, "SNBaka.FHU.PendPool", 0)
+    StorageUtil.UnsetFormValue(None, "SNBaka.FHU.PendCummer")
+    StorageUtil.UnsetIntValue(None, "SNBaka.FHU.PendPool")
+    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
+    If !src || !srq || pool == 0
+        Return
+    EndIf
+    If srq.ActorTypeNPC && src.HasKeyword(srq.ActorTypeNPC)
+        srq.ApplyCumEffect(src.GetLeveledActorBase().GetRace(), pool, afVag, afAn, afOr)
+    Else
+        Int idx = srq.GetCreatureRaceint(src)
+        If idx >= 0 && srq.sr_CreatureRaceList
+            srq.ApplyCreatureCumEffect(srq.sr_CreatureRaceList.GetAt(idx) as Race, pool, afVag, afAn, afOr)
+        EndIf
+    EndIf
+    Debug.Trace("[SNBaka] FHU OStim: player cum effects applied for source " + src.GetDisplayName() + " pool " + pool + " (S365 leg 3)")
+EndFunction
+
+; F8 / spec 7.4 + 7.5: the felt sensation per orifice (1 vaginal, 2 anal, 3 oral) x size (1 small .. 4 extreme).
+; Sensation only -- never how to feel about it. Register DRAFT (entry 100), penned in testing.
+String Function _Sensation(Int aiOrifice, Int aiSize) Global
+    If aiOrifice == 3
+        If aiSize == 1
+            Return "the warm cum sliding down their throat into their belly"
+        ElseIf aiSize == 2
+            Return "their stomach turning heavy with swallowed cum"
+        ElseIf aiSize == 3
+            Return "their belly bulging with swallowed cum, the taste thick in their throat"
+        EndIf
+        Return "sick, their belly bulging with cum, barely able to keep it down"
+    ElseIf aiOrifice == 2
+        If aiSize == 1
+            Return "a warm fullness settling deep in their bowels"
+        ElseIf aiSize == 2
+            Return "their bowels packed heavy with cum"
+        ElseIf aiSize == 3
+            Return "their belly bloated with the cum packed into their bowels"
+        EndIf
+        Return "their bowels cramping, painfully packed with cum"
+    EndIf
+    If aiSize == 1
+        Return "warmth spreading deep in their womb"
+    ElseIf aiSize == 2
+        Return "their womb swelling heavy and full with cum"
+    ElseIf aiSize == 3
+        Return "their womb stretched full, the belly rounding with cum"
+    EndIf
+    Return "their womb stretched taut and aching, painfully overfull with cum"
+EndFunction
+
+; The size of this fill: % of the pool's max (oral: FHU's oral max) against the panel thresholds; past max = extreme.
+Int Function _FillSize(Int aiOrifice, Float afFill, Float afCurOrifice, Float afCurAmount) Global
+    Float m = _FHUMaxInflation()
+    Float cur = afCurAmount    ; vaginal + anal share FHU's main pool
+    If aiOrifice == 3
+        m = _FHUOralMax()
+        cur = afCurOrifice
+    EndIf
+    If cur > m
+        Return 4
+    EndIf
+    Float pct = afFill / m * 100.0
+    If pct > StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeLarge", 50.0)
+        Return 3
+    ElseIf pct > StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeMid", 25.0)
+        Return 2
+    EndIf
+    Return 1
+EndFunction
+
+Float Function _FHUOralMax() Global
+    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
+    If srq && srq.config && srq.config.OralmaxInflation > 0.0
+        Return srq.config.OralmaxInflation
+    EndIf
+    Return 2.0
+EndFunction
+
+; Entry context / tier are valid while the scene runs and for 60 s after it ends (the inflate cue lands up to a
+; poll after the climax -- the old scene-end clear raced it and lost the context).
+Bool Function _EntryValid(String asId) Global
+    Float endRT = StorageUtil.GetFloatValue(None, "SNBaka.FHU.EntryEndRT." + asId, 0.0)
+    If endRT <= 0.0
+        Return True
+    EndIf
+    Float d = Utility.GetCurrentRealTime() - endRT
+    Return d >= 0.0 && d < 60.0
+EndFunction
+
+; F10: a save-stable FHU clock (play seconds, keys DeD.FHUClock / DeD.FHUClockRT). The 10 s poll is the only writer;
+; the seed pass (arm / load) rebases. Readers (decorators) are read-only.
+Float Function _FHUClock() Global
+    Float now = Utility.GetCurrentRealTime()
+    Float lastRT = StorageUtil.GetFloatValue(None, "DeD.FHUClockRT", -1.0)
+    Float base = StorageUtil.GetFloatValue(None, "DeD.FHUClock", 0.0)
+    If lastRT >= 0.0 && now > lastRT
+        Return base + (now - lastRT)
+    EndIf
+    Return base
+EndFunction
+
+Function _AdvanceFHUClock(Bool abRebase) Global
+    If !abRebase
+        StorageUtil.SetFloatValue(None, "DeD.FHUClock", _FHUClock())
+    EndIf
+    StorageUtil.SetFloatValue(None, "DeD.FHUClockRT", Utility.GetCurrentRealTime())
+EndFunction
+
+; F12: a DD plug holds an inflated orifice shut -- one cue per episode (register DRAFT, entry 100).
+Function _CheckPlugged(Actor akActor, Float afCur, Float afCurV, Float afCurA) Global
+    String kF = "SNBaka.FHU.PlugCued." + akActor.GetFormID()
+    If afCur < _AmbNoticeFloor()
+        StorageUtil.UnsetIntValue(None, kF)
+        Return
+    EndIf
+    If StorageUtil.GetIntValue(None, kF, 0) == 1
+        Return
+    EndIf
+    Keyword kv = Keyword.GetKeyword("zad_DeviousPlugVaginal")
+    Keyword ka = Keyword.GetKeyword("zad_DeviousPlugAnal")
+    String where = ""
+    If kv && afCurV > 0.001 && akActor.WornHasKeyword(kv)
+        where = "womb"
+    ElseIf ka && afCurA > 0.001 && akActor.WornHasKeyword(ka)
+        where = "bowels"
+    EndIf
+    If where == ""
+        Return
+    EndIf
+    StorageUtil.SetIntValue(None, kF, 1)
+    String desc = _Line("plug." + where, akActor.GetDisplayName())    ; S367: editable
+    If desc == ""
+        Return
+    EndIf
+    Debug.Trace("[SNBaka] FHU plugged: " + akActor.GetDisplayName() + " (" + where + ") -> sdb_fhu_plugged (S365 leg 3)")
+    _Emit("sdb_fhu_plugged", desc, akActor, None)
 EndFunction
 ;   SNBaka.FHU.OStimActorFills.<formid>  per-actor fill count (cum receiver)
 ;   SNBaka.FHU.OStimGuardNoted           double-fire guard session sentinel
@@ -956,7 +1249,7 @@ String Function GetDedInflation(Actor akActor) Global
     If fHeavy < fNotice
         fHeavy = fNotice
     EndIf
-    Float now = Utility.GetCurrentRealTime()
+    Float now = _FHUClock()    ; S365 leg 3 (F10): save-stable
     If akActor
         Float amt = _Fullness(akActor)
         If amt >= fNotice
@@ -1096,6 +1389,9 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
         DeDService.PanelPush("fhu", _PanelSettingsJson())
         Return
     EndIf
+    If asTab != ""
+        StorageUtil.SetStringValue(p, "SNBaka.FHU.P.Tab", asTab)    ; S367: the Reactions tabs
+    EndIf
     If asKind == "act" && StringUtil.Find(asPick, "who:") == 0
         Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
         If fhq
@@ -1103,6 +1399,164 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
         EndIf
     EndIf
     DeDService.PanelPush("fhu", _PanelMainJson(akTarget))
+EndFunction
+
+; ------------------------------------------------------------------
+; S367 - editable reaction lines (the Reactions tabs). Player text from SNBakaUI.ModText("fhu", key) (saved by the
+; Baka DLL bridge, Data/SKSE/Plugins/DeD/ModuleTexts.json), else the default below. {name} = the character's name;
+; a line of just "-" is left out. Defaults are drafts (register entry 100).
+; ------------------------------------------------------------------
+String Function _OrificeKey(Int aiOrifice) Global
+    If aiOrifice == 2
+        Return "anal"
+    ElseIf aiOrifice == 3
+        Return "oral"
+    EndIf
+    Return "vag"
+EndFunction
+
+String Function _DefaultLine(String asKey) Global
+    If asKey == "fact.ar3"
+        Return "Their arousal is running high."
+    ElseIf asKey == "fact.ar2"
+        Return "Their arousal is moderate."
+    ElseIf asKey == "fact.ar1"
+        Return "Their arousal is low."
+    ElseIf asKey == "fact.nocon"
+        Return "It was not their choice."
+    ElseIf asKey == "fact.con"
+        Return "It was consensual."
+    ElseIf asKey == "plug.womb"
+        Return "{name}'s plug keeps the cum sealed inside their womb; the pressure has nowhere to go."
+    ElseIf asKey == "plug.bowels"
+        Return "{name}'s plug keeps the cum sealed inside their bowels; the pressure has nowhere to go."
+    EndIf
+    Int dot = StringUtil.Find(asKey, ".")
+    If dot > 0
+        String o = StringUtil.Substring(asKey, 0, dot)
+        Int sz = StringUtil.Substring(asKey, dot + 1) as Int
+        Int oi = 1
+        If o == "anal"
+            oi = 2
+        ElseIf o == "oral"
+            oi = 3
+        EndIf
+        If sz >= 1 && sz <= 4
+            Return "{name} feels " + _Sensation(oi, sz) + "."
+        EndIf
+    EndIf
+    Return ""
+EndFunction
+
+String Function _RawLine(String asKey) Global
+    String v = SNBakaUI.ModText("fhu", asKey)
+    If v != ""
+        Return v
+    EndIf
+    Return _DefaultLine(asKey)
+EndFunction
+
+; The resolved line with {name} filled in; "" when the player set it to "-".
+String Function _Line(String asKey, String asName) Global
+    String v = _RawLine(asKey)
+    If v == "-"
+        Return ""
+    EndIf
+    Int at = StringUtil.Find(v, "{name}")
+    Int guard = 0
+    While at >= 0 && guard < 8
+        v = StringUtil.Substring(v, 0, at) + asName + StringUtil.Substring(v, at + 6)
+        at = StringUtil.Find(v, "{name}")
+        guard += 1
+    EndWhile
+    Return v
+EndFunction
+
+String Function _Join(String a, String b) Global
+    If a == ""
+        Return b
+    ElseIf b == ""
+        Return a
+    EndIf
+    Return a + " " + b
+EndFunction
+
+; One edit row per key (+ a Default tile when edited). Edit rows render above the tiles in the panel.
+String Function _EditRow(String asKey, String asLabel) Global
+    String cust = SNBakaUI.ModText("fhu", asKey)
+    String lbl = asLabel
+    String val = _DefaultLine(asKey)
+    If cust != ""
+        lbl = asLabel + " - edited"
+        val = cust
+    EndIf
+    Return "{\"id\":" + _PQ("text|" + asKey) + ",\"input\":true,\"label\":" + _PQ(lbl) + ",\"value\":" + _PQ(val) + ",\"placeholder\":" + _PQ(_DefaultLine(asKey)) + ",\"button\":\"Save\",\"stay\":true}"
+EndFunction
+
+String Function _ResetTile(String asKey, String asLabel) Global
+    If SNBakaUI.ModText("fhu", asKey) == ""
+        Return ""
+    EndIf
+    Return ",{\"id\":" + _PQ("textreset|" + asKey) + ",\"label\":" + _PQ("Default: " + asLabel) + ",\"stay\":true}"
+EndFunction
+
+String Function _ReactionItems(String asTab) Global
+    String rows = ""
+    String tiles = ""
+    If asTab == "other"
+        String[] k = New String[7]
+        String[] l = New String[7]
+        k[0] = "fact.ar3"
+        l[0] = "Arousal high"
+        k[1] = "fact.ar2"
+        l[1] = "Arousal moderate"
+        k[2] = "fact.ar1"
+        l[2] = "Arousal low"
+        k[3] = "fact.nocon"
+        l[3] = "Not their choice"
+        k[4] = "fact.con"
+        l[4] = "Consensual"
+        k[5] = "plug.womb"
+        l[5] = "Plugged (womb)"
+        k[6] = "plug.bowels"
+        l[6] = "Plugged (bowels)"
+        Int i = 0
+        While i < k.Length
+            If rows != ""
+                rows += ","
+            EndIf
+            rows += _EditRow(k[i], l[i])
+            tiles += _ResetTile(k[i], l[i])
+            i += 1
+        EndWhile
+        Return rows + tiles + ",{\"id\":\"textresetall|fact.\",\"label\":\"Reset the facts\",\"stay\":true},{\"id\":\"textresetall|plug.\",\"label\":\"Reset the plug lines\",\"stay\":true}"
+    EndIf
+    String o = "vag"
+    String ol = "vaginal"
+    If asTab == "anal"
+        o = "anal"
+        ol = "anal"
+    ElseIf asTab == "oral"
+        o = "oral"
+        ol = "oral"
+    EndIf
+    Int mid = StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeMid", 25.0) as Int
+    Int lg = StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeLarge", 50.0) as Int
+    String[] lab = New String[4]
+    lab[0] = "Small fill (up to " + mid + "%)"
+    lab[1] = "Medium fill (" + mid + "-" + lg + "%)"
+    lab[2] = "Large fill (over " + lg + "%)"
+    lab[3] = "Extreme (past full)"
+    Int s2 = 1
+    While s2 <= 4
+        If rows != ""
+            rows += ","
+        EndIf
+        rows += _EditRow(o + "." + s2, lab[s2 - 1])
+        tiles += _ResetTile(o + "." + s2, lab[s2 - 1])
+        s2 += 1
+    EndWhile
+    Return rows + tiles + ",{\"id\":" + _PQ("textresetall|" + o + ".") + ",\"label\":" + _PQ("Reset all " + ol) + ",\"stay\":true}"
 EndFunction
 
 String Function _Pct(Float afAmount) Global
@@ -1150,7 +1604,16 @@ String Function _PanelMainJson(Actor akTarget) Global
             i += 1
         EndWhile
     EndIf
-    String out = "{\"module\":\"fhu\",\"section\":\"main\",\"tab\":\"status\",\"layout\":\"list\",\"tabs\":[{\"id\":\"status\",\"label\":\"Inflated nearby\"}]"
+    ; S367: the Reactions tabs (Vaginal / Anal / Oral / Other lines) -- editable lines, saved by the Baka DLL bridge.
+    String tab = StorageUtil.GetStringValue(p, "SNBaka.FHU.P.Tab", "status")
+    String tabs = "[{\"id\":\"status\",\"label\":\"Nearby\"},{\"id\":\"vag\",\"label\":\"Vaginal\"},{\"id\":\"anal\",\"label\":\"Anal\"},{\"id\":\"oral\",\"label\":\"Oral\"},{\"id\":\"other\",\"label\":\"Other\"}]"
+    If tab == "vag" || tab == "anal" || tab == "oral" || tab == "other"
+        String rout = "{\"module\":\"fhu\",\"section\":\"main\",\"tab\":" + _PQ(tab) + ",\"layout\":\"list\",\"tabs\":" + tabs
+        rout += ",\"header\":{\"eyebrow\":\"Fill Her Up - reactions\",\"name\":\"What they feel\",\"status\":\"Whole sentences. {name} becomes the character's name; a line of just - is left out.\"}"
+        rout += ",\"items\":[" + _ReactionItems(tab) + "]"
+        Return rout + "}"
+    EndIf
+    String out = "{\"module\":\"fhu\",\"section\":\"main\",\"tab\":\"status\",\"layout\":\"list\",\"tabs\":" + tabs
     out += ",\"header\":{\"eyebrow\":\"Fill Her Up\",\"name\":" + _PQ(name) + ",\"chips\":[" + chips + "]}"
     out += ",\"items\":[" + items + "]"
     If items == ""
@@ -1170,6 +1633,9 @@ String Function _PanelSettingsJson() Global
     out += ",{\"key\":\"ambnarr\",\"type\":\"toggle\",\"label\":\"Ambient Narration\",\"value\":" + _PB(h.bFHUAmbientNarration) + "}"
     out += ",{\"key\":\"notice\",\"type\":\"slider\",\"label\":\"Noticeable Band\",\"value\":" + h.iFHUAmbientNoticeBand + ",\"min\":5,\"max\":95,\"step\":5,\"unit\":\"%\"}"
     out += ",{\"key\":\"heavy\",\"type\":\"slider\",\"label\":\"Heavy Band\",\"value\":" + h.iFHUAmbientHeavyBand + ",\"min\":10,\"max\":100,\"step\":5,\"unit\":\"%\"}"
+    out += ",{\"key\":\"ostimdrive\",\"type\":\"toggle\",\"label\":\"DeD Drives FHU From OStim\",\"desc\":\"OStim climaxes fill FHU through DeD (turn off if another bridge already does it)\",\"value\":" + _PB(StorageUtil.GetIntValue(None, "SNBaka.FHU.OStimDrive", 1) == 1) + "}"
+    out += ",{\"key\":\"sizemid\",\"type\":\"slider\",\"label\":\"Medium Fill From\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeMid", 25.0) as Int) + ",\"min\":5,\"max\":90,\"step\":5,\"unit\":\"%\"}"
+    out += ",{\"key\":\"sizelarge\",\"type\":\"slider\",\"label\":\"Large Fill From\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeLarge", 50.0) as Int) + ",\"min\":10,\"max\":100,\"step\":5,\"unit\":\"%\"}"
     out += ",{\"key\":\"cadence\",\"type\":\"slider\",\"label\":\"Ambient Cue Interval\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 60.0) as Int) + ",\"min\":15,\"max\":240,\"step\":5,\"unit\":\"s\"}"
     out += "]}]}"
     Return out
@@ -1193,6 +1659,12 @@ Function _PanelSetting(String asKey, String asValue) Global
             h.iFHUAmbientHeavyBand = asValue as Int
         ElseIf asKey == "cadence"
             StorageUtil.SetFloatValue(None, "SNBaka.FHUAmbientCadence", asValue as Float)
+        ElseIf asKey == "ostimdrive"
+            StorageUtil.SetIntValue(None, "SNBaka.FHU.OStimDrive", (asValue == "true") as Int)
+        ElseIf asKey == "sizemid"
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.SizeMid", asValue as Float)
+        ElseIf asKey == "sizelarge"
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.SizeLarge", asValue as Float)
         Else
             ok = False
         EndIf
@@ -1203,4 +1675,15 @@ Function _PanelSetting(String asKey, String asValue) Global
     EndIf
     Debug.Trace("[SNBaka][FHU][PANEL] setting " + asKey + " = " + asValue + " ok=" + ok)
     DeDService.PanelSettingResult("fhu", "{\"key\":" + _PQ(asKey) + ",\"value\":" + val + ",\"ok\":" + _PB(ok) + "}")
+EndFunction
+
+; S367: every SkyrimNet cue of this module goes through here. The self-test's quiet mode (DeD.Test.Quiet) captures it
+; ("type|text" in DeD.Test.Emitted) instead of sending it, so a test run never reaches the AI.
+Function _Emit(String asType, String asDesc, Actor akA, Actor akB) Global
+    If StorageUtil.GetIntValue(None, "DeD.Test.Quiet", 0) == 1
+        StorageUtil.StringListAdd(None, "DeD.Test.Emitted", asType + "|" + asDesc, True)
+        Debug.Trace("[DeD.Test] captured " + asType + ": " + asDesc)
+        Return
+    EndIf
+    SkyrimNetApi.RegisterEvent(asType, asDesc, akA, akB)
 EndFunction

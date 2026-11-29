@@ -549,6 +549,88 @@ namespace
     }
 }
 
+// S367: editable module texts (the FHU Reactions tab; any Papyrus-only panel module). One file across saves:
+// Data/SKSE/Plugins/DeD/ModuleTexts.json  { "version": 1, "modules": { "<module>": { "<key>": "<text>" } } }.
+// The panel bridge saves edits here directly in C++ (never through Papyrus - the S326 precedent); Papyrus reads them
+// with SNBakaUI.ModText and falls back to its own default when "" comes back.
+namespace
+{
+    constexpr const char* kModTextFile = "Data/SKSE/Plugins/DeD/ModuleTexts.json";
+    nlohmann::json        g_modText;
+    bool                  g_modTextLoaded = false;
+    std::mutex            g_modTextMx;
+
+    void LoadModTextUnsafe()
+    {
+        if (g_modTextLoaded) return;
+        g_modTextLoaded = true;
+        std::ifstream in(kModTextFile, std::ios::binary);
+        if (in) {
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            g_modText = nlohmann::json::parse(text, nullptr, false, true);
+        }
+        if (!g_modText.is_object()) g_modText = nlohmann::json::object();
+        if (!g_modText.contains("modules") || !g_modText["modules"].is_object()) g_modText["modules"] = nlohmann::json::object();
+        g_modText["version"] = 1;
+    }
+    bool SaveModTextUnsafe()
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(kModTextFile).parent_path(), ec);
+        std::ofstream out(kModTextFile, std::ios::binary | std::ios::trunc);
+        if (!out) { SKSE::log::error("[SNBaka] module texts: cannot write {}.", kModTextFile); return false; }
+        out << g_modText.dump(2);
+        return true;
+    }
+    std::string CleanModText(std::string s)
+    {
+        for (auto& c : s) {
+            if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+            else if (static_cast<unsigned char>(c) > 126) c = '?';   // runtime strings are ASCII only (rule 6)
+        }
+        s = Trim(s);
+        if (s.size() > 400) s.resize(400);
+        return s;
+    }
+    std::string ModText(RE::StaticFunctionTag*, RE::BSFixedString a_module, RE::BSFixedString a_key)
+    {
+        std::lock_guard lk(g_modTextMx);
+        LoadModTextUnsafe();
+        const auto& mods = g_modText["modules"];
+        const auto m = mods.find(Lower(a_module.c_str()));
+        if (m == mods.end() || !m->is_object()) return {};
+        const auto v = m->find(Lower(a_key.c_str()));
+        if (v == m->end() || !v->is_string()) return {};
+        return v->get<std::string>();
+    }
+}
+
+bool ModuleTextSet(const std::string& a_module, const std::string& a_key, const std::string& a_text)
+{
+    const std::string text = CleanModText(a_text);
+    std::lock_guard lk(g_modTextMx);
+    LoadModTextUnsafe();
+    auto& m = g_modText["modules"][Lower(a_module)];
+    if (!m.is_object()) m = nlohmann::json::object();
+    if (text.empty()) m.erase(Lower(a_key)); else m[Lower(a_key)] = text;
+    SKSE::log::info("[SNBaka] module text {}.{}: {}", a_module, a_key, text.empty() ? "cleared" : text);
+    return SaveModTextUnsafe();
+}
+
+bool ModuleTextResetPrefix(const std::string& a_module, const std::string& a_prefix)
+{
+    std::lock_guard lk(g_modTextMx);
+    LoadModTextUnsafe();
+    auto& m = g_modText["modules"][Lower(a_module)];
+    if (!m.is_object()) return true;
+    const std::string pre = Lower(a_prefix);
+    std::vector<std::string> gone;
+    for (auto it = m.begin(); it != m.end(); ++it) if (it.key().rfind(pre, 0) == 0) gone.push_back(it.key());
+    for (const auto& k : gone) m.erase(k);
+    SKSE::log::info("[SNBaka] module texts {}: {} key(s) under '{}' back to default.", a_module, gone.size(), a_prefix);
+    return SaveModTextUnsafe();
+}
+
 // S326: the panel bridge saves edited descriptions directly (SlaveTatsPanel.cpp).
 bool SlaveTatsSetCustomDescription(const std::string& a_section, const std::string& a_name, const std::string& a_text)
 {
@@ -575,4 +657,5 @@ void PapyrusFunctions::RegisterSlaveTatsNatives(RE::BSScript::IVirtualMachine* v
     vm->RegisterFunction("STAutoDescribeQueue", "SNBakaUI", STAutoDescribeQueue);
     vm->RegisterFunction("STAutoDescribeNext",  "SNBakaUI", STAutoDescribeNext);
     vm->RegisterFunction("STAutoDescribeDone",  "SNBakaUI", STAutoDescribeDone);
+    vm->RegisterFunction("ModText",             "SNBakaUI", ModText);   // S367
 }

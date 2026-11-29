@@ -8,7 +8,7 @@ Delectatio et Dominium
 **Bedroom drama for SkyrimNet.**
 *NPCs who flirt, grab, fight, pose, mark, rob and spare you — because the AI decided they would.*
 
-`83 AI actions` · `63 narration triggers` · `SexLab and OStim` · `SkyrimNet 0.25+` · `Magelight UI 1.9+`
+`83 AI actions` · `67 narration triggers` · `SexLab and OStim` · `SkyrimNet 0.25+` · `Magelight UI 1.9+`
 
 > ⚠️ **Adult content (18+).** DeD adds sexual, non-consensual and violent roleplay themes. Read the
 > [disclaimer](#disclaimer) before installing.
@@ -19,15 +19,25 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Downed** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-061) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-062) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.1
+What's new in 0.6.2
 -------------------
+
+**0.6.2 "Who Did This?"**
+- **Crawl and look around while you're down:** hold Forward to drag yourself along; the mouse turns the camera.
+- **Quicker winners with more to say:** robbery is part of their turn, quiet winners gloat, and the tattoos and makeup
+  they force on you go where you'll see them.
+- **Companions in the thick of it:** winners pick your downed companions more often, companions rarely break free of a
+  struggle (your setting), and they may deal with the enemies you beat.
+- **The Defeats page:** the DeD menu remembers your last 20 defeats: who beat you, and what they did to you.
+- **Someone else joins in:** a third party fighting the winners can take over, or rescue you.
+- **The DeD menu opens faster,** and always opens.
 
 **0.6.1 "Staying Down"**
 - **Down means down:** you, your companions and your enemies stay in the downed pose for the whole encounter.

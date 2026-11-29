@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.6.2 — Who Did This?
+
+- **While downed.** The crawl works (DeD drives the vanilla bleedout locomotion from your input, with wall and ground
+  checks). The camera turns from the first frame of a down; third person while down, the first-person graph and
+  controls restored after defeats and respawns. A re-down right after a get-up waits for the get-up (no stand-fall
+  loop); a re-pose loop is capped and holds the actor in place.
+- **The encounter.** A robbery is folded into the robber's own turn; a turn ends 6 s after Baka reports the outcome
+  done; a quiet turn gets one gloat line (new trigger `ded_downed_gloat`, switch "speak.gloat"). Encounter tattoos and
+  makeup prefer the face and body, and the line names the design. "Companions as targets" (default 30%) sets the least
+  share of the target roll for downed companions; a target already taken is weighted down. "Companions win a struggle"
+  (default 15%) sets a downed non-player victim's chance to break free of a winner's grapple (Baka's general NPC escape
+  chance is unchanged elsewhere).
+- **Defeat ownership.** A defeat's kind is decided once: a party defeat (a lethal blow, a surrender), a Baka down (no
+  fight going on: no encounter, Baka's options; a hostile's blow upgrades it) or another mod's down. The encounter holds
+  its roster: a stand-up DeD did not make puts the party back down. Brawls (the brawl quest, or unarmed and not hostile)
+  are left to the game.
+- **Enemies.** Actors that attack through their aggression without faction hostility (slaver-mod bandits) count as
+  enemies: in the fight check, the Baka-down upgrade and a third party's takeover.
+- **Third parties.** Someone fighting the winners interrupts the encounter: the winners break off, the party stays
+  down for the hold time. Hostile newcomers who win take over as the winners; friendly ones rescue the party (up, hurt).
+  A robber who dies in the interruption gives the goods back.
+- **Companions.** The encounter waits while a companion still fights (to 6000 units); at a down the enemies on that
+  person are handed to a companion still up. A downed companion's own potion is refused; one you give heals visibly
+  and 30% health gets them up. After a won fight, "Companions act on beaten enemies" (one decision per companion) may
+  have them act on and loot downed enemies.
+- **The defeat history.** The DeD menu's DeD Downed section has a "Defeats" tab: the last 20 defeats (kept in the save):
+  when, where, who beat you, who went down with you, each thing done (robbery with the gold and items, threats, strip,
+  tattoo / makeup with the design and area, execute, sell, enslave, the struggle, the scene, the walk-away) and how it
+  ended.
+- **The Downed test.** DeD's MCM "Run Downed test": 17 automatic steps (about three minutes, quiet), the result in a
+  message box and `SKSE/DeDDowned_Test.txt`.
+- **The DeD menu.** The target pick skips disabled, deleted and unloaded actors; a target the power can't use opens
+  your own menu instead of nothing; the power's open path checks each fact once (faster with a target); the SexLab
+  scene check caches its faction. The menu no longer stays on "Gathering..." after Magelight reloads the hidden page.
+  Pets and follower creatures never block the power.
+- **Fixes.** Panic Reset also clears DeD Downed's holds and restraints. A Baka interaction's reply no longer releases
+  a DeD encounter's captive. A potion equipped on a bleeding-out actor now applies.
+
 ## v0.6.1 — Staying Down
 
 - **DeD Downed hardening.** The downed stay in the bleedout pose for the whole encounter (the engine's own bleedout

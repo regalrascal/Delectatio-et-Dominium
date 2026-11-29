@@ -97,8 +97,10 @@ static RE::Actor* CrosshairActor() {
     auto* pick = RE::CrosshairPickData::GetSingleton();
     if (!pick) return nullptr;
     const std::size_t idx = REL::Module::IsVR() ? static_cast<std::size_t>(RE::VR_DEVICE::kHeadset) : 0;
-    if (auto ref = pick->targetActor[idx].get()) { if (auto* a = skyrim_cast<RE::Actor*>(ref.get())) return a; }
-    if (auto ref = pick->target[idx].get()) { if (auto* a = skyrim_cast<RE::Actor*>(ref.get())) return a; }
+    // S378: a disabled, deleted or unloaded actor (still in the cell) is never a target
+    const auto usable = [](RE::Actor* a) { return a && !a->IsDisabled() && !a->IsDeleted() && a->Is3DLoaded(); };
+    if (auto ref = pick->targetActor[idx].get()) { if (auto* a = skyrim_cast<RE::Actor*>(ref.get()); usable(a)) return a; }
+    if (auto ref = pick->target[idx].get()) { if (auto* a = skyrim_cast<RE::Actor*>(ref.get()); usable(a)) return a; }
     return nullptr;
 }
 

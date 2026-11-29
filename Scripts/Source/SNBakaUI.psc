@@ -121,6 +121,9 @@ String Function STPackItemsJson(String asStyle, String[] akOff, String[] akStyle
 String Function STDescription(String asSection, String asName) Global Native
 String Function STCustomDescription(String asSection, String asName) Global Native
 Bool Function STSetDescription(String asSection, String asName, String asText) Global Native
+; S367: editable module texts (Data/SKSE/Plugins/DeD/ModuleTexts.json) - the player's text for a module key, or ""
+; (the caller falls back to its default). Saved by the panel bridge in C++ ("text|<key>" edit rows).
+String Function ModText(String asModule, String asKey) Global Native
 ; S327: True while a design has no custom description and was not skipped; STSkipDescription = never ask again.
 Bool Function STNeedsDescription(String asSection, String asName) Global Native
 Bool Function STSkipDescription(String asSection, String asName) Global Native

@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_SellToSlavery
 name: SellToSlavery
 description: |
   The captor decides the defeated character is worth more sold than kept — and hauls them off to a
@@ -14,7 +15,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: SellToSlavery_Execute
+executionFunctionName: DownedAct_SellToSlavery
 
 parameterMapping:
   - type: speaker
@@ -28,6 +29,13 @@ enabled: true
 defaultPriority: 7
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

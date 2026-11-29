@@ -23,6 +23,21 @@ namespace DeD
 		constexpr float kInteractRadius = 150.0f;   // same fallback range as the Baka DLL's pick (REV-61 tuning)
 		constexpr int   kGenericMax     = 10;       // rules at or below this priority give way to the last place (3.3)
 
+		// S378 (user: the menu was slow - four DeD power casts opened nothing): the pick chose a bandit the Downed test had
+		// disabled (still in the cell, no 3D: Baka read its distance as 3.4e38 and refused). A disabled, deleted or
+		// unloaded actor is never a target.
+		bool Usable(RE::Actor* a)
+		{
+			if (!a) return false;
+			if (!a->IsDisabled() && !a->IsDeleted() && a->Is3DLoaded()) return true;
+			static std::uint32_t s_lastSkip = 0;   // once per actor in a row (the nearest scan sees it on every open)
+			if (s_lastSkip != a->GetFormID()) {
+				s_lastSkip = a->GetFormID();
+				SKSE::log::info("[DeDService][PANEL] PICK skips {:08X}: disabled, deleted or not loaded (S378).", a->GetFormID());
+			}
+			return false;
+		}
+
 		RE::Actor* CrosshairActor()
 		{
 			auto* pick = RE::CrosshairPickData::GetSingleton();
@@ -30,10 +45,10 @@ namespace DeD
 			// VR fills a per-device array: read the headset slot. Flat uses index 0.
 			const std::size_t idx = REL::Module::IsVR() ? static_cast<std::size_t>(RE::VR_DEVICE::kHeadset) : 0;
 			if (auto ref = pick->targetActor[idx].get()) {
-				if (auto* a = skyrim_cast<RE::Actor*>(ref.get())) return a;
+				if (auto* a = skyrim_cast<RE::Actor*>(ref.get()); Usable(a)) return a;
 			}
 			if (auto ref = pick->target[idx].get()) {
-				if (auto* a = skyrim_cast<RE::Actor*>(ref.get())) return a;
+				if (auto* a = skyrim_cast<RE::Actor*>(ref.get()); Usable(a)) return a;
 			}
 			return nullptr;
 		}
@@ -49,7 +64,9 @@ namespace DeD
 			float      bestSq = a_radius * a_radius;
 			cell->ForEachReferenceInRange(origin, a_radius, [&](RE::TESObjectREFR* refr) -> RE::BSContainer::ForEachResult {
 				auto* a = skyrim_cast<RE::Actor*>(refr);
-				if (!a || a->IsPlayerRef() || (a->IsDead() && !a->IsBleedingOut())) return RE::BSContainer::ForEachResult::kContinue;
+				if (!Usable(a) || a->IsPlayerRef() || (a->IsDead() && !a->IsBleedingOut())) return RE::BSContainer::ForEachResult::kContinue;   // S378 Usable
+				// S369 Y6: a follower / pet creature is never the fallback pick (a dog at your heels blocked the menu)
+				if (a->IsPlayerTeammate() && !a->HasKeywordString("ActorTypeNPC")) return RE::BSContainer::ForEachResult::kContinue;
 				const auto  p  = a->GetPosition();
 				const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
 				const float sq = dx * dx + dy * dy + dz * dz;
@@ -60,6 +77,38 @@ namespace DeD
 		}
 
 		std::string Hex(std::uint32_t a_id) { return fmt::format("0x{:08X}", a_id); }
+
+		// S369 W2 (user: the header target is a dropdown of the people nearby, with the player one click away): the
+		// living, loaded actors within about 30 m, nearest first, at most 12 (the current target always included).
+		constexpr float       kPickRadius = 2048.0f;
+		constexpr std::size_t kPickMax    = 12;
+
+		std::vector<RE::Actor*> NearbyActors(RE::Actor* a_target)
+		{
+			std::vector<std::pair<float, RE::Actor*>> v;
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* pl     = RE::ProcessLists::GetSingleton();
+			if (!player || !pl) return {};
+			const auto origin = player->GetPosition();
+			for (auto& h : pl->highActorHandles) {
+				auto  ptr = h.get();
+				auto* a   = ptr.get();
+				if (!a || a->IsPlayerRef() || a->IsDisabled() || !a->Is3DLoaded() || (a->IsDead() && !a->IsBleedingOut())) continue;
+				const float d = a->GetPosition().GetDistance(origin);
+				if (d > kPickRadius && a != a_target) continue;
+				v.emplace_back(a == a_target ? -1.0f : d, a);   // the target sorts first, so the cap never drops it
+			}
+			std::sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+			if (v.size() > kPickMax) v.resize(kPickMax);
+			std::vector<RE::Actor*> out;
+			for (const auto& [d, a] : v) out.push_back(a);
+			if (a_target && out.size() > 1) {   // back in distance order, the target where it belongs
+				std::sort(out.begin(), out.end(), [&](RE::Actor* x, RE::Actor* y) {
+					return x->GetPosition().GetDistance(origin) < y->GetPosition().GetDistance(origin);
+				});
+			}
+			return out;
+		}
 
 		// PanelFlags + the flags DeDService reads natively.
 		std::vector<std::string> FlagsFor(RE::Actor* a_actor)
@@ -176,7 +225,8 @@ namespace DeD
 
 	const std::vector<std::string>& PanelHost::Listeners()
 	{
-		static const std::vector<std::string> l{ "ded_req", "ded_act", "ded_set", "ded_close", "ded_view" };
+		static const std::vector<std::string> l{ "ded_req", "ded_act", "ded_set", "ded_close", "ded_view", "ded_retarget",   // S369 W2
+			"ded_ready" };   // S373 Z3
 		return l;
 	}
 
@@ -304,10 +354,21 @@ namespace DeD
 		const auto cFlags = FlagsFor(a_caster);
 		json ctx;
 		ctx["v"]      = 1;
+		{
+			std::lock_guard lk(m_mx);
+			ctx["session"] = ++m_session;   // S373 Z2: a context sent again carries the same number
+		}
 		ctx["route"]  = { { "module", a_module }, { "tab", a_tab }, { "mode", a_mode }, { "pause", a_pause }, { "why", a_why } };
 		ctx["target"] = ActorJson(a_target, tFlags);
 		ctx["caster"] = ActorJson(a_caster, cFlags);
 		ctx["isVR"]   = REL::Module::IsVR();
+		{   // S369 W2: the header's target picker
+			json nearby = json::array();
+			for (auto* a : NearbyActors(a_target)) nearby.push_back(ActorJson(a, FlagsFor(a)));
+			ctx["nearby"] = nearby;
+			auto* player  = RE::PlayerCharacter::GetSingleton();
+			ctx["player"] = ActorJson(player, FlagsFor(player));
+		}
 		json installed = json::array(), absent = json::array();
 		for (const auto& m : mods) {
 			if (m.hasPanel) installed.push_back(ModuleJson(m));
@@ -321,7 +382,9 @@ namespace DeD
 			if (m_open) SKSE::log::info("[DeDService][PANEL] re-open while open -- the page takes the new context.");
 			m_module = a_module; m_tab = a_tab; m_mode = a_mode;
 			m_target = a_target ? a_target->GetFormID() : 0;
+			m_pause  = a_pause;
 			m_visited.clear();
+			m_ctxJson = ctx.dump();
 		}
 		if (!UIHost::GetSingleton().OpenPanelView(a_pause, ctx.dump())) {
 			SKSE::log::warn("[DeDService][PANEL] open: {} -> UI mode not granted (another menu holds the cursor) -- nothing opened.", a_why);
@@ -337,6 +400,22 @@ namespace DeD
 			a_why, a_target ? fmt::format("{} {}", a_target->GetDisplayFullName(), Hex(a_target->GetFormID())) : "none",
 			Join(tFlags), Join(cFlags));
 		return true;
+	}
+
+	// S373 Z2 / Z3: the page lost (or never got) this opening's context - send it again. The page keeps its state
+	// when the session number is the one it already shows, and asks for its section if it has nothing yet.
+	void PanelHost::ResendContext(const char* a_why)
+	{
+		std::string   ctx;
+		std::uint32_t session = 0;
+		{
+			std::lock_guard lk(m_mx);
+			if (!m_open || m_ctxJson.empty()) return;
+			ctx     = m_ctxJson;
+			session = m_session;
+		}
+		SKSE::log::info("[DeDService][PANEL] context sent again ({}) -- session {} (S373 Z2).", a_why, session);
+		UIHost::GetSingleton().Interop(kModule, kView, "dedOpen", ctx);
 	}
 
 	bool PanelHost::IsOpen() const
@@ -466,6 +545,11 @@ namespace DeD
 			Preview::GetSingleton().OnPage(a_payload);
 			return;
 		}
+		if (a_listener == "ded_ready") {   // S373 Z3: the page's listeners are up (a fresh load or a reload)
+			SKSE::log::info("[DeDService][PANEL] page ready (its listeners are up); panel open {} (S373 Z3).", IsOpen());
+			ResendContext("the page says it is ready");
+			return;
+		}
 		bool ok = false;
 		const auto p = ParseObject(a_payload, ok);
 		if (!ok && a_listener != "ded_close") {
@@ -474,6 +558,10 @@ namespace DeD
 		}
 		if (a_listener == "ded_close") {
 			EndSession("page", std::string{}, true, json{ { "reason", "page" } }.dump());
+			return;
+		}
+		if (a_listener == "ded_retarget") {   // S369 W2: the menu on someone else, or on the player ("" = no target)
+			Retarget(p.value("formId", std::string{}), p.value("module", std::string{}), p.value("tab", std::string{}));
 			return;
 		}
 		const auto module = p.value("module", std::string{});
@@ -504,6 +592,44 @@ namespace DeD
 			EndSession("action", module, true, json{ { "reason", "other_module_action" } }.dump());
 		}
 		Dispatch(module, kind, a_payload);
+	}
+
+	// S369 W2: re-open the panel on the picked actor in the module and tab the player is on. Every module visited this
+	// opening hears "closed" (reason "retarget") first, so a module that captured the old target (GS Poses' session,
+	// Baka's menu mode, a SlaveTats queue) lets it go; the live preview closes too. Runs on the game thread.
+	void PanelHost::Retarget(const std::string& a_formId, const std::string& a_module, const std::string& a_tab)
+	{
+		SKSE::GetTaskInterface()->AddTask([this, a_formId, a_module, a_tab]() {
+			RE::Actor* target = nullptr;
+			if (!a_formId.empty()) {
+				const auto id = static_cast<RE::FormID>(std::strtoul(a_formId.c_str(), nullptr, 16));
+				target = id ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+				if (!target || target->IsDisabled() || !target->Is3DLoaded() || (target->IsDead() && !target->IsBleedingOut())) {
+					SKSE::log::warn("[DeDService][PANEL] RETARGET refused -- {} is gone, dead or not loaded (S369 W2).", a_formId);
+					return;
+				}
+			}
+			std::string module;
+			std::set<std::string> visited;
+			bool pause = true;
+			{
+				std::lock_guard lk(m_mx);
+				if (!m_open) {
+					SKSE::log::info("[DeDService][PANEL] RETARGET ignored -- the panel is closed (S369 W2).");
+					return;
+				}
+				module  = ModuleRegistry::GetSingleton().IsInstalled(a_module) ? a_module : m_module;
+				visited = m_visited;
+				pause   = m_pause;
+			}
+			Preview::GetSingleton().CloseAll("retarget");
+			const auto reason = json{ { "reason", "retarget" } }.dump();
+			for (const auto& m : visited) Dispatch(m, "closed", reason);
+			SKSE::log::info("[DeDService][PANEL] RETARGET -> {} in {}/{} ({} module(s) told) (S369 W2).",
+				target ? fmt::format("{} {}", target->GetDisplayFullName(), Hex(target->GetFormID())) : std::string("the player (no target)"),
+				module, a_tab, visited.size());
+			Show(module, a_tab, target ? "interact" : "notarget", pause, "retarget (the header picker)", RE::PlayerCharacter::GetSingleton(), target);
+		});
 	}
 
 	void PanelHost::OnClosed(int a_reason)

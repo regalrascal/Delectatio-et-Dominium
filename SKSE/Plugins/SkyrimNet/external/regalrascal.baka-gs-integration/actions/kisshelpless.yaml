@@ -1,9 +1,10 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_KissHelpless
 name: KissHelpless
 description: |
   Force a kiss on a DOWNED, helpless victim while they lie defeated on the ground — a coercive, dominating act on a beaten target who cannot push them away. Valid even while combat is live.
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: ForcedKiss_Execute
+executionFunctionName: DownedAct_KissHelpless
 
 parameterMapping:
   - type: speaker
@@ -17,6 +18,13 @@ enabled: true
 defaultPriority: 2
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

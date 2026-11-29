@@ -1,9 +1,10 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_PinHelpless
 name: PinHelpless
 description: |
   Pin and physically restrain a DOWNED victim — grab, hold, and manhandle a defeated target into submission while they lie helpless on the ground. Use to subdue or assert control over a beaten enemy. Valid while combat is still nominally live.
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: PinHelpless_Execute
+executionFunctionName: DownedAct_PinHelpless
 
 parameterMapping:
   - type: speaker
@@ -17,6 +18,13 @@ enabled: true
 defaultPriority: 3
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

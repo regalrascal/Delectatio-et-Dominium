@@ -1,0 +1,41 @@
+{# DeD Downed (S374, spec 27.6): what one companion does to an enemy left beaten on the ground once the fight is won.
+   Context from DeDDowned.dll: companionId (FormID), targets (list of {key, id, name}), location (text), offer (an
+   outcome key -> true when the user allows it and its module is installed). Read by question id and option key:
+   target -> a targets[].key; action -> an offered key (all probabilities kept, DeDDowned.dll weights them by the
+   user's levels and rolls). LLM-facing; DRAFT at the user's pen (register 104). ASCII. #}
+{% set companion = formid_to_uuid(companionId) %}
+
+[ state companion ]
+    ### {{ decnpc(companion).name }}
+    {{ render_character_profile("short_inline", companion) }}
+[ end state ]
+
+[ state beaten ]
+    {{ decnpc(companion).name }}'s side has just won a fight{% if location != "" %} at {{ location }}{% endif %}. These enemies lie beaten and helpless on the ground nearby:
+    {% for t in targets %}
+    - {{ t.key }}: {{ t.name }}: {{ render_character_profile("short_inline", formid_to_uuid(t.id)) }}
+    {% endfor %}
+[ end state ]
+
+{% if targets|length > 1 %}
+[ question target choice ]
+    Which of the beaten enemies in `beaten` does {{ decnpc(companion).name }} turn to? Judge from `companion`: who they resent, want or have business with.
+    [ criteria ]
+    {% for t in targets %}{{ t.key }}: {{ t.name }}
+    {% endfor %}
+    [ end criteria ]
+[ end question ]
+{% endif %}
+
+[ question action choice ]
+    What does {{ decnpc(companion).name }} do to that beaten enemy now, true to their character in `companion`?
+    [ criteria ]
+    {% if offer.sex %}sex: takes them sexually while they are helpless
+    {% endif %}{% if offer.harass %}harass: handles them roughly, gropes and mocks them
+    {% endif %}{% if offer.tie %}tie: binds them and leaves them tied
+    {% endif %}{% if offer.strip %}strip: strips them of their clothes and armour
+    {% endif %}{% if offer.rob %}rob: goes through their pockets and hands the loot to their own side
+    {% endif %}{% if offer.execute %}execute: kills them where they lie
+    {% endif %}leave: leaves them where they lie
+    [ end criteria ]
+[ end question ]

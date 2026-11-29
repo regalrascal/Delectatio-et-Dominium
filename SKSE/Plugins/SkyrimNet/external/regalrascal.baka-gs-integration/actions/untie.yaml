@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_Untie
 name: Untie
 description: |
   Cut a TIED prisoner's bindings loose. Use when a character decides the prisoner has been bound
@@ -12,7 +13,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: Untie_Execute
+executionFunctionName: DownedAct_Untie
 
 parameterMapping:
   - type: speaker
@@ -25,3 +26,11 @@ parameterMapping:
 enabled: true
 defaultPriority: 5
 customCategory: SNBaka_Downed
+eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true

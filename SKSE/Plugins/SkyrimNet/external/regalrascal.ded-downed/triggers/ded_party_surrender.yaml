@@ -17,3 +17,4 @@ enabled: true
 probability: 1
 cooldownSeconds: 30
 priority: 8
+interrupt: false

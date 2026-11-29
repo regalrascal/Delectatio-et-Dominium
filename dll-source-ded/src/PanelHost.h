@@ -52,6 +52,8 @@ namespace DeD
 		void OnPage(const std::string& a_listener, const std::string& a_payload);
 		// From UIHost: the panel left UI mode without us closing it (Escape, toggle key, refusal).
 		void OnClosed(int a_reason);
+		// S373 Z2 / Z3: the open panel's context again (the page reloaded, or it says it is ready). Game thread.
+		void ResendContext(const char* a_why);
 
 		static constexpr const char* kModule = "ded";
 		static constexpr const char* kView   = "panel";
@@ -75,12 +77,16 @@ namespace DeD
 		// except a_except that the panel closed.
 		void DispatchToMcm(const std::string& a_module, const std::string& a_kind, const std::string& a_key, const std::string& a_value);
 		void EndSession(const char* a_why, const std::string& a_except, bool a_hide, const std::string& a_reasonJson);
+		void Retarget(const std::string& a_formId, const std::string& a_module, const std::string& a_tab);   // S369 W2
 
 		mutable std::recursive_mutex   m_mx;
 		std::map<std::string, Handler> m_handlers;
 		bool                           m_open = false;
 		std::string                    m_module, m_tab, m_mode;   // the section showing now
 		std::uint32_t                  m_target = 0;              // target FormID of this opening (0 = none)
+		bool                           m_pause = true;            // S369 W2: this opening's pause flag (kept on a retarget)
+		std::string                    m_ctxJson;                 // S373 Z2: this opening's context, as sent
+		std::uint32_t                  m_session = 0;             // S373 Z2: opening number (the page skips a repeat)
 		std::set<std::string>          m_visited;                 // modules whose section was shown this opening
 		std::map<std::string, Place>   m_last;                    // "target" / "notarget" -> last place (D-P1, 3.3)
 	};

@@ -292,8 +292,29 @@ namespace DeD
 	{
 		return DeD::Downed::GetSingleton().DownActor(Id(v), Id(g), "api:" + a_reason);
 	}
-	static bool DeD_RecoverActor(RE::StaticFunctionTag*, RE::Actor* a, bool full) { return DeD::Downed::GetSingleton().Recover(Id(a), full); }
-	static bool DeD_ReleaseActor(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().Release(Id(a)); }
+	// S374 AA1 (test of [S369b]: Baka's Release stood the defeated player up mid-encounter): while a party defeat holds
+	// the actor (roster "party"), no script may stand them up; DeDDowned.dll ends the encounter itself (C API), Panic Reset
+	// always works (PanicRelease).
+	static bool LockRefuses(RE::Actor* a, const char* a_fn)
+	{
+		if (!a || !DeD::Downed::GetSingleton().EncounterHolds(a->GetFormID())) return false;
+		SKSE::log::info("[DeDService][DOWNED] HOLD-LOCK refused {}({}) from Papyrus - a party defeat holds them (AA1).", a_fn,
+			a->GetDisplayFullName());
+		return true;
+	}
+	static bool DeD_RecoverActor(RE::StaticFunctionTag*, RE::Actor* a, bool full)
+	{
+		if (LockRefuses(a, "RecoverActor")) return false;
+		return DeD::Downed::GetSingleton().Recover(Id(a), full);
+	}
+	static bool DeD_ReleaseActor(RE::StaticFunctionTag*, RE::Actor* a)
+	{
+		if (LockRefuses(a, "ReleaseActor")) return false;
+		return DeD::Downed::GetSingleton().Release(Id(a));
+	}
+	static std::string DeD_GetDownKind(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetDownKind(Id(a)) : std::string{}; }   // S374
+	static std::string DeD_GetEncounterRole(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetEncounterRole(Id(a)) : std::string{}; }   // S374
+	static bool DeD_PanicRelease(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().PanicRelease(Id(a)); }   // S369 Y5
 	static void DeD_ScenePacifyBegin(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyBegin(Id(a)); }
 	static void DeD_ScenePacifyEnd(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyEnd(Id(a)); }
 	static void DeD_SetRestrained(RE::StaticFunctionTag*, RE::Actor* a, bool on, std::string src) { if (a) DeD::Downed::GetSingleton().SetRestrained(Id(a), on, src); }
@@ -421,6 +442,9 @@ namespace DeD
 		a_vm->RegisterFunction("DownActor", kScriptName, DeD_DownActor);
 		a_vm->RegisterFunction("RecoverActor", kScriptName, DeD_RecoverActor);
 		a_vm->RegisterFunction("ReleaseActor", kScriptName, DeD_ReleaseActor);
+		a_vm->RegisterFunction("PanicRelease", kScriptName, DeD_PanicRelease);   // S369 Y5
+		a_vm->RegisterFunction("GetDownKind", kScriptName, DeD_GetDownKind);           // S374
+		a_vm->RegisterFunction("GetEncounterRole", kScriptName, DeD_GetEncounterRole); // S374
 		a_vm->RegisterFunction("ScenePacifyBegin", kScriptName, DeD_ScenePacifyBegin);
 		a_vm->RegisterFunction("ScenePacifyEnd", kScriptName, DeD_ScenePacifyEnd);
 		a_vm->RegisterFunction("SetRestrained", kScriptName, DeD_SetRestrained);
@@ -442,7 +466,7 @@ namespace DeD
 		a_vm->RegisterFunction("AllowDownedTalk", kScriptName, DeD_AllowDownedTalk);
 		a_vm->RegisterFunction("RestrainFor", kScriptName, DeD_RestrainFor);
 		a_vm->RegisterFunction("ResetDowned", kScriptName, DeD_ResetDowned);
-		SKSE::log::info("[DeDService] Papyrus functions registered (62).");
+		SKSE::log::info("[DeDService] Papyrus functions registered (65).");
 		return true;
 	}
 }

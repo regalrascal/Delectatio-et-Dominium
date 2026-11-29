@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_EnslaveFollower
 name: EnslaveFollower
 description: |
   An NPC drags the player's DEFEATED FOLLOWER away into slavery (Follower Slavery Mod). Use when a
@@ -17,7 +18,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: EnslaveFollower_Execute
+executionFunctionName: DownedAct_EnslaveFollower
 
 parameterMapping:
   - type: speaker
@@ -30,3 +31,11 @@ parameterMapping:
 enabled: true
 defaultPriority: 6
 customCategory: SNBaka_Downed
+eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true

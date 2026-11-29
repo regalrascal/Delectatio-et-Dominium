@@ -12,6 +12,8 @@
 #include <nlohmann/json.hpp>
 
 bool SlaveTatsSetCustomDescription(const std::string& a_section, const std::string& a_name, const std::string& a_text);   // SlaveTatsNative.cpp
+bool ModuleTextSet(const std::string& a_module, const std::string& a_key, const std::string& a_text);                     // SlaveTatsNative.cpp (S367)
+bool ModuleTextResetPrefix(const std::string& a_module, const std::string& a_prefix);                                     // SlaveTatsNative.cpp (S367)
 
 namespace
 {
@@ -111,6 +113,20 @@ void DeDPanelClient::OnSTPanel(const char* moduleId, const char* kind, const cha
             std::string text;
             if (!parsed.is_discarded() && parsed.contains("data") && parsed["data"].is_object()) text = parsed["data"].value("text", std::string{});
             SlaveTatsSetCustomDescription(pick.substr(5, a - 5), pick.substr(a + 1), text);
+        }
+    }
+    // S367: editable module texts for every bridged module (the FHU Reactions tab): saved here in C++, then the
+    // module re-pushes. "text|<key>" + data.text, "textreset|<key>", "textresetall|<prefix>".
+    if (moduleId && k == "act") {
+        if (pick.rfind("text|", 0) == 0) {
+            const auto parsed = nlohmann::json::parse(j, nullptr, false);
+            std::string text;
+            if (!parsed.is_discarded() && parsed.contains("data") && parsed["data"].is_object()) text = parsed["data"].value("text", std::string{});
+            ModuleTextSet(moduleId, pick.substr(5), text);
+        } else if (pick.rfind("textreset|", 0) == 0) {
+            ModuleTextSet(moduleId, pick.substr(10), std::string{});
+        } else if (pick.rfind("textresetall|", 0) == 0) {
+            ModuleTextResetPrefix(moduleId, pick.substr(13));
         }
     }
     auto* target = targetFormID ? RE::TESForm::LookupByID<RE::Actor>(targetFormID) : nullptr;

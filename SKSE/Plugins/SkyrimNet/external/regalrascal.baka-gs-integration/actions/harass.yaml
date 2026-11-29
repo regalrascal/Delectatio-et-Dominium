@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_Harass
 ﻿name: Harass
 description: |
   Note: this is a SEXUAL act — an invasive, groping body-search of a helpless person, dressed up as an
@@ -33,7 +34,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: Investigate_Execute
+executionFunctionName: DownedAct_Harass
 
 parameterMapping:
   - type: speaker
@@ -47,6 +48,13 @@ enabled: true
 defaultPriority: 1
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

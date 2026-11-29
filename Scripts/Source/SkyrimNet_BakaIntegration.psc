@@ -863,6 +863,79 @@ Bool Function IsEligible(Actor akA1, Actor akA2, Bool abAllowMidCombat = False)
     Return True
 EndFunction
 
+; S378 (user: the menu was slow to open): IsEligible's gates for the DeD power's menu open, each fact read once.
+; Only Interact_ShowMenu(abFromPower) calls it, after PowerPressed refused a caster / target mid-scene and a
+; creature target and Interact_ShowMenu routed a downed target and checked the locks: the scene, the target's
+; creature test and the target's downed test are not asked again, the player caster skips the child / dead tests
+; (never true while casting), the late re-checks are left to the actions (each _Execute runs IsEligible).
+Bool Function _MenuOpenEligible(Actor akCaster, Actor akTarget)
+    If !bEnabled
+        Debug.Trace("[SNBaka] menu open gate: blocked - master switch off -- S378")
+        Return False
+    EndIf
+    If !akCaster || !akTarget
+        Return False
+    EndIf
+    Bool casterIsPlayer = akCaster == PlayerRef
+    If akTarget.IsChild() || (!casterIsPlayer && akCaster.IsChild())   ; REV-146a child boundary, first
+        Debug.Trace("[SNBaka] child-boundary REFUSE [menu open]: engine-marked child - no module action (REV-146a) -- S378")
+        Return False
+    EndIf
+    If akTarget.IsDead() || (!casterIsPlayer && akCaster.IsDead())
+        Debug.Trace("[SNBaka] menu open gate: blocked - actor dead -- S378")
+        Return False
+    EndIf
+    If _IsDownedAny(akCaster)
+        Debug.Trace("[SNBaka] menu open gate: blocked - the caster is downed -- S378")
+        Return False
+    EndIf
+    If _IsCreatureActor(akCaster)   ; a transformed player (werewolf, vampire lord): no human actions
+        Debug.Trace("[SNBaka] menu open gate: blocked - the caster has a creature skeleton -- S378")
+        Return False
+    EndIf
+    If _IsScenePending(akCaster) || _IsScenePending(akTarget)
+        Debug.Trace("[SNBaka] menu open gate: blocked - scene latch held -- S378")
+        Return False
+    EndIf
+    Float maxDist = fMaxInteractionDistance
+    If !casterIsPlayer
+        maxDist = fNPCInteractionDistance
+    ElseIf fApproachWalkCeiling > maxDist
+        maxDist = fApproachWalkCeiling
+    EndIf
+    If maxDist > 0.0
+        Float dist = akCaster.GetDistance(akTarget)
+        If dist > maxDist
+            Debug.Trace("[SNBaka] menu open gate: blocked - distance " + dist + " > " + maxDist + " -- S378")
+            Return False
+        EndIf
+    EndIf
+    If akCaster.IsInCombat()   ; the target is not downed here (Interact_ShowMenu routed that already)
+        Debug.Trace("[SNBaka] menu open gate: blocked - the caster is in combat, the target not downed -- S378")
+        Return False
+    EndIf
+    If !_PlayerTargetAdmitted(akCaster, akTarget, "menu open")
+        Return False
+    EndIf
+    If !casterIsPlayer && !_TargetSexAllowed(akTarget)
+        Debug.Trace("[SNBaka] menu open gate: blocked - target sex not allowed by content filter -- S378")
+        Return False
+    EndIf
+    If _bCooldownActive && casterIsPlayer
+        Debug.Trace("[SNBaka] menu open gate: blocked - player action cooldown active -- S378")
+        Return False
+    EndIf
+    If !casterIsPlayer
+        Float now = Utility.GetCurrentGameTime()
+        If now - StorageUtil.GetFloatValue(akCaster, "SNBaka.LastActionTime", 0.0) < (fNPCCooldown / 86400.0) \
+                || now - _fLastNPCActionTime < (fNPCGlobalCooldown / 86400.0)
+            Debug.Trace("[SNBaka] menu open gate: blocked - NPC cooldown -- S378")
+            Return False
+        EndIf
+    EndIf
+    Return True
+EndFunction
+
 ; ---------------------------------------------------------------------------------------------
 ; Sex lookup that works on LEVELED actors.
 ;
@@ -4055,6 +4128,7 @@ EndFunction
 ; stays optional (no master).  This is membership in an active OStim thread — NOT OStimExcitementFaction
 ; (that's arousal, lingers outside scenes, and was never assigned since OStim isn't a master).
 Faction _ostimFac
+Faction _slAnimFac   ; S378 (menu speed): the SexLab bridge's animating faction, resolved once (was 4 engine calls per check)
 Faction Function _OStimSceneFaction()
     If !_ostimFac
         _ostimFac = Game.GetFormFromFile(0x000ECA, "OStim.esp") as Faction
@@ -4071,8 +4145,12 @@ Bool Function IsInSexAnimation(Actor akActor)
         Return True
     EndIf
     ; Fallback: neither faction assigned in CK — get SexLab's animating faction via the bridge.
-    Faction slf = SkyrimNet_BakaSL.AnimFaction()
-    If slf && akActor.GetFactionRank(slf) >= 0
+    ; S378 (menu speed): resolved once and kept (SexLab's faction is a fixed form); skipped when it is the
+    ; property's faction, already read above. Absent SexLab: looked up again each time, as before.
+    If !_slAnimFac
+        _slAnimFac = SkyrimNet_BakaSL.AnimFaction()
+    EndIf
+    If _slAnimFac && _slAnimFac != SexLabAnimatingFaction && akActor.GetFactionRank(_slAnimFac) >= 0
         Return True
     EndIf
     Return False
@@ -6103,6 +6181,17 @@ Function _ProtectNearbyAllies(Actor akCenter, Actor akAggressor, Bool abHold, Bo
     EndIf
 EndFunction
 
+; S378: the victim's chance to break free in an NPC-vs-NPC roll - a DeD Downed encounter struggle sets its own on the
+; victim (SNBaka.DDEscapeChance, DeD Downed's struggle.npcwin); everything else keeps the general chance
+Float Function _EscapeChanceFor(Actor akVictim, Float afDefault)
+    If akVictim && StorageUtil.HasFloatValue(akVictim, "SNBaka.DDEscapeChance")
+        Float c = StorageUtil.GetFloatValue(akVictim, "SNBaka.DDEscapeChance", afDefault)
+        Debug.Trace("[SNBaka] struggle roll: " + akVictim.GetDisplayName() + " at " + c + "% (DeD Downed, was " + afDefault + "%) -- S378")
+        Return c
+    EndIf
+    Return afDefault
+EndFunction
+
 Function PlayPairedSequence(Actor akA1, Actor akA2, \
         Float xLocal, Float yLocal, Float rotOffset, \
         String[] animsA1, String[] animsA2, Float stageTimer, \
@@ -6244,7 +6333,7 @@ Function PlayPairedSequence(Actor akA1, Actor akA2, \
             ; player-involved cases rely on the QTE; if MakeGame failed, play all stages
             ; with no forced outcome (interaction just ends cleanly).
             Bool npcEscaped = bResistable && !aborted && !a1IsPlayer && !a2IsPlayer \
-                && (Utility.RandomFloat(0.0, 99.9) < fResistDifficulty)
+                && (Utility.RandomFloat(0.0, 99.9) < _EscapeChanceFor(akA2, fResistDifficulty))   ; S378
             Int stagesPlay = animsA1.Length
             If npcEscaped && animsA1.Length > 1
                 stagesPlay = animsA1.Length / 2 + 1  ; roughly first half before break-free
@@ -6313,7 +6402,7 @@ Function PlayPairedSequence(Actor akA1, Actor akA2, \
             ; attacker's victory pose. Play the shared middle stages (everything before the
             ; deciding stage) at fNPCStageTime each, then show the deciding stage:
             ;   attacker win -> last-minus-one (victor),   victim win -> last (break-free).
-            Bool npcEscaped = (Utility.RandomFloat(0.0, 99.9) < fNPCEscapeChance)
+            Bool npcEscaped = (Utility.RandomFloat(0.0, 99.9) < _EscapeChanceFor(akA2, fNPCEscapeChance))   ; S378
             Int lastIdx = animsA1.Length - 1
             Int penult  = lastIdx - 1
             If penult < 0
@@ -9687,19 +9776,36 @@ Function PowerPressed(Actor akCaster, Actor akTarget)
         Debug.Trace("[SNBaka][PANEL] PowerPressed -> refused, target is locked by someone else")
         Return
     EndIf
-    If akTarget && TryCreatureEscalateFromPower(akTarget)
-        Debug.Trace("[SNBaka][PANEL] PowerPressed -> creature escalation")
-        Return
-    EndIf
     If !akTarget
         Debug.Trace("[SNBaka][PANEL] PowerPressed -> no-target panel")
         Interact_NoTargetPanel(akCaster)
         Return
     EndIf
-    Interact_ShowMenu(akTarget, akCaster)
+    ; S378 (user: the menu was slow to open): each engine call here waits for a frame, and the open path asked the
+    ; same questions up to four times (about 50 calls, 1.2 s). The target's creature facts are read once: only a
+    ; creature (a creature key, or no ActorTypeNPC keyword) is offered creature escalation.
+    String tKey = _CreatureAnimKey(akTarget)
+    If !_kwActorTypeNPC
+        _kwActorTypeNPC = Game.GetFormFromFile(0x00013794, "Skyrim.esm") as Keyword
+    EndIf
+    Bool tCreature = tKey != "" || (_kwActorTypeNPC && !akTarget.HasKeyword(_kwActorTypeNPC))
+    If tCreature && TryCreatureEscalateFromPower(akTarget)
+        Debug.Trace("[SNBaka][PANEL] PowerPressed -> creature escalation")
+        Return
+    EndIf
+    If tCreature   ; S369 Y6: a creature the power does not escalate -> your own menu
+        Debug.Trace("[SNBaka][PANEL] PowerPressed -> no-target panel (creature target " + tName + ") -- S369 Y6")
+        Interact_NoTargetPanel(akCaster)
+        Return
+    EndIf
+    Interact_ShowMenu(akTarget, akCaster, True)
 EndFunction
 
-Function Interact_ShowMenu(Actor akTarget, Actor akCaster)
+; S378: abFromPower = PowerPressed already refused a caster / target mid-scene and a creature target; the open then
+; runs the lean gate (_MenuOpenEligible: every IsEligible gate, each fact read once, no late re-checks - every
+; action's _Execute runs the full IsEligible itself), and a refused target opens the no-target panel instead of
+; nothing.
+Function Interact_ShowMenu(Actor akTarget, Actor akCaster, Bool abFromPower = False)
     If !akTarget || !akCaster
         _Log("[SNBaka] interact menu: blocked — null target/caster")
         Return
@@ -9749,7 +9855,7 @@ Function Interact_ShowMenu(Actor akTarget, Actor akCaster)
     ; sex-scene, locks, cooldown) happens inside whichever *_Execute function the menu dispatches to,
     ; same as it always does.
     If akTarget.IsHostileToActor(akCaster) && akTarget.IsInCombat() \
-            && !_IsCreatureActor(akTarget) && _CreatureAnimKey(akTarget) == ""
+            && (abFromPower || (!_IsCreatureActor(akTarget) && _CreatureAnimKey(akTarget) == ""))
         _Log("[SNBaka] interact menu: " + akTarget.GetDisplayName() + " hostile+in-combat — routing to grapple menu")
         _pendingCaster = akCaster
         _pendingTarget = akTarget
@@ -9758,7 +9864,13 @@ Function Interact_ShowMenu(Actor akTarget, Actor akCaster)
         Return
     EndIf
 
-    If !IsEligible(akCaster, akTarget)
+    If abFromPower
+        If !_MenuOpenEligible(akCaster, akTarget)
+            Debug.Trace("[SNBaka][PANEL] interact menu: target refused (gate logged above; target=" + akTarget.GetDisplayName() + ") - the no-target panel instead -- S378")
+            Interact_NoTargetPanel(akCaster)
+            Return
+        EndIf
+    ElseIf !IsEligible(akCaster, akTarget)
         _Log("[SNBaka] interact menu: blocked — IsEligible refused (gate logged above; target=" + akTarget.GetDisplayName() + ")")
         Return
     EndIf
@@ -10091,8 +10203,140 @@ EndFunction
 ; is the single reliable recovery path; everything that frees a downed actor should funnel here.
 ; abFullRescue=False (Stand Back only) skips Acheron's own dramatic RescueActor call -- see
 ; _ClearAcheronHold. Every other caller keeps the default (True), unchanged.
+; ===== S374 (DeD Downed spec 27): who owns a down =====
+; A DeD party defeat (the player or a companion beaten in a fight) is decided by DeD Downed's own encounter, in ONE
+; decision round. Its actors (victors, the held party, a third party) get no downed actions from SkyrimNet (the
+; eligibility rule below hides the group), and SkyrimNet's downed actions refuse a target in a party defeat. Enemy downs,
+; Baka downs and every menu / other category are untouched: the entries below are used ONLY by the downed group's
+; YAMLs; menus and internal callers keep calling the executors directly.
+String Function GetDeDEncounterRole(Actor akActor) Global
+    If !akActor
+        Return ""
+    EndIf
+    Return DeDService.GetEncounterRole(akActor)
+EndFunction
+
+Int Function GetDeDEncounterMember(Actor akActor) Global
+    If akActor && DeDService.GetEncounterRole(akActor) != ""
+        Return 1
+    EndIf
+    Return 0
+EndFunction
+
+Bool Function _DownedActRefused(String asAct, Actor akInitiator, Actor akTarget)
+    If akTarget && DeDService.GetDownKind(akTarget) == "party"
+        Debug.Trace("[SNBaka] " + asAct + " refused: " + akTarget.GetDisplayName() + " is in a party defeat - DeD decides -- S374 (27)")
+        Return True
+    EndIf
+    If akInitiator && DeDService.GetEncounterRole(akInitiator) != ""
+        Debug.Trace("[SNBaka] " + asAct + " refused: " + akInitiator.GetDisplayName() + " is on a DeD party defeat's roster -- S374 (27)")
+        Return True
+    EndIf
+    Return False
+EndFunction
+
+Function DownedAct_Capture(Actor akCaptor, Actor akVictim)
+    If !_DownedActRefused("Capture", akCaptor, akVictim)
+        Capture_Execute(akCaptor, akVictim)
+    EndIf
+EndFunction
+
+Function DownedAct_CapturedInspect(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("CapturedInspect", akInitiator, akTarget)
+        CapturedInspect_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_ChokeHelpless(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("ChokeHelpless", akInitiator, akTarget)
+        ChokeHelpless_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_EnslaveFollower(Actor akCaptor, Actor akFollower)
+    If !_DownedActRefused("EnslaveFollower", akCaptor, akFollower)
+        EnslaveFollower_Execute(akCaptor, akFollower)
+    EndIf
+EndFunction
+
+Function DownedAct_Escalate(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("Escalate", akInitiator, akTarget)
+        Escalate_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_FeelBreasts(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("FeelBreasts", akInitiator, akTarget)
+        TouchBreasts_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_FeelPrivates(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("FeelPrivates", akInitiator, akTarget)
+        FondlePussy_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_GropeHelpless(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("GropeHelpless", akInitiator, akTarget)
+        BackHugMolest_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_Harass(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("Harass", akInitiator, akTarget)
+        Investigate_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_HelpUp(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("HelpUp", akInitiator, akTarget)
+        HelpUp_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_KissHelpless(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("KissHelpless", akInitiator, akTarget)
+        ForcedKiss_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_PinHelpless(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("PinHelpless", akInitiator, akTarget)
+        PinHelpless_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_Release(Actor akInitiator, Actor akTarget)
+    If !_DownedActRefused("Release", akInitiator, akTarget)
+        Release_Execute(akInitiator, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_SellToSlavery(Actor akSeller, Actor akVictim)
+    If !_DownedActRefused("SellToSlavery", akSeller, akVictim)
+        SellToSlavery_Execute(akSeller, akVictim)
+    EndIf
+EndFunction
+
+Function DownedAct_TieUp(Actor akBinder, Actor akTarget)
+    If !_DownedActRefused("TieUp", akBinder, akTarget)
+        TieUp_Execute(akBinder, akTarget)
+    EndIf
+EndFunction
+
+Function DownedAct_Untie(Actor akCutter, Actor akTarget)
+    If !_DownedActRefused("Untie", akCutter, akTarget)
+        Untie_Execute(akCutter, akTarget)
+    EndIf
+EndFunction
+
 Function _ForceRecover(Actor akActor, Bool abFullRescue = True)
     If !akActor
+        Return
+    EndIf
+    If DeDService.GetEncounterRole(akActor) == "party"   ; S374 AA1 / spec 27: a party defeat holds them - DeD stands them up
+        Debug.Trace("[SNBaka] _ForceRecover refused: " + akActor.GetDisplayName() + " is held by a DeD party defeat -- S374")
         Return
     EndIf
     Bool isPlayer = (akActor == PlayerRef)
@@ -10196,9 +10440,10 @@ Int Function PanicReset()
         Actor[] ddAll = DeDService.GetPacifiedActors()
         Int ddI = 0
         While ddI < ddAll.Length
-            DeDService.ReleaseActor(ddAll[ddI])
+            DeDService.PanicRelease(ddAll[ddI])   ; S369 Y5: the restraint too (ReleaseActor kept it: stuck pacified)
             ddI += 1
         EndWhile
+        DeDService.PanicRelease(PlayerRef)        ; S369 Y5: the player always, listed or not
         StorageUtil.ClearIntValuePrefix("SNBaka.DDScenePacify")
         Debug.Trace("[SNBaka][DOWNED] emergency reset: " + ddAll.Length + " DeD Downed state(s) released -- S343")
     EndIf
@@ -10287,6 +10532,10 @@ Int Function PanicReset()
     StorageUtil.SetIntValue(PlayerRef, "SNBaka.StopRequested", 0)
     Game.EnablePlayerControls()
     Game.SetPlayerAIDriven(False)
+    ; S369 W1: DeD Downed restores the camera (a bleedout / free / stuck camera state, the camera target) and every
+    ; control flag natively; Papyrus cannot reach the camera state.
+    PlayerRef.SendModEvent("DeD_RestoreControls", "panic reset")
+    Debug.Trace("[SNBaka] PanicReset: camera + controls restore asked of DeD Downed -- S369 W1")
     ; Same pose rescue the NPC sweep gets -- the redown-vs-rescue race can leave the PLAYER visually
     ; collapsed with clean flags too. No-op when standing normally.
     If !_IsDownedAny(PlayerRef)
@@ -10790,6 +11039,15 @@ Function EnslaveFollower_Execute(Actor akCaptor, Actor akFollower)
     _ActionLaneFire(akCaptor, akFollower, "EnslaveFollower") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
     _Log("[SNBakaACT] EnslaveFollower ENTER")
     If !bEnabled || !bFollowerSlavery || !akCaptor || !akFollower
+        Return
+    EndIf
+    _EnslaveFollowerCore(akCaptor, akFollower)
+EndFunction
+
+; S371: the hand-off itself, shared by the free action (above, behind its MCM toggle) and DeD Downed's "enslave"
+; victor outcome (its own selection-chance level, ruling R-SL6).
+Function _EnslaveFollowerCore(Actor akCaptor, Actor akFollower)
+    If !bEnabled || !akCaptor || !akFollower
         Return
     EndIf
     If !IsFollowerSlaveryInstalled()
@@ -11845,7 +12103,7 @@ EndFunction
 ; everything else passes the female-anatomy keyword denylist).
 ; Composes with Strip: post-strip skin is the exposed canvas.
 
-Function _ForcedTattoo_Execute(Actor akCaster, Actor akVictim)
+Function _ForcedTattoo_Execute(Actor akCaster, Actor akVictim, Bool abVisible = False)
     _ActionLaneFire(akCaster, akVictim, "ForcedTattoo") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
     _Log("[SNBaka] ForcedTattoo: caster=" + akCaster + " victim=" + akVictim)
     If !akCaster || !akVictim
@@ -11873,7 +12131,7 @@ Function _ForcedTattoo_Execute(Actor akCaster, Actor akVictim)
         _Log("[SNBaka] ForcedTattoo REFUSE [notdowned]: " + akVictim.GetDisplayName() + " is not downed (executor recheck)")
         Return
     EndIf
-    If SNBaka_SlaveTatsModule.ForcedTattoo(akCaster, akVictim)
+    If SNBaka_SlaveTatsModule.ForcedTattoo(akCaster, akVictim, abVisible)
         ; Register entry 28 wording of record (USER-APPROVED 2026-10-22,
         ; REV-136 instruction set 4.4; registered REV-134e; slavetats.md
         ; REV-136 subsection holds the verbatim text), names interpolated:
@@ -13330,12 +13588,19 @@ Bool Function TryCreatureEscalateFromPower(Actor akCreature)
     If !bCreatureEscalation || !akCreature || _CreatureStruggleKey(akCreature, True) == ""
         Return False
     EndIf
-    Actor victim = _FindCreatureVictim(akCreature)
-    If victim
-        _DoCreatureEscalation(akCreature, victim)
-    Else
-        _Notify("No valid victim near " + akCreature.GetDisplayName() + ".")
+    ; S369 Y6 (user: "No valid victim near Beggar." whenever the DeD menu was opened - a pet creature at the player's
+    ; heels was the target): a follower / pet creature is never routed to creature escalation by the power, and with no
+    ; victim near the power falls through to the menu instead of a dead end.
+    If akCreature.IsPlayerTeammate()
+        Debug.Trace("[SNBaka][PANEL] power on " + akCreature.GetDisplayName() + ": a follower / pet creature - the menu, not creature escalation -- S369 Y6")
+        Return False
     EndIf
+    Actor victim = _FindCreatureVictim(akCreature)
+    If !victim
+        Debug.Trace("[SNBaka][PANEL] power on " + akCreature.GetDisplayName() + ": no valid victim near - the menu instead -- S369 Y6")
+        Return False
+    EndIf
+    _DoCreatureEscalation(akCreature, victim)
     Return True
 EndFunction
 
@@ -14015,11 +14280,21 @@ Function _RegisterModEvents()
     RegisterForModEvent("DeD_RestraintChanged",       "OnDeDRestraintChanged")
     ; S351 (DeD Downed spec 20): Baka's outcomes chosen by a victor (strip, tattoo, makeup, execute)
     RegisterForModEvent("DeD_DownedVictorAct",        "OnDeDVictorAct")
+    ; S374 (DeD Downed AA6 / 27.6): a third party interrupts an encounter (its scene stops); a companion acts on a
+    ; beaten enemy
+    RegisterForModEvent("DeD_EncounterInterrupted",   "OnDeDEncounterInterrupted")
+    RegisterForModEvent("DeD_CompanionSpoils",        "OnDeDCompanionSpoils")
+    ; S371: how a Simple Slavery auction ended (SSLV_MainScr.AuctionExit: PushForm(self), PushString(outcome))
+    If Game.IsPluginInstalled("SimpleSlavery.esp")
+        RegisterForModEvent("SSLV Exit",              "OnSSLVExit")
+    EndIf
     RegisterForModEvent("HookAnimationEnd",           "OnSLAnimationEnd")
     RegisterForModEvent("sr.inflater.start",          "OnFHUStartSignal")
     ; S365 leg 1 (F3): FHU's absorb broadcast (AbsorptionQueued, parameterless) -- drops right after it are
     ; quiet absorption, not an expel.
     RegisterForModEvent("sr.inflater.absorb",         "OnFHUAbsorbSignal")
+    ; S365 leg 3 (F5): DeD's own player-fill callback (passed to sr_inflateQuest.QueueActor by the OStim driver).
+    RegisterForModEvent("DeD_FHUPlayerInflated",      "OnDeDFHUPlayerInflated")
     ; REV-117 cum-v2: the P+ push-time location signal (SexLabApplyCumFX,
     ; 3-push ModEvent: TargetRef, SourceRef, aiType) and the DLL's ambient
     ; timer callback (4-slot service shape). Both idled harmlessly when absent
@@ -14051,6 +14326,9 @@ Function _RegisterModEvents()
     ; which carries its own FHU presence + ocummale double-fire guards).
     If Game.IsPluginInstalled("OStim.esp")
         RegisterForModEvent("ostim_actor_orgasm", "OnOStimActorOrgasm")
+        ; S365 leg 3 (FHU OStim parity): entry capture at thread start, FHU's oral overflow at thread end.
+        RegisterForModEvent("ostim_thread_start", "OnOStimThreadStartFHU")
+        RegisterForModEvent("ostim_thread_end", "OnOStimThreadEndFHU")
     EndIf
     _Log("[SNBaka] _RegisterModEvents: REV-65 detection triggers armed (OCum x2 [5-arg + 6-arg npc_scene], SL HookStageEnd [2-arg], FHU start [0-arg]) + REV-117 cum-v2 (P+ ApplyCumFX [3-arg], ambient due [4-slot]) + REV-149 FHU entry-capture (AnimationStart/End [2-arg]) + REV-155 OStim climax (ostim_actor_orgasm [4-slot, presence-gated])")
     ; REV-116 instrumentation (report-only; PROJECT_STATE 125 open item): the
@@ -14180,6 +14458,11 @@ Function _RegisterDecorators()
     ; line. Retire or re-gate after the 6a session.
     Int rc = SkyrimNetApi.RegisterDecorator("get_baka_state",              "SkyrimNet_BakaIntegration", "GetBakaState")
     Debug.Trace("[SNBaka] decorator register: get_baka_state rc=" + rc)
+    ; S374 (DeD Downed spec 27): a DeD party defeat's roster - the downed-action group is hidden from its actors
+    rc = SkyrimNetApi.RegisterDecorator("get_ded_encounter_role",      "SkyrimNet_BakaIntegration", "GetDeDEncounterRole")
+    Debug.Trace("[SNBaka] decorator register: get_ded_encounter_role rc=" + rc + " -- S374")
+    rc = SkyrimNetApi.RegisterDecorator("get_ded_encounter_member",    "SkyrimNet_BakaIntegration", "GetDeDEncounterMember")
+    Debug.Trace("[SNBaka] decorator register: get_ded_encounter_member rc=" + rc + " -- S374")
     rc = SkyrimNetApi.RegisterDecorator("is_in_baka_animation",        "SkyrimNet_BakaIntegration", "IsInBakaAnimation")
     Debug.Trace("[SNBaka] decorator register: is_in_baka_animation rc=" + rc)
     rc = SkyrimNetApi.RegisterDecorator("get_spank_state",             "SkyrimNet_BakaIntegration", "GetSpankState")
@@ -15385,6 +15668,55 @@ EndEvent
 
 ; S351 (DeD Downed spec 20, D-A65): a victor's outcome owned by Baka. DeDDowned.dll sends DeD_DownedVictorJoin
 ; (sender = the victor) and then DeD_DownedVictorAct (sender = the downed target, strArg = the outcome key).
+; S374 AA6: the encounter was interrupted by a third party - the running turn's scene (if any) stops; the victim stays
+; down (DeD Downed holds them)
+Event OnDeDEncounterInterrupted(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor target = akSender as Actor
+    If !target
+        Return
+    EndIf
+    Debug.Trace("[SNBaka][DOWNED] encounter interrupted during " + asStrArg + " on " + target.GetDisplayName() + " - the scene stops -- S374 AA6")
+    _StopSexScene(target)
+EndEvent
+
+; S374 27.6: a companion acts on a beaten enemy (DeD Downed's companion decision). DeDDowned.dll sends
+; DeD_DownedVictorJoin for the companion first (the same list a victor's outcome uses), then this with the outcome.
+Event OnDeDCompanionSpoils(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor e = akSender as Actor
+    String act = asStrArg
+    Actor c = None
+    If StorageUtil.FormListCount(PlayerRef, "SNBaka.DDTurnVictors") > 0
+        c = StorageUtil.FormListGet(PlayerRef, "SNBaka.DDTurnVictors", 0) as Actor
+    EndIf
+    StorageUtil.FormListClear(PlayerRef, "SNBaka.DDTurnVictors")
+    If !e
+        Return
+    EndIf
+    If !c
+        Debug.Trace("[SNBaka][DOWNED] companion spoils " + act + ": no companion -- S374 27.6")
+        Return
+    EndIf
+    Debug.Trace("[SNBaka][DOWNED] companion spoils: " + c.GetDisplayName() + " -> " + act + " on " + e.GetDisplayName() + " -- S374 27.6")
+    If act == "sex"
+        Escalate_Execute(c, e)
+    ElseIf act == "harass"
+        Investigate_Execute(c, e)
+    ElseIf act == "tie"
+        TieUp_Execute(c, e)
+    ElseIf act == "strip"
+        _Strip_Execute(c, e)
+    ElseIf act == "execute"
+        Idle km = DeDService.DownedKillMove(c)
+        If km
+            c.PlayIdleWithTarget(km, e)
+            Utility.Wait(3.0)
+        EndIf
+        If !e.IsDead()
+            e.Kill(c)
+        EndIf
+    EndIf
+EndEvent
+
 Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form akSender)
     Actor target = akSender as Actor
     Actor v = None
@@ -15397,13 +15729,31 @@ Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form a
         Return
     EndIf
     Debug.Trace("[SNBaka][DOWNED] victor outcome: " + v.GetDisplayName() + " -> " + asStrArg + " on " + target.GetDisplayName() + " -- S351")
+    ; S377 AC4 (b) + the defeat history: DeDDowned.dll hears when the outcome is done ("action|ok|detail") - the turn then
+    ; ends 6 s later instead of running its whole clock; a tattoo / makeup reports what was applied and where (AC4d: an
+    ; encounter's ink and paint prefer the face or body)
+    String doneOk = "1"
+    String doneWhat = ""
     If asStrArg == "strip"
         _Strip_Execute(v, target)
     ElseIf asStrArg == "tattoo"
-        _ForcedTattoo_Execute(v, target)
+        StorageUtil.SetStringValue(target, "SNBaka.ST.LastForced", "")
+        _ForcedTattoo_Execute(v, target, True)
+        doneWhat = StorageUtil.GetStringValue(target, "SNBaka.ST.LastForced", "")
+        If doneWhat == ""
+            doneOk = "0"
+        EndIf
     ElseIf asStrArg == "makeup"
-        Bool ok = SNBaka_SlaveTatsModule.ForcedMakeup(v, target)
+        Bool ok = SNBaka_SlaveTatsModule.ForcedMakeup(v, target, True)
         Debug.Trace("[SNBaka][DOWNED] forced makeup applied=" + ok + " -- S351")
+        doneWhat = StorageUtil.GetStringValue(target, "SNBaka.ST.LastForced", "")
+        If !ok
+            doneOk = "0"
+        EndIf
+    ElseIf asStrArg == "sell"    ; S371 (slavery hand-offs spec 7.2)
+        _DDSellToSlavery(v, target)
+    ElseIf asStrArg == "enslave"    ; S371
+        _DDEnslave(v, target)
     ElseIf asStrArg == "execute"
         ; the user allowed it (level above Never, default Never): the player too (spec 20.1); not Execute_Execute,
         ; which never targets the player and asks its own confirmation
@@ -15418,7 +15768,10 @@ Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form a
         Debug.Trace("[SNBaka][DOWNED] victor execute: kill move=" + (km != None) + " dead=" + target.IsDead() + " -- S351")
     Else
         Debug.Trace("[SNBaka][DOWNED] victor outcome " + asStrArg + " unknown -- S351")
+        doneOk = "0"
     EndIf
+    target.SendModEvent("DeD_DownedVictorActDone", asStrArg + "|" + doneOk + "|" + doneWhat)
+    Debug.Trace("[SNBaka][DOWNED] victor outcome done: " + asStrArg + " ok=" + doneOk + " " + doneWhat + " -- S377 AC4")
 EndEvent
 
 Event OnDeDVictorJoin(String asEventName, String asStrArg, Float afNumArg, Form akSender)
@@ -15454,7 +15807,13 @@ Event OnDeDVictorTurn(String asEventName, String asStrArg, Float afNumArg, Form 
     ; S363 (DeD Downed flow, user rulings R1-R3): "struggle|n" = this victim's first scene this encounter - the struggle
     ; and the chokedown come first; "sex|n" = straight to the scene
     If StringUtil.Find(asStrArg, "struggle") == 0 && actors[1]
-        _DeDEncounterStruggle(actors, target, names)
+        ; S378: "struggle|n|chance" - DeD Downed's struggle.npcwin, the victim's chance to break free (not the player)
+        Float escape = -1.0
+        String[] parts = StringUtil.Split(asStrArg, "|")
+        If parts.Length >= 3
+            escape = parts[2] as Float
+        EndIf
+        _DeDEncounterStruggle(actors, target, names, escape)
         Return
     EndIf
     _DeDEncounterScene(actors, target, names)
@@ -15475,7 +15834,7 @@ EndFunction
 ; and then the aggressive scene with every victor of the turn. DeDDowned.dll is told the result (DeD_DownedStruggle,
 ; sender = the victim: won / escaped / direct). Not _DoEscalation itself: that opens the Magelight encounter wizard for
 ; a player victim and runs _Recover (a get-up) first.
-Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames)
+Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames, Float afEscape = -1.0)
     Actor victor = akActors[1]
     Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + victor.GetDisplayName() + " grapples " + akTarget.GetDisplayName() + " -- S363")
     If _ChildBoundaryRefused(victor, akTarget, "DeDEncounterStruggle") || !LockBoth(victor, akTarget)
@@ -15508,8 +15867,15 @@ Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames)
         yFront = fStruggleSep_PCVic
     EndIf
     StorageUtil.SetIntValue(akTarget, "SNBaka.DDEncStruggle", 1)   ; S363 V1: a win keeps them down (_OnVictimWon)
+    ; S378 (user: "influence how likely it is for defeated characters to win struggles (not the player)"): DeD Downed's
+    ; chance for this victim replaces the general NPC escape chance in this struggle's roll; the player plays the QTE
+    If afEscape >= 0.0 && akTarget != PlayerRef
+        StorageUtil.SetFloatValue(akTarget, "SNBaka.DDEscapeChance", afEscape)
+        Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + akTarget.GetDisplayName() + " breaks free at " + afEscape + "% (DeD Downed) -- S378")
+    EndIf
     PlayPairedSequence(victor, akTarget, fStruggleLeft, yFront, 0.0, a1, a2, fSequenceStageTimer, True)
     StorageUtil.UnsetIntValue(akTarget, "SNBaka.DDEncStruggle")
+    StorageUtil.UnsetFloatValue(akTarget, "SNBaka.DDEscapeChance")
     _bQTEDefeated = False
     If _bAELVictimEscaped
         Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + akTarget.GetDisplayName() + " broke free -- S363")
@@ -15790,6 +16156,20 @@ Event OnOStimActorOrgasm(String eventName, String SceneID, Float OrgasmThreadID,
     SNBaka_FHUInflationModule.HandleOStimOrgasm(Self, eventName, SceneID, OrgasmThreadID, OrgasmedActor)
 EndEvent
 
+; S365 leg 3: OStim thread lifecycle for FHU (4-slot shapes: StrArg, ThreadID as NumArg).
+Event OnOStimThreadStartFHU(String eventName, String strArg, Float afThreadID, Form akSender)
+    SNBaka_FHUInflationModule.HandleOStimThreadStart(Self, afThreadID as Int)
+EndEvent
+
+Event OnOStimThreadEndFHU(String eventName, String asJson, Float afThreadID, Form akSender)
+    SNBaka_FHUInflationModule.HandleOStimThreadEnd(Self, afThreadID as Int)
+EndEvent
+
+; S365 leg 3 (F5): sr_inflateThread pushes (Form actor, Float startVag, Float startAn, Float startOral).
+Event OnDeDFHUPlayerInflated(Form akActor, Float afVag, Float afAn, Float afOr)
+    SNBaka_FHUInflationModule.HandleFHUPlayerInflated(Self, akActor, afVag, afAn, afOr)
+EndEvent
+
 ; --- S365 leg 2: WipeCum (external YAML actions/WipeCum.yaml; placeholder text, register entry 95) ---
 ; The speaker wipes cum off themselves or off the player with a cloth from their OWN inventory (consumed).
 ; Eligibility (eligibilityFunctionName): not downed, restrained or mid scene; the module checks the cloth and
@@ -15880,3 +16260,89 @@ Function SpankKeyPressed()
         Debug.Trace("[SNBaka] Spank key: no scene partner found")
     EndIf
 EndFunction
+
+; ==================================================================================================================
+; S371 - SLAVERY HAND-OFFS from DeD Downed victor outcomes (docs/specs/ded-downed-slavery-handoff-spec.md v0.2).
+; "sell": the downed player goes to Simple Slavery Plus Plus. "enslave": a downed companion goes to Follower Slavery.
+; How often a victor picks each is the DeD Downed page's level settings; the free LLM actions keep their MCM toggles.
+; ==================================================================================================================
+Bool Function _DDQuiet()
+    Return StorageUtil.GetIntValue(None, "DeD.Test.Quiet", 0) == 1    ; the self-test captures instead of acting
+EndFunction
+
+Function _DDEmit(String asType, String asDesc, Actor akA, Actor akB)
+    If _DDQuiet()
+        StorageUtil.StringListAdd(None, "DeD.Test.Emitted", asType + "|" + asDesc, True)
+        Debug.Trace("[DeD.Test] captured " + asType + ": " + asDesc)
+        Return
+    EndIf
+    SkyrimNetApi.RegisterEvent(asType, asDesc, akA, akB)
+EndFunction
+
+; S-SL1: release DeD's hold on the player (DeD Downed then ends the encounter without its "after") and on every
+; still-downed companion (R-SL3: Follower Slavery's own SS++ hook takes them when installed), fade, then
+; Simple Slavery's own entry event - the sequence of its Death Alternative integration.
+Function _DDSellToSlavery(Actor akVictor, Actor akTarget)
+    If !akVictor || akTarget != PlayerRef
+        Debug.Trace("[SNBaka][DOWNED] sell REFUSED: only the player can be sold (" + akTarget + ") -- S371")
+        Return
+    EndIf
+    If !bEnabled || !IsSimpleSlaveryInstalled()
+        Debug.Trace("[SNBaka][DOWNED] sell REFUSED: Simple Slavery Plus Plus not installed (or DeD off) -- S371")
+        Return
+    EndIf
+    If _DDQuiet()
+        _DDEmit("sslv_entry", akVictor.GetDisplayName() + " sells " + akTarget.GetDisplayName(), akVictor, akTarget)
+        Return
+    EndIf
+    Debug.Trace("[SNBaka][DOWNED] sell: " + akVictor.GetDisplayName() + " sells the player into slavery -- S371")
+    _DDEmit("baka_capture", akVictor.GetDisplayName() + " drags " + akTarget.GetDisplayName() + " off to be sold at a slave auction.", akVictor, akTarget)
+    _ClearAcheronHold(PlayerRef)    ; -> DeDService.RecoverActor(player, True)
+    _bReleaseRequested = True
+    StorageUtil.SetIntValue(PlayerRef, "SNBaka.OnGround", 0)
+    UnlockBoth(akVictor, PlayerRef)
+    Actor[] downed = DeDService.GetDownedActors()
+    Int i = 0
+    While i < downed.Length
+        Actor c = downed[i]
+        If c && c != PlayerRef && c.IsPlayerTeammate()
+            DeDService.RecoverActor(c, True)
+            Debug.Trace("[SNBaka][DOWNED] sell: companion " + c.GetDisplayName() + " released (Follower Slavery decides, R-SL3) -- S371")
+        EndIf
+        i += 1
+    EndWhile
+    Game.FadeOutGame(True, True, 0.1, 10.0)
+    Utility.Wait(2.0)
+    SendModEvent("SSLV Entry")
+    Debug.Trace("[SNBaka][DOWNED] sell: SSLV Entry sent -- S371")
+EndFunction
+
+Function _DDEnslave(Actor akVictor, Actor akTarget)
+    If !akVictor || !akTarget || akTarget == PlayerRef
+        Debug.Trace("[SNBaka][DOWNED] enslave REFUSED: no victor / target, or the player -- S371")
+        Return
+    EndIf
+    If !IsFollowerSlaveryInstalled()
+        Debug.Trace("[SNBaka][DOWNED] enslave REFUSED: Follower Slavery Mod not installed or not initialised -- S371")
+        Return
+    EndIf
+    If _DDQuiet()
+        _DDEmit("fsm_enslave", akVictor.GetDisplayName() + " takes " + akTarget.GetDisplayName(), akVictor, akTarget)
+        Return
+    EndIf
+    Debug.Trace("[SNBaka][DOWNED] enslave: " + akVictor.GetDisplayName() + " takes " + akTarget.GetDisplayName() + " -- S371")
+    _EnslaveFollowerCore(akVictor, akTarget)
+EndFunction
+
+; How the auction ended (R-SL5). Drafts (register entry 103).
+Event OnSSLVExit(Form akSender, String asOutcome)
+    String o = SNBaka_CumDetectionModule._CTrim(asOutcome)
+    String desc = PlayerRef.GetDisplayName() + "'s time at the slave auction is over."
+    If o == "Freed"
+        desc = PlayerRef.GetDisplayName() + " is free again after the slave auction."
+    ElseIf o == "SD" || o == "SLUTS"
+        desc = PlayerRef.GetDisplayName() + " was sold at the slave auction and now has a new owner."
+    EndIf
+    Debug.Trace("[SNBaka] SSLV Exit: outcome '" + asOutcome + "' -> ded_sslv_exit -- S371")
+    _DDEmit("ded_sslv_exit", desc, PlayerRef, None)
+EndEvent

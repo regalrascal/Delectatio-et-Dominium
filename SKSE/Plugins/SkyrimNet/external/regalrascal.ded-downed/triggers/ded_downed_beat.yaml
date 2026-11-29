@@ -1,0 +1,22 @@
+# S374 (DeD Downed AA7 / 26.4): DRAFT text at the user's pen (register 104). ASCII.
+name: "ded_downed_beat"
+description: "DeD Downed (S374 AA7): a beat of an encounter or of a companion acting on a beaten enemy - one thing a winner does to a beaten, downed person (strip, mark, paint, finish, sell, take, harass, tie, loot). The event text says what."
+
+eventCriteria:
+  eventType: "ded_downed_beat"
+
+response:
+  type: "direct_narration"
+  content: |
+    Someone has just done something to a beaten, helpless person on the ground. Voice
+    the one who did it, in character, in a line or two: what they say as they do it or
+    right after. If more than one thing happened in the last moments, cover them together.
+    {{ event_data }}
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 8
+priority: 8
+interrupt: false

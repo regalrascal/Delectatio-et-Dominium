@@ -1,3 +1,4 @@
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_CapturedInspect
 ﻿name: CapturedInspect
 description: |
   Note: this is a SEXUAL act — forcibly groping a helpless captive's chest and between their legs, not
@@ -33,7 +34,7 @@ description: |
 
 questEditorId: SkyrimNet_BakaIntegration
 scriptName: SkyrimNet_BakaIntegration
-executionFunctionName: CapturedInspect_Execute
+executionFunctionName: DownedAct_CapturedInspect
 
 parameterMapping:
   - type: speaker
@@ -47,6 +48,13 @@ enabled: true
 defaultPriority: 1
 customCategory: SNBaka_Downed
 eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_encounter_member"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]

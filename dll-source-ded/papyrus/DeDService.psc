@@ -96,6 +96,12 @@ Actor[] function GetPacifiedActors() global native
 bool function DownActor(Actor akVictim, Actor akAggressor, string asReason) global native
 bool function RecoverActor(Actor akActor, bool abFullRescue) global native
 bool function ReleaseActor(Actor akActor) global native
+; S369 Y5: Panic Reset only - ReleaseActor plus the restraint (a restrained-only actor otherwise stays pacified).
+bool function PanicRelease(Actor akActor) global native
+; S374 (spec 27): the kind of a down - "party", "enemy", "baka", "other" or "" - and the running party defeat's role -
+; "victor", "party", "third" or "". While an actor is "party", RecoverActor / ReleaseActor refuse it (the encounter lock).
+string function GetDownKind(Actor akActor) global native
+string function GetEncounterRole(Actor akActor) global native
 function ScenePacifyBegin(Actor akActor) global native
 function ScenePacifyEnd(Actor akActor) global native
 function SetRestrained(Actor akActor, bool abOn, string asSource) global native

@@ -1,0 +1,21 @@
+# S374 (DeD Downed AA7 / 26.4): DRAFT text at the user's pen (register 104). ASCII.
+name: "ded_downed_struggle"
+description: "DeD Downed (S374 AA7): the struggle of an encounter - a victor grabs a beaten person who fights back, or the struggle ends."
+
+eventCriteria:
+  eventType: "ded_downed_struggle"
+
+response:
+  type: "direct_narration"
+  content: |
+    A beaten person on the ground is fighting off the one who grabbed them, or the
+    struggle has just ended. Voice the one who grabbed them, in character, in a line.
+    {{ event_data }}
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 8
+priority: 8
+interrupt: false

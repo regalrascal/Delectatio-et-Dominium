@@ -108,6 +108,19 @@ namespace DeDDowned
 		// S363 H2: the potion GiveHealing last handed the target within 120 s (0 = none); its running effects count as a
 		// helper's heal while the target is downed.
 		std::uint32_t (*GivenPotion)(std::uint32_t targetFormId);
+
+		// ---- S374 (spec 27): who owns a down, and the running party defeat's roster (runtime only, never saved) ----
+		// The kind of a down: "party" (the player or a companion beaten in a fight), "enemy" (anyone else beaten in a
+		// fight), "baka" (a Baka down with no fight going on), "other" (another mod's down), "" (none / not set).
+		// DeDDowned.dll sets it once when the down starts; it is cleared when the actor is no longer downed.
+		void (*SetDownKind)(std::uint32_t actorFormId, const char* kind);
+		void (*GetDownKind)(std::uint32_t actorFormId, char* buffer, std::uint32_t size);
+		// The running party defeat's roster: "victor", "party", "third" or "" (clears). ClearRoster empties it. While an
+		// actor is "party", DeDService's Papyrus Recover / Release refuse it (the encounter lock, AA1); the C API and
+		// PanicRelease do not.
+		void (*SetEncounterRole)(std::uint32_t actorFormId, const char* role);
+		void (*GetEncounterRole)(std::uint32_t actorFormId, char* buffer, std::uint32_t size);
+		void (*ClearRoster)();
 	};
 
 #ifndef DEDDOWNED_API_NO_LOADER

@@ -227,6 +227,9 @@ Int _tattooAskOID = -1    ; [REV-178e rider 4 / S250] LLM tattoo selection kill-
 Int _bakaCaseCueOID = -1  ; [REV-179 Leg 2] SNBaka.CaseInCue compose-time toggle row
 Int _notifyOID = -1
 Int _debugLogOID = -1
+Int _selfTestOID = -1    ; S367: Run self-test (DeD_SelfTest)
+Int _downedTestOID = -1  ; S375: Run Downed test (DeDDowned.dll's test harness)
+Bool _downedTestNext = False
 Int _creatureVictimSexOID = -1
 Int _creatureBackendOID = -1
 Int _creatureSuccessOID = -1
@@ -534,7 +537,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.1"   ; S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.6.2"   ; S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -1014,6 +1017,8 @@ Event OnPageReset(String page)
         _gsDebugNotifyOID  = AddToggleOption("Debug Notifications",    StorageUtil.GetIntValue(None, "GSAnim.DebugNotify", 0) == 1)
         AddEmptyOption()
         AddHeaderOption("Maintenance")
+        _selfTestOID = AddTextOption("Run self-test", "start")    ; S367
+        _downedTestOID = AddTextOption("Run Downed test", "start")    ; S375 (draft, register 105)
         ; Panic button: force-clears every hold Baka (or a stale Acheron pacify) could have left on
         ; any loaded actor -- for actors stuck non-aggressive/untargetable after something went wrong.
         ; Leaves genuinely downed/defeated actors alone (HelpUp / the get-up key is their way out).
@@ -1503,6 +1508,21 @@ Event OnPageReset(String page)
 EndEvent
 
 Event OnOptionSelect(Int option)
+    If option == _downedTestOID    ; S375: DeDDowned.dll's test harness, after the menu closes
+        SetTextOptionValue(_downedTestOID, "close the menu")
+        Debug.Trace("[DeD.Test] Downed test requested from the MCM -- S375")
+        _downedTestNext = True
+        RegisterForSingleUpdate(2.0)
+        ShowMessage("The Downed test starts 2 seconds after you close the menu. Save first and stand somewhere open and quiet, ideally with a companion beside you. It spawns passive bandits next to you, downs you and your companion, and cleans up after itself. It takes about three minutes; do not touch the controls. A summary box ends it.", False)
+        Return
+    EndIf
+    If option == _selfTestOID    ; S367: runs after the menu closes (game time does not pass in menus)
+        SetTextOptionValue(_selfTestOID, "close the menu")
+        Debug.Trace("[DeD.Test] self-test requested from the MCM")
+        RegisterForSingleUpdate(2.0)
+        ShowMessage("The self-test starts 2 seconds after you close the menu. Stand somewhere safe; it takes about a minute and ends with a summary box.", False)
+        Return
+    EndIf
     If option == _dedOpenUnbindOID || option == _dedSpankUnbindOID   ; S331
         String uKey = "DeD.Key.Open"
         Int uOID = _dedOpenKeyOID
@@ -3985,3 +4005,22 @@ Int Function _ReleaseAllAcheron(String asWhy)
     Debug.Trace("[DeDDowned] ACHERON-RELEASE (" + asWhy + "): " + downed.Length + " defeated rescued, " + calm.Length + " pacified released -- S342")
     Return n
 EndFunction
+
+; S367: the self-test start (OnOptionSelect arms it; real time does not pass while the menu is open).
+Event OnUpdate()
+    If _downedTestNext    ; S375: the Downed test (quiet: Baka's cues are captured while it runs)
+        _downedTestNext = False
+        StorageUtil.SetIntValue(None, "DeD.Test.Quiet", 1)
+        RegisterForModEvent("DeD_DownedTestDone", "OnDeDDownedTestDone")
+        Game.GetPlayer().SendModEvent("DeD_DownedTest", "all")
+        Return
+    EndIf
+    DeD_SelfTest.Run(Main)
+EndEvent
+
+; S375: the Downed test is over - Baka speaks again
+Event OnDeDDownedTestDone(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    StorageUtil.UnsetIntValue(None, "DeD.Test.Quiet")
+    StorageUtil.StringListClear(None, "DeD.Test.Emitted")
+    Debug.Trace("[DeD.Test] Downed test done - quiet mode off -- S375")
+EndEvent

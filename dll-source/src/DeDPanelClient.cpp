@@ -34,6 +34,12 @@ static bool IsPlayerInSexAnimation() noexcept {
     return player->GetFactionRank(faction, true) >= 0;
 }
 
+// S378: a disabled, deleted or unloaded actor (e.g. one a test or a mod just disabled, still in the cell) is never a
+// target - Baka read its distance as 3.4e38 and refused, so the power opened nothing.
+static bool UsableActor(RE::Actor* a) noexcept {
+    return a && !a->IsDisabled() && !a->IsDeleted() && a->Is3DLoaded();
+}
+
 // Returns the actor currently under the player's crosshair, or nullptr.
 static RE::Actor* GetCrosshairActor() noexcept {
     auto* pick = RE::CrosshairPickData::GetSingleton();
@@ -43,11 +49,11 @@ static RE::Actor* GetCrosshairActor() noexcept {
     const std::size_t idx = REL::Module::IsVR()
         ? static_cast<std::size_t>(RE::VR_DEVICE::kHeadset) : 0;
     if (auto ref = pick->targetActor[idx].get()) {
-        if (auto* a = skyrim_cast<RE::Actor*>(ref.get()))
+        if (auto* a = skyrim_cast<RE::Actor*>(ref.get()); UsableActor(a))
             return a;
     }
     if (auto ref = pick->target[idx].get()) {
-        if (auto* a = skyrim_cast<RE::Actor*>(ref.get()))
+        if (auto* a = skyrim_cast<RE::Actor*>(ref.get()); UsableActor(a))
             return a;
     }
     return nullptr;
@@ -69,7 +75,7 @@ static RE::Actor* FindNearestLivingActor(float radius) noexcept {
     cell->ForEachReferenceInRange(origin, radius,
         [&](RE::TESObjectREFR* refr) -> RE::BSContainer::ForEachResult {
             auto* a = skyrim_cast<RE::Actor*>(refr);
-            if (!a || a->IsPlayerRef() || (a->IsDead() && !a->IsBleedingOut()))
+            if (!UsableActor(a) || a->IsPlayerRef() || (a->IsDead() && !a->IsBleedingOut()))   // S378 UsableActor
                 return RE::BSContainer::ForEachResult::kContinue;
             const auto  p  = a->GetPosition();
             const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
