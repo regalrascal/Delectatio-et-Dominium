@@ -11,7 +11,9 @@
 #include "Preview.h"
 #include "Downed.h"
 
+#include <atomic>
 #include <filesystem>
+#include <functional>
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <RE/B/BSInputDeviceManager.h>
@@ -20,6 +22,31 @@
 namespace DeD
 {
 	bool RegisterPapyrusFunctions(RE::BSScript::IVirtualMachine* a_vm);
+
+	// S409 (user reports: "Decorator 'get_ded_encounter_role' not found [action='Untie' rule=0 ...]"): the downed actions'
+	// eligibility rule asks for this decorator, and only Baka's quest script registered it - never without
+	// SkyrimNet_BakaIntegration.esp, and 6-7 s after a load with it; a Papyrus decorator also answers empty until
+	// SkyrimNet has warmed up its cache for a new NPC. Registered here at data load it exists before any game, answers
+	// at once and needs no esp. SkyrimNet calls it from its own threads: GetEncounterRole only takes Downed's lock.
+	std::atomic_bool g_roleDecorator{ false };   // DeDService.IsRoleDecoratorNative
+
+	void RegisterRoleDecorator(HMODULE a_skyrimNet, int a_version)
+	{
+		using Fn = bool (*)(const char*, const char*, std::function<std::string(RE::Actor*)>);
+		const auto reg = a_version >= 5 ? reinterpret_cast<Fn>(GetProcAddress(a_skyrimNet, "PublicRegisterDecorator")) : nullptr;
+		const bool ok = reg && reg("get_ded_encounter_role",
+			"DeD Defeat: the actor's role in a running party defeat (victor, party, third), or empty when they have none",
+			[](RE::Actor* a) -> std::string {
+				static std::atomic_bool said{ false };
+				const std::string role = a ? Downed::GetSingleton().GetEncounterRole(a->GetFormID()) : std::string{};
+				if (!said.exchange(true))
+					SKSE::log::info("[DeDService] decorator get_ded_encounter_role: first answer '{}' for {:08X} (S409).", role, a ? a->GetFormID() : 0);
+				return role;
+			});
+		g_roleDecorator = ok;
+		SKSE::log::info("[DeDService] decorator get_ded_encounter_role {} (S409).",
+			ok ? "registered natively" : (reg ? "REFUSED by SkyrimNet - Baka's script registers it" : "not possible with this SkyrimNet - Baka's script registers it"));
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +354,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                         DeD::ActorContextStore::GetSingleton().PublicFormIDToUUID ? "resolved" : "absent",
                         snVer,
                         DeD::ActorContextStore::GetSingleton().PublicFormIDToUUID ? "LIVE" : "MISS-only");
+                    DeD::RegisterRoleDecorator(hSN, snVer);   // S409
                 } else {
                     SKSE::log::info("[DeDService] SkyrimNet not loaded -- ActorContext MISS-only.");
                 }

@@ -95,6 +95,8 @@ Function Run(SkyrimNet_BakaIntegration akHost) Global
     Bool hadLifeKey = StorageUtil.HasFloatValue(None, "SNBaka.CumLifetimeMin")
     Bool savedCumOn = akHost.bCumDetectionEnabled
     Bool savedMore = akHost.bMoreCumEnabled
+    Int savedHold = StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1)    ; S413
+    StorageUtil.SetIntValue(None, "SNBaka.CumHoldDecals", 1)
     StorageUtil.SetIntValue(None, "DeD.Test.Quiet", 1)
     ClearEmitted()
     akHost.bCumDetectionEnabled = True
@@ -118,7 +120,8 @@ Function Run(SkyrimNet_BakaIntegration akHost) Global
     EndIf
     StorageUtil.UnsetStringValue(None, "DeD.Test.Wash")
     StorageUtil.SetFloatValue(None, "DeD.PlayClock", savedClock)
-    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", Utility.GetCurrentRealTime())
+    SNBaka_CumDetectionModule.RebasePlayClock()    ; S413
+    StorageUtil.SetIntValue(None, "SNBaka.CumHoldDecals", savedHold)
     If hadLifeKey
         StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", savedLife)
     Else
@@ -146,6 +149,10 @@ Function _RunCum(SkyrimNet_BakaIntegration h, Actor p, Actor npc) Global
     Check("C01.mark", SNBaka_CumDetectionModule._IsMarked(p), "player marked by a synthetic application")
     Check("C02.location", StorageUtil.StringListFind(p, "DeD_Cum_Locations", "vagina") >= 0, "location recorded")
     Check("C03.any", DeDService.GetStateBool(None, "cum.any", False), "rule predicate cum.any is TRUE")
+    Check("C18.any-case", DeDService.GetStateBool(None, "CUM.ANY", False), "state keys ignore upper and lower case (S413)")
+    Float play0 = DeDService.GetPlaySeconds()
+    Utility.Wait(3.0)
+    Check("C19.play-clock", DeDService.GetPlaySeconds() > play0, "the play clock runs while the game does (S413)")
     Float applied = DeDService.GetStateFloat(p, "cum.last_applied_rt", 0.0)
     Check("C04.expiry", Math.Abs(SNBaka_CumDetectionModule._ExpiresOf(p) - (applied + 600.0)) < 1.0, "expiry = applied + 10 min")
     StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", 1.0)

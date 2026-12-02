@@ -7,7 +7,7 @@
        id regalrascal.baka-gs-integration, folder names) - load-bearing, unchanged. -->
   <Name>Delectatio et Dominium</Name>
   <Author>regalrascal</Author>
-  <Version>0.6.3</Version>
+  <Version>0.6.4</Version>
   <Description>Bedroom drama for SkyrimNet - unified LLM-driven interaction scenes and solo posing, with real per-module install toggles: Baka Interactions, GS Poses, Cum Detection, FHU Inflation, SlaveTats degradation sets, and DeD Defeat (beaten, not dead) behind one MCM.
 
 Requirements: see the README - every module is inert without its prerequisite, and nothing breaks in any combination.</Description>

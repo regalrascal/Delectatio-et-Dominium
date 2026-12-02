@@ -14,6 +14,8 @@
 // save/load never resurrects half-fired timers. Absent-module rules are
 // retained but gated on module presence (spec 1.1: rules do not fire).
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -65,6 +67,8 @@ namespace DeD
 		// frame-driven (main thread): runs the evaluation pass at most 1/s
 		void Drive();
 		void Tick_Impl(double a_nowSec); // the single scheduler tick
+		// S413: unpaused play seconds since the game was started (menus, alt-tab and loading do not count)
+		double PlaySeconds() const { return m_playSec.load(); }
 
 		static constexpr std::uint32_t kRecordType = 'TMRS';
 		static constexpr std::uint32_t kSchemaVersion = 1;
@@ -80,5 +84,6 @@ namespace DeD
 		std::unordered_map<std::string, TimerRule> m_rules; // moduleID \x1f ruleID -> rule
 		std::chrono::steady_clock::time_point m_lastTick{};
 		bool m_ticked = false;
+		std::atomic<double> m_playSec{ 0.0 };   // S413
 	};
 }

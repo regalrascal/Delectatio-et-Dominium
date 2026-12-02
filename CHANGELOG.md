@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.6.4 — Keeping Time
+
+A fix release for 0.6.3. **Upgrading:** run the installer again and choose **Replace**, not Merge. Baka's actions now install with
+the Baka Interactions option, and a merge would leave old copies behind.
+
+- **"Decorator 'get_ded_encounter_role' not found":** DeDService.dll now registers it when the game starts, before any save
+  loads. It no longer depends on Baka's plugin, and a newly met NPC gets an answer at once. Without the Baka Interactions
+  option, SkyrimNet is no longer offered Baka actions that cannot run. If you still see the message on 0.6.4, please send
+  `SkyrimNet.log`, `DeDService.log` and `Papyrus.0.log`.
+- **Timers count play time only.** Cum v2, Fill Her Up v2 and DeD's background timers no longer run on while a menu
+  pauses the game or while it stands still in the background.
+- **Cum v2:**
+  - Its regular upkeep could fail to run at all (a mismatch of upper and lower case); fixed.
+  - **"Cum Lasts Overrides Decal Timers"** (on by default): decals stay for as long as Cum Lasts says, whatever the timers of
+    OCum and SexLab P+ say. Off: their timers decide.
+  - **"Draw Decals OCum Skips"** (on by default): when OCum is set not to show vaginal and anal finishes on the body, DeD
+    draws them with OCum's decals. Off: OCum's setting decides. If OCum's cum decals are switched off
+    altogether, DeD draws none.
+- **Spank marks fade** (Baka Interactions): each character has their own clock in game time, so waiting and sleeping count in
+  full and loading a save no longer holds it up. The redness goes down every half game hour until the mark comes off: about
+  8 hours for a heavy spanking with the default Hours Per Stage, up to 12 if it goes on. Marks an older DeD version left on
+  for good fade too, once the character is near; tattoos applied any other way are not touched. Tears use the same clock.
+- **Fill Her Up v2:**
+  - A fill text that starts with the character's name no longer repeats itself hundreds of times in SkyrimNet's prompts. The
+    same replace bug is fixed in Baka Interactions and GS Poses.
+  - In OStim scenes the fill cue comes 8 seconds later, so OStimNet's clean-up after a climax does not delete it.
+- **DeD Defeat:**
+  - A companion who goes down during an encounter joins it: held, a possible target, and brought along at the end.
+  - Waiting winners keep their distance in a ring instead of walking into a running scene.
+  - New setting **"Fellows help their own up"** (What victors may do, default Sometimes): a waiting winner may help one of
+    their own beaten side back up. The one helped up stays and watches too.
+
 ## v0.6.3 — Back on Your Feet
 
 DeD Downed is renamed **DeD Defeat** in everything you see (the files and your saves keep working as before).

@@ -80,6 +80,8 @@ namespace
 	void  EnemyHoldTick();
 	void  EnemyHoldClear(const char* a_why);
 	void  VictorWatchTick();                                   // below (S389: the victors stay and watch)
+	void  FellowHelpReset(const char* a_why);                  // below (S405: fellows help their own up)
+	void  FellowHelpTick();
 	bool  AnyPending();                                        // below (keep-going answers outstanding)
 	// S392: the S391 victor calm (Aggression 0 for the encounter) is gone again - an unaggressive actor reads as no enemy
 	// to DeD's own fight checks (WouldAttack), and calmed enemies did not fight back before (S363 J3, the Downed test, Baka's
@@ -504,6 +506,7 @@ namespace
 		// S381 (user: "another one that sets the maximum turns total allowed per encounter, with the max being unlimited (maybe a
 		// separate tick) and the min being 1"); drafts (register 111)
 		{ "encounter.watch", "What victors may do", "The victors stay and watch", "While they wait for their turn, those who beat you come close, stand and watch you instead of going back to what they were doing.", true, 0, 1, 1, "", 1 },   // S389 (draft)
+		{ "encounter.fellowhelp", "What victors may do", "Fellows help their own up", "How often one of those who beat you, while waiting for their turn, goes over to one of their own side lying beaten and helps them back up. The one helped up stays and watches too; helping takes no turn.", false, 0, 4, 1, "", 2, true, 0 },   // S405 (draft, register 125)
 		{ "encounter.limitturns", "What victors may do", "Limit the turns in an encounter", "Off: no limit - every victor takes their turns. On: the encounter ends once the number of turns below has been played, whoever is left.", true, 0, 1, 1, "", 0 },
 		{ "encounter.totalturns", "What victors may do", "Most turns in an encounter", "With the limit on: the most turns all victors together take in one encounter. A robbery on its own counts as a turn.", false, 1, 20, 1, "", 6 },
 		// S352 (A4 leg 5, spec 15 / 7.1): companions and beaten enemies
@@ -4956,6 +4959,7 @@ namespace
 		g_encounter = true;
 		g_robLog.clear();   // S363 K3
 		g_enc.struggled.clear();   // S363 flow (R3): every encounter gets its own struggle
+		FellowHelpReset("a new encounter");   // S405
 		g_enc.blocked.clear();     // S363 S1
 		g_enc.stage = Encounter::Stage::Deciding;
 		g_enc.targets.clear();
@@ -6047,11 +6051,35 @@ namespace
 		SKSE::log::info("{} WAKE-GRACE over ({}): you can be seen again (S392).", kTag, why);
 	}
 
+	// ---- S405 (user, the [REV-215] test: "One bandit was downed when my party was defeated ... Is there a way that their
+	// fellows could use the help-up action on them?" - "Fix all three"): a level setting, "Fellows help their own up". Once
+	// per encounter for each beaten enemy of the party (kind "enemy": one the party beat) the level is rolled (Rarely 25%,
+	// Sometimes 50%, Often 75%, Very often always). On a win, the nearest watcher who is no enemy of theirs - not in their
+	// turn, a scene or a fight - leaves the watch, walks over (DeD_ReviveApproach to them), kneels 3 s and helps them all
+	// the way up (no time unable to fight: they won). Both then watch. It takes no turn; the helper's own turn, a scene,
+	// a fight, the down ending some other way or the encounter ending stop it.
+	struct FellowHelp
+	{
+		std::uint32_t target = 0;
+		bool          kneeling = false;
+		float         since = 0.0f;
+		float         lastPath = -100.0f;
+		float         bestDist = 1.0e9f;
+		float         bestAt = 0.0f;
+	};
+	std::unordered_map<std::uint32_t, FellowHelp> g_fellowHelp;     // helper -> state (game thread)
+	std::unordered_set<std::uint32_t>             g_fellowRolled;   // beaten enemies whose roll is done this encounter
+	std::unordered_set<std::uint32_t>             g_fellowWon;      // rolled and won, waiting for a free helper
+	std::unordered_set<std::uint32_t>             g_fellowUp;       // helped up this encounter: they watch too
+
 	struct VictorWatch
 	{
 		bool  held = false;
 		float lastWalk = -100.0f;
 		std::uint32_t focus = 0x14;   // S398: whom they watch - the player, or a downed companion
+		int   slot = -1;              // S405: their place on the ring around the focus
+		std::uint32_t sentFocus = 0;  // S405: the ring last asked for (focus, slot)
+		int   sentSlot = -1;
 	};
 	std::unordered_map<std::uint32_t, VictorWatch> g_watch;
 
@@ -6074,6 +6102,138 @@ namespace
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) SendModEvent("DeD_VictorWatch", pc, "clear");
 	}
 
+	void FellowHelpStop(std::uint32_t a_helper, FellowHelp& a_h, const char* a_why)
+	{
+		if (auto* a = RE::TESForm::LookupByID<RE::Actor>(a_helper)) {
+			if (a_h.kneeling) StopKneel(a);
+			SKSE::log::info("{} FELLOW-HELP {}: stops helping {} ({}) (S405).", kTag, Name(a), Name(RE::TESForm::LookupByID<RE::Actor>(a_h.target)), a_why);
+		}
+	}
+
+	void FellowHelpReset(const char* a_why)
+	{
+		for (auto& [id, h] : g_fellowHelp) FellowHelpStop(id, h, a_why);
+		if (!g_fellowHelp.empty() || !g_fellowUp.empty() || !g_fellowRolled.empty())
+			SKSE::log::info("{} FELLOW-HELP reset ({}): {} helping, {} helped up, {} rolled (S405).", kTag, a_why, g_fellowHelp.size(), g_fellowUp.size(), g_fellowRolled.size());
+		g_fellowHelp.clear();
+		g_fellowRolled.clear();
+		g_fellowWon.clear();
+		g_fellowUp.clear();
+	}
+
+	void FellowHelpTick()
+	{
+		static float next = 0.0f;
+		if (!g_api || Now() < next) return;
+		next = Now() + 0.5f;
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		const bool encounter = g_enc.stage != Encounter::Stage::Idle && !g_enc.friendly && !g_int.on && pc && !pc->IsDead();
+		if (!encounter) {
+			if (!g_fellowHelp.empty() || !g_fellowWon.empty()) FellowHelpReset("the encounter is over");
+			return;
+		}
+		std::unordered_set<std::uint32_t> acting;
+		if (g_enc.running && g_enc.turn < g_enc.turns.size())
+			for (const auto v : g_enc.turns[g_enc.turn].victors) acting.insert(v);
+		// step each helper
+		for (auto it = g_fellowHelp.begin(); it != g_fellowHelp.end();) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(it->first);
+			auto& h = it->second;
+			auto* t = RE::TESForm::LookupByID<RE::Actor>(h.target);
+			const char* why = nullptr;
+			if (!a || a->IsDead() || a->IsDisabled()) why = "the helper is gone";
+			else if (acting.contains(it->first)) why = "their own turn";
+			else if (a->IsInCombat()) why = "a fight";
+			else if (InScene(a)) why = "a scene";
+			else if (!t || t->IsDead() || g_api->GetPhase(h.target) != DeDDowned::Phase::Downed) why = "the one they went to is no longer down";
+			else if (InScene(t)) why = "the one they went to is in a scene";
+			if (why) {
+				FellowHelpStop(it->first, h, why);
+				if (t && !t->IsDead() && g_api->GetPhase(h.target) == DeDDowned::Phase::Downed) g_fellowWon.insert(h.target);   // another may go
+				it = g_fellowHelp.erase(it);
+				continue;
+			}
+			const float d = a->GetDistance(t);
+			if (!h.kneeling) {
+				if (d <= kReviveReach + 20.0f) {
+					h.kneeling = true;
+					h.since = Now();
+					if (g_kneelIdle && a->GetActorRuntimeData().currentProcess) a->GetActorRuntimeData().currentProcess->PlayIdle(a, g_kneelIdle, t);
+					SKSE::log::info("{} FELLOW-HELP {}: beside {}, kneels (S405).", kTag, Name(a), Name(t));
+				} else {
+					if (d < h.bestDist - 50.0f) {
+						h.bestDist = d;
+						h.bestAt = Now();
+					}
+					if (Now() - h.bestAt > 20.0f) {
+						FellowHelpStop(it->first, h, std::format("stuck {:.0f} units away", d).c_str());
+						it = g_fellowHelp.erase(it);
+						continue;
+					}
+					if (Now() - h.lastPath > 6.0f) {   // PathToReference gives up when interrupted: asked again
+						h.lastPath = Now();
+						SendModEvent("DeD_ReviveApproach", a, std::to_string(static_cast<std::int32_t>(h.target)));
+					}
+				}
+			} else if (Now() - h.since >= 3.0f) {
+				StopKneel(a);
+				g_api->Recover(h.target, true);
+				t->StopCombat();
+				g_fellowUp.insert(h.target);
+				Narrate("ded_fellow_helpup", std::format("{} helps {} back to their feet.", NameOf(a), NameOf(t)), a, t);   // draft (register 125)
+				SKSE::log::info("{} FELLOW-HELP {}: helped {} all the way up - both watch now (S405).", kTag, Name(a), Name(t));
+				it = g_fellowHelp.erase(it);
+				continue;
+			}
+			++it;
+		}
+		// roll for each beaten enemy of the party, once per encounter
+		const int lvl = Level("encounter.fellowhelp");
+		if (lvl <= 0 || g_testQuiet || Now() - g_enc.decideStart < 10.0f) return;
+		std::vector<RE::Actor*> beaten;
+		if (auto* pl = RE::ProcessLists::GetSingleton())
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (a && !a->IsDead() && !IsCompanion(a) && IsHumanoid(a) && g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::Downed &&
+					KindOf(a->GetFormID()) == "enemy" && a->GetDistance(pc) <= 4096.0f)
+					beaten.push_back(a);
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		static constexpr int kChance[] = { 0, 25, 50, 75, 100 };
+		for (auto* b : beaten) {
+			const auto bid = b->GetFormID();
+			if (!g_fellowRolled.contains(bid)) {
+				g_fellowRolled.insert(bid);
+				const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
+				const bool won = roll < kChance[lvl];
+				SKSE::log::info("{} FELLOW-HELP roll for {}: {} vs {}% -> {} (S405).", kTag, Name(b), roll, kChance[lvl], won ? "a fellow may help them up" : "left down");
+				if (won) g_fellowWon.insert(bid);
+			}
+			if (!g_fellowWon.contains(bid) || InScene(b)) continue;
+			bool taken = false;
+			for (const auto& [hid, h] : g_fellowHelp)
+				if (h.target == bid) taken = true;
+			if (taken) continue;
+			RE::Actor* best = nullptr;
+			float bd = 3000.0f;
+			for (const auto& [wid, w] : g_watch) {
+				auto* a = RE::TESForm::LookupByID<RE::Actor>(wid);
+				if (!a || a->IsDead() || acting.contains(wid) || g_fellowHelp.contains(wid) || a->IsInCombat() || InScene(a)) continue;
+				if (a->IsHostileToActor(b) || b->IsHostileToActor(a)) continue;   // their own side only
+				if (const float dd = a->GetDistance(b); dd < bd) {
+					bd = dd;
+					best = a;
+				}
+			}
+			if (!best) continue;   // nobody free now: tried again next time
+			g_fellowWon.erase(bid);
+			VictorWatchOff(best->GetFormID(), "goes to help a fellow up");
+			auto& h = g_fellowHelp[best->GetFormID()];
+			h.target = bid;
+			h.bestAt = Now();
+			SKSE::log::info("{} FELLOW-HELP {}: leaves the watch to help {} up ({:.0f} units away) (S405).", kTag, Name(best), Name(b), bd);
+		}
+	}
+
 	void VictorWatchTick()
 	{
 		static float next = 0.0f;
@@ -6086,11 +6246,12 @@ namespace
 		if (pc && !pc->IsDead() && (encounter || linger) && Setting("encounter.watch") >= 0.5f && !g_testQuiet) {
 			std::vector<std::uint32_t> ids = encounter ? g_enc.victors : g_after.victors;
 			for (const auto id : RosterNow()) ids.push_back(id);
+			for (const auto id : g_fellowUp) ids.push_back(id);   // S405: helped up by a fellow - they watch too
 			std::unordered_set<std::uint32_t> acting;
 			if (encounter && g_enc.running && g_enc.turn < g_enc.turns.size())
 				for (const auto v : g_enc.turns[g_enc.turn].victors) acting.insert(v);
 			for (const auto id : ids) {
-				if (want.size() >= 12 || acting.contains(id)) continue;
+				if (want.size() >= 12 || acting.contains(id) || g_fellowHelp.contains(id) || want.contains(id)) continue;
 				auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
 				if (!a || a->IsDead() || a->IsDisabled() || IsCompanion(a) || !IsHumanoid(a) || a->IsInCombat() || InScene(a)) continue;
 				if (g_api->GetPhase(id) != DeDDowned::Phase::None || a->GetDistance(pc) > 4096.0f) continue;
@@ -6145,6 +6306,7 @@ namespace
 				w.focus = 0x14;
 				w.held = false;
 				w.lastWalk = -100.0f;
+				w.slot = -1;
 			}
 			if (fresh && byComp < wantComp) {
 				w.focus = comps[static_cast<std::size_t>(byComp) % comps.size()];
@@ -6152,21 +6314,37 @@ namespace
 			}
 			auto* f = RE::TESForm::LookupByID<RE::Actor>(w.focus);
 			if (!f) f = pc;
-			const std::string arg = std::format("|{}", static_cast<std::int32_t>(f->GetFormID()));
+			// S405 (the [REV-215] test: the orc's scene ended at once - SexLab "Animation synchronization failed" while the
+			// watchers walked up to the player, into the scene's spot): no watcher walks up to anyone any more. Each keeps a
+			// place on a ring around the one it watches (KeepOffsetFromActor), 380 or 470 units out, the places spread by
+			// the golden angle so any number stand apart; the place follows the focus, it is never on it, and a scene
+			// there is never walked into. Asked once per place; again only when one is stuck far off for 10 s.
+			if (w.slot < 0) {
+				std::unordered_set<int> used;
+				for (const auto& [wid, ww] : g_watch)
+					if (wid != id && ww.focus == w.focus && ww.slot >= 0) used.insert(ww.slot);
+				int s = 0;
+				while (used.contains(s)) ++s;
+				w.slot = s;
+			}
 			const std::string whom = f == pc ? std::string("you") : Name(f);
+			const float ring = (w.slot % 2) ? 470.0f : 380.0f;
+			const float deg = std::fmod(static_cast<float>(w.slot) * 137.5f, 360.0f);
+			const float rad = deg * 3.14159265f / 180.0f;
 			const float d = a->GetDistance(f);
-			if (d > 600.0f) {
-				if (Now() - w.lastWalk > 6.0f) {   // PathToReference gives up when interrupted: asked again
-					if (w.lastWalk < 0.0f || w.held)
-						SKSE::log::info("{} WATCH {}: {:.0f} units away - walks up to {} (S389 / S398).", kTag, Name(a), d, whom);
-					w.lastWalk = Now();
-					w.held = false;
-					SendModEvent("DeD_VictorWatch", a, "walk" + arg);
-				}
-			} else if (!w.held) {
+			const bool newPlace = w.sentFocus != f->GetFormID() || w.sentSlot != w.slot;
+			if (newPlace || (d > ring + 500.0f && Now() - w.lastWalk > 10.0f)) {
+				w.lastWalk = Now();
+				w.held = false;
+				w.sentFocus = f->GetFormID();
+				w.sentSlot = w.slot;
+				SendModEvent("DeD_VictorWatch", a, std::format("ring|{}|{:.0f}|{:.0f}|{:.0f}", static_cast<std::int32_t>(f->GetFormID()),
+					ring * std::sin(rad), ring * std::cos(rad), std::fmod(deg + 180.0f, 360.0f)));
+				SKSE::log::info("{} WATCH {}: {} - keeps a place {:.0f} units from {} (place {}, {:.0f} deg), {:.0f} units away now (S405).",
+					kTag, Name(a), newPlace ? "takes a place" : "far from the place, asked again", ring, whom, w.slot, deg, d);
+			} else if (!w.held && d <= ring + 150.0f) {
 				w.held = true;
-				SendModEvent("DeD_VictorWatch", a, "hold" + arg);
-				SKSE::log::info("{} WATCH {}: stands {:.0f} units from {} and watches ({} watching) (S389 / S398).", kTag, Name(a), d, whom, g_watch.size());
+				SKSE::log::info("{} WATCH {}: at the place, {:.0f} units from {} - watches ({} watching) (S405).", kTag, Name(a), d, whom, g_watch.size());
 			}
 		}
 	}
@@ -8370,6 +8548,7 @@ namespace
 			HygieneTick();       // S386
 			EnemyHoldTick();     // S388
 			VictorWatchTick();   // S389
+			FellowHelpTick();    // S405
 			WakeGraceTick();     // S392
 			EscapeTick();        // S397
 			if (g_api->GetSetting("state.panic", 0.0f) >= 0.5f) {   // S397: Panic Reset (DeDService.PanicRelease)
@@ -9217,6 +9396,23 @@ namespace
 						SetRole(actor->GetFormID(), "party");
 						SKSE::log::info("{} HOLD-LOCK on: {} (downed during the encounter) (AA1).", kTag, Name(actor));
 					}
+					// S405 (the [REV-215] test: Ronja went down 16 s after the encounter began and was left where she fell): the
+					// roster lock alone kept her down, but she was never one of the encounter's targets, so she was not kept for
+					// the fade and not carried to where you come to. A companion who goes down while the encounter runs joins it:
+					// a target for the victors' later turns, held (scene hold) like the companions at the start, kept down for
+					// the fade and stood up beside you at the end.
+					if (g_encounter.load() && g_enc.stage != Encounter::Stage::Idle && IsCompanion(actor) && kind == "party" &&
+						std::find(g_enc.held.begin(), g_enc.held.end(), actor->GetFormID()) == g_enc.held.end() &&
+						std::none_of(g_enc.targets.begin(), g_enc.targets.end(), [&](const auto& kv) { return kv.second == actor->GetFormID(); })) {
+						const std::string key = std::format("t{}", g_enc.targets.size());
+						g_enc.targets.emplace_back(key, actor->GetFormID());
+						g_enc.held.push_back(actor->GetFormID());
+						g_api->ScenePacifyBegin(actor->GetFormID());
+						const char* n = actor->GetDisplayFullName();
+						g_enc.targetsJson.push_back({ { "key", key }, { "id", actor->GetFormID() }, { "name", (n && *n) ? n : "?" }, { "player", false } });
+						SKSE::log::info("{} ENCOUNTER-JOIN {}: downed while the encounter runs - a target ({}), held, kept for the fade (S405).",
+							kTag, Name(actor), key);
+					}
 				}
 				if (str == "lethal" || str == "surrender" || str == "stamina" || str == "api:baka") {
 					if (actor->IsPlayerRef()) PrepPlayerDown(actor);   // S363 E9 / E10
@@ -9830,7 +10026,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		ser->SetRevertCallback(HistRevert);
 	}
 	const auto ver = REL::Module::get().version();
-	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S401: the 0.6.3 community build; S398 Baka downs keep health; S397 free camera, escape, panic).", kTag, ver.major(), ver.minor(), ver.patch(),
+	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S405: companions downed mid-encounter join it, the watchers' ring, fellows help their own up; S401 0.6.3).", kTag, ver.major(), ver.minor(), ver.patch(),
 		REL::Module::IsVR() ? " VR" : "");
 	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_msg) {
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) Arm();

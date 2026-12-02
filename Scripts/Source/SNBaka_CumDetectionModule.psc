@@ -344,6 +344,7 @@ Function _WriteCumState(SkyrimNet_BakaIntegration akHost, Actor akTarget, String
     StorageUtil.SetFormValue(None, "SNBaka.CumWearer", akTarget)
     _Track(akTarget)    ; S365 leg 2 (C3): per-actor tracking
     _HoldSexLabDecal(akTarget)    ; S365 G1: hold from the first moment (P2's SexLabApplyCum listener re-holds)
+    _HoldOCumDecal(akTarget)    ; S413: an OCum effect still running from an earlier finish must not end on the new decal
     ; REV-132b: bio-fragment windowing (cum-prompt-spec.md §3.1, the 0171
     ; SADirt_PromptShow precedent): the show window REOPENS immediately on
     ; every application so state updates land in the next bio render without
@@ -462,6 +463,9 @@ Function HandleOCumApplied(SkyrimNet_BakaIntegration akHost, Form akOrgasmer, Fo
     EndIf
     _WriteCumState(akHost, target, asArea, "ocum")
     _FireCumCue(akHost, orgasmer, target, asArea)
+    If _SelectedDecalLane(akHost, "ocum") == "ocum"
+        _DrawMissingOCum(target, asArea)    ; S413 (player scenes only: OCum always draws in NPC scenes)
+    EndIf
 EndFunction
 
 ; REV-65: the npc_scene variant carries ThreadID as a 3rd (Int) push, so it needs its
@@ -888,6 +892,7 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
                 EndIf
                 _MarkOCumDrive(akTarget, ocumArea)    ; S365 R2
                 male.ApplyCum(akTarget, akTarget, ocumArea, 1, 1.0, "", 0)
+                _DrawMissingOCum(akTarget, ocumArea)    ; S413
                 Return
             EndIf
         EndIf
@@ -942,6 +947,7 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
             EndIf
             _MarkOCumDrive(akTarget, ocumArea)    ; S365 R2
             male.ApplyCum(akTarget, akTarget, ocumArea, 1, 1.0, "", 0)
+            _DrawMissingOCum(akTarget, ocumArea)    ; S413
         EndIf
     EndIf
     ; ---- Neither framework -> state-only (documented degradation) ----
@@ -1178,9 +1184,18 @@ EndFunction
 ; full timer (C2). cum.last_applied_rt / cum.expires_rt now hold PLAY-CLOCK seconds (names kept for the cosave).
 ; Sentinels are unconditional Debug.Trace lines tagged (S365 leg 2).
 
+; S413: the clock's source is DeDService's unpaused play seconds (was Utility.GetCurrentRealTime, which runs on in menus
+; and while the game is in the background).
+Float Function _PlayNow() Global
+    If DeD_ServicePresent()
+        Return DeDService.GetPlaySeconds()
+    EndIf
+    Return Utility.GetCurrentRealTime()
+EndFunction
+
 Float Function _PlayClock() Global
-    ; S365 R4: read-only (base + this session's real time since the last advance)
-    Float now = Utility.GetCurrentRealTime()
+    ; S365 R4: read-only (base + this session's play time since the last advance)
+    Float now = _PlayNow()
     Float lastRT = StorageUtil.GetFloatValue(None, "DeD.PlayClockRT", -1.0)
     Float base = StorageUtil.GetFloatValue(None, "DeD.PlayClock", 0.0)
     If lastRT >= 0.0 && now > lastRT
@@ -1193,13 +1208,13 @@ EndFunction
 Float Function _AdvancePlayClock() Global
     Float pc = _PlayClock()
     StorageUtil.SetFloatValue(None, "DeD.PlayClock", pc)
-    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", Utility.GetCurrentRealTime())
+    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", _PlayNow())    ; S413
     Return pc
 EndFunction
 
 ; Load-time: the real-time clock restarted (or a different save loaded) -- credit nothing for the gap.
 Function RebasePlayClock() Global
-    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", Utility.GetCurrentRealTime())
+    StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", _PlayNow())    ; S413
 EndFunction
 
 Float Function _CumCadence() Global
@@ -1338,7 +1353,7 @@ EndFunction
 ; cadence used to let P+ remove it between ticks; S365 G1: the stamp is written into the FUTURE (now + DeD's remaining
 ; time), so P+ only removes it fCumTimer after DeD's own expiry -- and DeD clears first.
 Function _HoldSexLabDecal(Actor a) Global
-    If !a || !SkyrimNet_BakaSL.Installed() || SkyrimNet_BakaSL._PplusDetected() != 1
+    If !a || !_HoldsDecals() || !SkyrimNet_BakaSL.Installed() || SkyrimNet_BakaSL._PplusDetected() != 1    ; S413: the setting
         Return
     EndIf
     Int n = StorageUtil.IntListCount(a, "SexLabAppliedTextureList")
@@ -1700,21 +1715,74 @@ Bool Function _InRedraw(Actor a, String asArea) Global
     Return a && _RecentRT(a, "DeD_Cum_RedrawRT." + asArea, 3.0)
 EndFunction
 
-; The per-actor maintenance pass: OCum's own cleanup timer refresh (REV-122) + the SexLab P+ hold (C1).
+; The per-actor maintenance pass: OCum's own cleanup timer (REV-122; S413 held, not re-cast) + the SexLab P+ hold (C1).
 Function _Maintain(Actor a) Global
-    String src = DeDService.GetStateString(a, "cum.last_source", "")
-    If (src == "ocum" || StorageUtil.GetIntValue(a, "DeD_Cum_OCumDrawn", 0) == 1) && Installed()    ; S365 R7
-        OCumMaleScript male = _OCumMale()
-        If male && male.OCumSpell
-            male.OCumSpell.Cast(a)
-        Else
-            OCumScript main = _OCumMain()
-            If main && main.OCumSpell
-                main.OCumSpell.Cast(a)
-            EndIf
+    _HoldOCumDecal(a)
+    _HoldSexLabDecal(a)
+EndFunction
+
+; S413 settings (both default ON; DeD_MCM + the panel's Cum page):
+;   SNBaka.CumHoldDecals  - "Cum Lasts" overrides OCum's and SexLab's own decal timers
+;   SNBaka.CumDrawMissing - DeD draws the vaginal / anal decal OCum is set not to draw
+Bool Function _HoldsDecals() Global
+    Return StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1
+EndFunction
+
+; OCum removes its decals when its timed effect ends (OCumEffect.OnEffectFinish), and a re-cast ends the running one, so
+; the effect is stretched natively past DeD's own expiry. DeD clears first.
+Function _HoldOCumDecal(Actor a) Global
+    If !a || !_HoldsDecals() || !Installed()
+        Return
+    EndIf
+    If DeDService.GetStateString(a, "cum.last_source", "") != "ocum" && StorageUtil.GetIntValue(a, "DeD_Cum_OCumDrawn", 0) != 1    ; S365 R7
+        Return
+    EndIf
+    Spell sp = None
+    OCumMaleScript male = _OCumMale()
+    If male
+        sp = male.OCumSpell
+    EndIf
+    If !sp
+        OCumScript main = _OCumMain()
+        If main
+            sp = main.OCumSpell
         EndIf
     EndIf
-    _HoldSexLabDecal(a)
+    If !sp
+        Return
+    EndIf
+    Float remain = _ExpiresOf(a) - _PlayClock()
+    If remain < 0.0
+        remain = 0.0
+    EndIf
+    Int held = DeDService.HoldEffect(a, sp, remain + 2.0 * _CumCadence() + 30.0)
+    Debug.Trace("[SNBaka] cum hold: " + a.GetDisplayName() + " OCum timer held for " + (remain as Int) + "s more (" + held + " effect(s)) (S413)")
+EndFunction
+
+; In a player scene OCum draws an inside finish only with its "Enable external overlays for vaginal/anal scenes" on.
+; OCum's own "Disable cum decals" is never overridden (CumOntoArea obeys it too).
+Function _DrawMissingOCum(Actor a, String asArea) Global
+    String area = _OCumArea(asArea)
+    If !a || (area != "vagina" && area != "rectum")
+        Return
+    EndIf
+    OCumScript main = _OCumMain()
+    OCumMaleScript male = _OCumMale()
+    If !main || !male || main.enableVagAnOverlays
+        Return    ; OCum drew it itself
+    EndIf
+    If main.disableCumDecal || StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) != 1
+        Debug.Trace("[SNBaka] cum decal: none for " + a.GetDisplayName() + " at " + area + " -- OCum is set not to draw it and DeD does not override (S413)")
+        Return
+    EndIf
+    String tex = "VaginalCreampie" + Utility.RandomInt(1, 3)
+    If area == "rectum"
+        tex = "Anal" + Utility.RandomInt(1, 4)
+    EndIf
+    StorageUtil.SetIntValue(a, "DeD_Cum_OCumDrawn", 1)
+    Int slot = male.CumOntoArea(a, tex, "Body")
+    Debug.Trace("[SNBaka] cum decal: drew " + tex + " on " + a.GetDisplayName() + " (body overlay " + slot + ", -1 = no free one), OCum is set not to (S413)")
+    _HoldOCumDecal(a)
 EndFunction
 
 ; REV-132b bio-fragment windowing (~1 min open per ~10 min of marked time), per actor, on the play clock.

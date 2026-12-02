@@ -324,6 +324,8 @@ namespace DeD
 	}
 	static std::string DeD_GetDownKind(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetDownKind(Id(a)) : std::string{}; }   // S374
 	static std::string DeD_GetEncounterRole(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetEncounterRole(Id(a)) : std::string{}; }   // S374
+	extern std::atomic_bool g_roleDecorator;   // Plugin.cpp
+	static bool DeD_IsRoleDecoratorNative(RE::StaticFunctionTag*) { return g_roleDecorator.load(); }   // S409
 	static bool DeD_PanicRelease(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().PanicRelease(Id(a)); }   // S369 Y5
 	static void DeD_ScenePacifyBegin(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyBegin(Id(a)); }
 	static void DeD_ScenePacifyEnd(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyEnd(Id(a)); }
@@ -350,6 +352,25 @@ namespace DeD
 	// S363: the helper's potion goes to the downed target, who drinks it (the heal plays out; up at 30%)
 	static std::int32_t DeD_GiveHelpUpHealing(RE::StaticFunctionTag*, RE::Actor* h, RE::Actor* t) { return DeD::Downed::GetSingleton().GiveHealing(Id(h), Id(t)); }
 	static RE::TESIdleForm* DeD_DownedKillMove(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().KillMoveFor(a); }
+
+	// S413: the play clock's source, and the hold on a timed effect. HoldEffect pushes the end of every running effect of
+	// a_spell on the actor out to a_remain seconds from now and returns how many it held. It never casts: OCum removes the
+	// decals when its effect ENDS, and a second cast ends the first one.
+	static float DeD_GetPlaySeconds(RE::StaticFunctionTag*) { return static_cast<float>(Scheduler::GetSingleton().PlaySeconds()); }
+	static std::int32_t DeD_HoldEffect(RE::StaticFunctionTag*, RE::Actor* a, RE::SpellItem* a_spell, float a_remain)
+	{
+		auto* mt = a && a_spell ? a->AsMagicTarget() : nullptr;
+		if (!mt || a_remain <= 0.0f) return 0;
+		std::int32_t n = 0;
+		mt->VisitActiveEffects([&](RE::ActiveEffect* e) {
+			if (e && e->spell == a_spell && e->duration > 0.0f && e->elapsedSeconds < e->duration) {
+				e->duration = (std::max)(e->duration, e->elapsedSeconds + a_remain);
+				++n;
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		return n;
+	}
 
 	// S365 G2 (the cum module's rain / snow rule; audit spec 7.5 / pending-s365 README): anything solid straight
 	// above the actor's head within 2,000 units (a line-of-sight ray: statics, buildings, rock overhangs, trees)
@@ -456,6 +477,7 @@ namespace DeD
 		a_vm->RegisterFunction("GetRecordAggression", kScriptName, DeD_GetRecordAggression);   // S381 AE6
 		a_vm->RegisterFunction("GetDownKind", kScriptName, DeD_GetDownKind);           // S374
 		a_vm->RegisterFunction("GetEncounterRole", kScriptName, DeD_GetEncounterRole); // S374
+		a_vm->RegisterFunction("IsRoleDecoratorNative", kScriptName, DeD_IsRoleDecoratorNative); // S409
 		a_vm->RegisterFunction("ScenePacifyBegin", kScriptName, DeD_ScenePacifyBegin);
 		a_vm->RegisterFunction("ScenePacifyEnd", kScriptName, DeD_ScenePacifyEnd);
 		a_vm->RegisterFunction("SetRestrained", kScriptName, DeD_SetRestrained);
@@ -477,7 +499,9 @@ namespace DeD
 		a_vm->RegisterFunction("AllowDownedTalk", kScriptName, DeD_AllowDownedTalk);
 		a_vm->RegisterFunction("RestrainFor", kScriptName, DeD_RestrainFor);
 		a_vm->RegisterFunction("ResetDowned", kScriptName, DeD_ResetDowned);
-		SKSE::log::info("[DeDService] Papyrus functions registered (65).");
+		a_vm->RegisterFunction("GetPlaySeconds", kScriptName, DeD_GetPlaySeconds);   // S413
+		a_vm->RegisterFunction("HoldEffect", kScriptName, DeD_HoldEffect);           // S413
+		SKSE::log::info("[DeDService] Papyrus functions registered (68).");
 		return true;
 	}
 }

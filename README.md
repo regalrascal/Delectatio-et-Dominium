@@ -19,17 +19,25 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-063) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-064) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.3
+What's new in 0.6.4
 -------------------
 
-**0.6.3 "Back on Your Feet"** - DeD Defeat is now **DeD Defeat** (names only; saves and settings carry over).
+**0.6.4 "Keeping Time"** - fixes. Run the installer again and choose Replace, not Merge.
+- **The "Decorator 'get_ded_encounter_role' not found" message** is fixed: DeD registers it when the game starts.
+- **Timers count play time:** cum, Fill Her Up and DeD's background timers stop while the game is paused.
+- **Cum decals stay as long as Cum Lasts says,** and DeD draws the ones OCum is set to skip (two settings, both on).
+- **Spank marks really fade:** less red bit by bit over a few game hours, longer after a harder spanking.
+- **Fill Her Up:** no more endlessly repeated fill text; the cue survives OStimNet's clean-up after a climax.
+- **DeD Defeat:** companions downed mid-encounter join it, waiting winners keep their distance, and may help their own up.
+
+**0.6.3 "Back on Your Feet"** - DeD Downed is now **DeD Defeat** (names only; saves and settings carry over).
 - **No more enemies stuck peaceful:** after a defeat, enemies and companions fight again as they should; saves already
   affected are cleaned up at load.
 - **Free camera while down:** TFC and photo modes work while you lie beaten; DeD's own camera turning is now an option

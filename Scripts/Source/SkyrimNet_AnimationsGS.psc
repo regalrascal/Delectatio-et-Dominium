@@ -1402,7 +1402,14 @@ String Function _GSReplace(String asIn, String asFind, String asWith)
     String s = asIn
     Int iPos = StringUtil.Find(s, asFind)
     While iPos != -1
-        s = StringUtil.Substring(s, 0, iPos) + asWith + StringUtil.Substring(s, iPos + StringUtil.GetLength(asFind))
+        ; S407: Substring(s, 0, 0) is the WHOLE string (length 0 = to the end), so no head part at position 0.
+        String sHead = ""
+        If iPos > 0
+            sHead = StringUtil.Substring(s, 0, iPos)
+        Else
+            Debug.Trace("[SNAnimGS] _GSReplace: match at position 0 (S407)")
+        EndIf
+        s = sHead + asWith + StringUtil.Substring(s, iPos + StringUtil.GetLength(asFind))
         iPos = StringUtil.Find(s, asFind, iPos + StringUtil.GetLength(asWith))
     EndWhile
     Return s

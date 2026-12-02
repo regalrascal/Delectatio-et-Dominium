@@ -133,9 +133,10 @@ namespace DeD
 	}
 
 	// ---------- registration / presence (section 1.1) ----------
-	bool ServiceState::Register(const std::string& a_moduleID, const std::string& a_key,
+	bool ServiceState::Register(const std::string& a_moduleIDIn, const std::string& a_keyIn,
 		ValueType a_type, bool a_actorKeyed, const std::string& a_defaultSerialized)
 	{
+		const std::string a_moduleID = LowerKey(a_moduleIDIn), a_key = LowerKey(a_keyIn);   // S413
 		std::lock_guard lock(m_mutex);
 		if (a_moduleID.empty() || a_key.empty() || a_key.find('.') != std::string::npos) return false;
 		const std::string dotted = a_moduleID + "." + a_key;
@@ -167,7 +168,7 @@ namespace DeD
 	bool ServiceState::RemoveState(const std::string& a_moduleID, const std::string& a_key)
 	{
 		std::lock_guard lock(m_mutex);
-		const std::string dotted = a_moduleID + "." + a_key;
+		const std::string dotted = LowerKey(a_moduleID + "." + a_key);
 		if (m_registrations.erase(dotted) == 0) return false;
 		m_values.erase(dotted);
 		return true;
@@ -176,34 +177,34 @@ namespace DeD
 	bool ServiceState::ModuleActive(const std::string& a_moduleID) const
 	{
 		std::lock_guard lock(m_mutex);
-		return m_activeModules.count(a_moduleID) != 0;
+		return m_activeModules.count(LowerKey(a_moduleID)) != 0;
 	}
 
 	// ---------- state access (section 1.2) ----------
 	const Registration* ServiceState::FindRegistration(const std::string& a_dotted) const
 	{
 		std::lock_guard lock(m_mutex);
-		auto it = m_registrations.find(a_dotted);
+		auto it = m_registrations.find(LowerKey(a_dotted));
 		return it == m_registrations.end() ? nullptr : &it->second;
 	}
 
 	bool ServiceState::Set(const std::string& a_dotted, std::uint32_t a_ownerFormID, const StateValue& a_value)
 	{
 		std::lock_guard lock(m_mutex);
-		auto it = m_registrations.find(a_dotted);
+		auto it = m_registrations.find(LowerKey(a_dotted));
 		if (it == m_registrations.end() || it->second.type != a_value.type) return false;
 		if (!it->second.actorKeyed) a_ownerFormID = 0;
-		m_values[a_dotted][a_ownerFormID] = a_value;
+		m_values[it->first][a_ownerFormID] = a_value;
 		return true;
 	}
 
 	bool ServiceState::Get(const std::string& a_dotted, std::uint32_t a_ownerFormID, StateValue& a_out) const
 	{
 		std::lock_guard lock(m_mutex);
-		auto rit = m_registrations.find(a_dotted);
+		auto rit = m_registrations.find(LowerKey(a_dotted));
 		if (rit == m_registrations.end()) return false;
 		if (!rit->second.actorKeyed) a_ownerFormID = 0;
-		auto vit = m_values.find(a_dotted);
+		auto vit = m_values.find(rit->first);
 		if (vit == m_values.end()) return false;
 		auto oit = vit->second.find(a_ownerFormID);
 		if (oit == vit->second.end()) return false;
@@ -220,9 +221,9 @@ namespace DeD
 		// shape: TRUE when any owner's row is a Bool TRUE (owner-0 row for
 		// non-actor-keyed keys).
 		std::lock_guard lock(m_mutex);
-		auto rit = m_registrations.find(a_dotted);
+		auto rit = m_registrations.find(LowerKey(a_dotted));
 		if (rit == m_registrations.end()) return false;
-		auto vit = m_values.find(a_dotted);
+		auto vit = m_values.find(rit->first);
 		if (vit == m_values.end()) return false;
 		if (!rit->second.actorKeyed) {
 			auto oit = vit->second.find(0);
@@ -244,7 +245,7 @@ namespace DeD
 	{
 		std::lock_guard lock(m_mutex);
 		bool any = false;
-		const std::string prefix = a_moduleID + ".";
+		const std::string prefix = LowerKey(a_moduleID) + ".";
 		for (auto& [dotted, owners] : m_values) {
 			if (dotted.rfind(prefix, 0) != 0) continue;
 			if (owners.erase(a_actorFormID) > 0) any = true;
@@ -255,7 +256,7 @@ namespace DeD
 	void ServiceState::ClearValue(const std::string& a_moduleID, const std::string& a_key, std::uint32_t a_ownerFormID)
 	{
 		std::lock_guard lock(m_mutex);
-		auto vit = m_values.find(a_moduleID + "." + a_key);
+		auto vit = m_values.find(LowerKey(a_moduleID + "." + a_key));
 		if (vit != m_values.end()) vit->second.erase(a_ownerFormID);
 	}
 
@@ -300,7 +301,7 @@ namespace DeD
 		for (std::uint32_t i = 0; i < modCount; ++i) {
 			std::string m;
 			if (!GetStr(p, end, m)) return false;
-			m_activeModules.insert(m);
+			m_activeModules.insert(LowerKey(m));   // S413
 		}
 		if (!GetU32(p, end, rowCount)) return false;
 		for (std::uint32_t i = 0; i < rowCount; ++i) {
@@ -319,6 +320,7 @@ namespace DeD
 				if (!a_intfc || !a_intfc->ResolveFormID(v.form, resolved)) resolved = 0;
 				v.form = resolved;
 			}
+			dotted = LowerKey(dotted);   // S413: rows saved in another spelling
 			const auto dot = dotted.find('.');
 			if (dot == std::string::npos) continue;
 			const std::string mod = dotted.substr(0, dot);

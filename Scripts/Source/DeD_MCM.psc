@@ -390,6 +390,8 @@ Int _cumFollowUpOID = -1
 ; default 60s = the REV-122 historic cadence; the accept re-arms the rule live).
 Int _cumAmbCadOID = -1
 Int _cumLifeOID = -1    ; S365 leg 2: Cum Lasts (minutes, SNBaka.CumLifetimeMin)
+Int _cumHoldOID = -1    ; S413: SNBaka.CumHoldDecals (register draft)
+Int _cumDrawOID = -1    ; S413: SNBaka.CumDrawMissing (register draft)
 ; S354 (DeD Downed A5b): the REV-68 Acheron Bridge settings are gone with the bridge (S353).
 ; acheron-stale-pacify-sweep spec (REV-186 production) — the manual release valve for stuck pacified
 ; actors: the spec's cadenced sweep was scrapped by user ruling (upstream fix owns prevention), so
@@ -565,6 +567,7 @@ Function _VictorWatchRelease(Actor akWho, Package akHold)
         ActorUtil.RemovePackageOverride(akWho, akHold)
     EndIf
     akWho.ClearLookAt()
+    akWho.ClearKeepOffsetFromActor()   ; S405: the ring place ends with the watch
     If !akWho.IsDead()
         akWho.EvaluatePackage()
     EndIf
@@ -625,6 +628,20 @@ Event OnDeDVictorWatch(String asEventName, String asStrArg, Float afNumArg, Form
             c.EvaluatePackage()
         EndIf
         Debug.Trace("[DeD_MCM] victor watch: " + c.GetDisplayName() + " stands and watches " + focus.GetDisplayName() + " (package " + hold + ") -- S389 / S398")
+    ElseIf what == "ring"
+        ; S405: "ring|<focus FormID>|<x>|<y>|<facing>" - a place on a ring around the one they watch (offsets in the
+        ; focus's own frame), kept by the engine as the focus moves; they stand (DoNothing hold) and never walk up to it
+        String[] parts = PapyrusUtil.StringSplit(asStrArg, "|")
+        If parts.Length >= 5
+            If hold
+                ActorUtil.AddPackageOverride(c, hold, 31, 1)
+                c.EvaluatePackage()
+            EndIf
+            c.KeepOffsetFromActor(focus, parts[2] as Float, parts[3] as Float, 0.0, 0.0, 0.0, parts[4] as Float, 150.0, 60.0)
+            Debug.Trace("[DeD_MCM] victor watch: " + c.GetDisplayName() + " keeps a place by " + focus.GetDisplayName() + " (" + parts[2] + ", " + parts[3] + ") -- S405")
+        Else
+            Debug.Trace("[DeD_MCM] victor watch: bad ring argument " + asStrArg + " -- S405")
+        EndIf
     ElseIf what == "walk"
         If hold
             ActorUtil.RemovePackageOverride(c, hold)
@@ -693,8 +710,18 @@ Event OnDeDReviveApproach(String asEventName, String asStrArg, Float afNumArg, F
     If !c || c.IsDead() || c == p
         Return
     EndIf
-    Debug.Trace("[DeD_MCM] revive approach: " + c.GetDisplayName() + " paths to the player -- S363")
-    Bool arrived = c.PathToReference(p, 1.0)
+    ; S405: a FormID in the argument - a victor walking to a beaten fellow to help them up
+    ObjectReference dest = p
+    If asStrArg != "" && asStrArg != "player"
+        Actor t = Game.GetForm(asStrArg as Int) as Actor
+        If !t || t.IsDead()
+            Debug.Trace("[DeD_MCM] revive approach: no living target " + asStrArg + " -- S405")
+            Return
+        EndIf
+        dest = t
+    EndIf
+    Debug.Trace("[DeD_MCM] revive approach: " + c.GetDisplayName() + " paths to " + (dest as Actor).GetDisplayName() + " -- S363 / S405")
+    Bool arrived = c.PathToReference(dest, 1.0)
     Debug.Trace("[DeD_MCM] revive approach: " + c.GetDisplayName() + " PathToReference returned " + arrived + " -- S363")
 EndEvent
 
@@ -708,7 +735,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.3"   ; S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.6.4"   ; S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -1465,11 +1492,15 @@ Event OnPageReset(String page)
                 ; key SNBaka.CumAmbientCadence, default 60s = the historic cadence).
                 _cumAmbCadOID = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), "{0}s")
                 _cumLifeOID = AddSliderOption("Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), "{0} min")
+                _cumHoldOID = AddToggleOption("Cum Lasts Overrides Decal Timers", StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1)
+                _cumDrawOID = AddToggleOption("Draw Decals OCum Skips", StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) == 1)
             Else
                 _moreCumOID = AddToggleOption("More Cum", Main.bMoreCumEnabled, OPTION_FLAG_DISABLED)
                 _cumFollowUpOID = AddToggleOption("Follow-up Prompt", Main.bCumFollowUpNarration, OPTION_FLAG_DISABLED)
                 _cumAmbCadOID = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), "{0}s", OPTION_FLAG_DISABLED)
                 _cumLifeOID = AddSliderOption("Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), "{0} min", OPTION_FLAG_DISABLED)
+                _cumHoldOID = AddToggleOption("Cum Lasts Overrides Decal Timers", StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1, OPTION_FLAG_DISABLED)
+                _cumDrawOID = AddToggleOption("Draw Decals OCum Skips", StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) == 1, OPTION_FLAG_DISABLED)
             EndIf
         Else
             _cumDetectOID = AddToggleOption("Cum Cues (OCum not installed)", False, OPTION_FLAG_DISABLED)
@@ -1479,6 +1510,8 @@ Event OnPageReset(String page)
             _cumFollowUpOID = -1
             _cumAmbCadOID   = -1
             _cumLifeOID     = -1
+            _cumHoldOID     = -1
+            _cumDrawOID     = -1
         EndIf
     ElseIf page == "Fill Her Up" && Main
         ; REV-80: promoted from the dissolved Plugins page (one integration,
@@ -1735,6 +1768,12 @@ Event OnOptionSelect(Int option)
         Else
             Debug.Notification("Cum cues disabled.")
         EndIf
+    ElseIf option == _cumHoldOID    ; S413
+        StorageUtil.SetIntValue(None, "SNBaka.CumHoldDecals", 1 - StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1))
+        SetToggleOptionValue(_cumHoldOID, StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1)
+    ElseIf option == _cumDrawOID    ; S413
+        StorageUtil.SetIntValue(None, "SNBaka.CumDrawMissing", 1 - StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1))
+        SetToggleOptionValue(_cumDrawOID, StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) == 1)
     ElseIf option == _moreCumOID
         ; REV-134c (register 24, ruled at REV-133c; built into the live MCM here
         ; -- the §148 wrong-script fix). Default is OFF (motherboard property
@@ -3168,6 +3207,10 @@ Event OnOptionHighlight(Int option)
         SetInfoText("Enable/disable the SkyrimNet cum detection cues created by this module.")
     ElseIf option == _decalOID
         SetInfoText("Pick the cum decal source for this module to apply and track.")
+    ElseIf option == _cumHoldOID    ; S413 drafts
+        SetInfoText("Keeps cum decals on for as long as Cum Lasts says, instead of OCum's and SexLab's own timers. Off: their timers decide when the decals go.")
+    ElseIf option == _cumDrawOID
+        SetInfoText("When OCum is set not to show vaginal and anal finishes on the body, DeD draws them with OCum's decals. Off: OCum's setting decides.")
     ElseIf option == _moreCumOID
         SetInfoText("Adds additional location friendly cum decals on orgasm events.")
     ElseIf option == _cumFollowUpOID
@@ -3798,6 +3841,8 @@ String Function _PanelCumGroups()
     r += "," + _pT("cum.followup", "Follow-up Prompt", Main.bCumFollowUpNarration, "Additional direct narration for cum application events")
     r += "," + _pS("cum.ambcad", "Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), 15.0, 240.0, 5.0, "s")
     r += "," + _pS("cum.life", "Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), 1.0, 60.0, 1.0, " min")
+    r += "," + _pT("cum.hold", "Cum Lasts Overrides Decal Timers", StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1, "Keeps cum decals on for as long as Cum Lasts says, instead of OCum's and SexLab's own timers. Off: their timers decide when the decals go.")
+    r += "," + _pT("cum.draw", "Draw Decals OCum Skips", StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) == 1, "When OCum is set not to show vaginal and anal finishes on the body, DeD draws them with OCum's decals. Off: OCum's setting decides.")
     Return _pG("Cum Detection (OCum / SexLab)", r, False)
 EndFunction
 
@@ -4052,6 +4097,10 @@ Bool Function _PanelApply(String k, String v)
         StorageUtil.SetIntValue(None, "SNBaka.CumExtraSource", i - 1)
     ElseIf k == "cum.more"
         Main.bMoreCumEnabled = b
+    ElseIf k == "cum.hold"    ; S413
+        StorageUtil.SetIntValue(None, "SNBaka.CumHoldDecals", b as Int)
+    ElseIf k == "cum.draw"
+        StorageUtil.SetIntValue(None, "SNBaka.CumDrawMissing", b as Int)
     ElseIf k == "cum.followup"
         Main.bCumFollowUpNarration = b
     ElseIf k == "cum.ambcad"
