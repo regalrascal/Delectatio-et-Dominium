@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.21)
+project(DeDDownedHookTests LANGUAGES CXX)
+enable_testing()
+add_executable(hook_slots hook_slots.cpp)
+target_compile_features(hook_slots PRIVATE cxx_std_17)
+add_test(NAME hook_slots COMMAND hook_slots)
