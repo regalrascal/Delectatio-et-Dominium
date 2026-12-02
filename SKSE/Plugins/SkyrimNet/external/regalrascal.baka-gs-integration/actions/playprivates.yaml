@@ -25,7 +25,7 @@ description: |
 
   CONSEQUENCES:
   - Target panics and is held in place
-  - Fires baka_panic event — severe trauma, maximum relationship damage
+  - Severe trauma, maximum relationship damage
   - The target will be deeply affected emotionally and psychologically afterward
 
 questEditorId: SkyrimNet_BakaIntegration

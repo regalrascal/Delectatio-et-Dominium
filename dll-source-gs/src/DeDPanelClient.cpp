@@ -1,3 +1,4 @@
+#include "Utf8Safe.h"   // S380 A2
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 #include "DeDPanelClient.h"
@@ -183,7 +184,7 @@ static std::string SectionJson(std::uint32_t targetFormID) {
     json out{ { "module", kModuleId }, { "section", "main" }, { "tab", s_lastTab }, { "layout", "plates" },
         { "tabs", tabs }, { "items", items }, { "header", header }, { "footer", footer } };
     if (s_cats.empty()) out["notice"] = { { "title", "No poses" }, { "text", "poses.js could not be read" } };
-    return out.dump();
+    return utf8safe::Dump(out);
 }
 
 // Ask the controller to capture the panel's target the way OpenSelector captures the crosshair.

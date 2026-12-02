@@ -11,7 +11,7 @@ description: |
     beast is right on top of them.
 
   Pick the creature as one actor and the human victim as the other (order does not matter). Against an
-  NPC it may or may not succeed (it can be fought off); against the player it triggers a struggle QTE.
+  NPC it may or may not succeed (it can be fought off); against the player it starts a struggle they must win to break free.
   A hit during it frees the victim and resumes the fight.
 
   DO NOT USE:

@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.6.3 — Back on Your Feet
+
+DeD Downed is renamed **DeD Defeat** in everything you see (the files and your saves keep working as before).
+
+- **Persistent pacification fixed.** Baka made every scene's attacker an ally of its victim and a DeD defeat never undid
+  it, so enemies stayed peaceful toward you and your companions for good. With DeD Defeat active, scenes no longer make
+  that link (a Baka capture still does, until Release, Help Up or Panic Reset); without it, the link is recorded and
+  undone when the down ends. A companion's leftover scene hold (unseen, unwilling to fight) now ends with her down. Saves
+  already affected are cleaned up at every load (bandits who stood down and joined you after a Help Up are kept).
+- **Free camera while down** (on by default): TFC and photo modes open while you are down; you stay down and the
+  encounter goes on. **"DeD turns the camera"** (off by default): DeD's own camera turning, now optional; Cinemacam's
+  camera is borrowed only with it on, and never during your scenes.
+- **Hold Jump to break free** (on by default): Jump held 10 seconds while down gets you and your downed companions up
+  (half health after a defeat; a Baka down keeps your health) and ends the encounter. Not during scenes or struggles.
+- **Panic Reset** ends a running encounter outright: no up-and-down stumbling, no fade, no move.
+- **The end of a defeat:** you stay down through the linger and the fade (no more getting attacked a second before it);
+  the fade waits for any scene you or a companion is in; a paused game no longer runs the encounter's clocks.
+- **The winners** stay close and watch - mostly you, some your downed companions. A third party now has to actually
+  strike a winner to interrupt, and the party never gets up among living winners; the most winners in an encounter is a
+  setting (default 6); sell and enslave always come last.
+- **Quicker encounter scenes** (x2 by default) through SkyrimNet SexLab's enjoyment, only while the scene runs; a scene
+  you are in keeps your own pace unless "Quicker scenes with you in them" is on.
+- **Baka downs** keep the health you had; a hostile's blow during one turns it into a defeat.
+- **Other defeat mods:** with SexLab Defeat, ODefeat or Naked Defeat installed, DeD Defeat catches no killing blows and
+  shows a message when you go down.
+- **Fixes:** the Wounded penalty can no longer kill you at the get-up; the mouse look's up / down; the robbery report as a
+  scrolling list; "Where you come to" after a defeat (where you fell, asked, or somewhere safer).
+
 ## v0.6.2 — Who Did This?
 
 - **While downed.** The crawl works (DeD drives the vanilla bleedout locomotion from your input, with wall and ground

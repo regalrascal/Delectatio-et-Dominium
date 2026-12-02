@@ -69,13 +69,13 @@
     revenge. Other characters' feelings and likely reactions are future
     moments, never this justification -- never spend the line on anyone
     but the actor taking the turn. Keep it one line, at most about forty
-    words. [REV-178d Leg 3.1, the user's pen]
+    words.
 
     Answer with EXACTLY these lines, no preamble:
     SUBJECT: <exact name from the subject pool>
     TARGET: <exact name from the potential targets>
     ACTION: <action name from the library>
-    (Prefer the action's exact catalog name — its description wording is a last resort. [DRAFT -- REV-178a Leg 4])
+    (Prefer the action's exact catalog name — its description wording is a last resort.)
     CASE: <one line — why this subject, this action, this target, from the facts you were given>
     REACT: <the ONE other reaction this moment earns -- pspeech, pthought, or thought; narration is always on -- or none>
     or:
@@ -85,7 +85,7 @@
 
     If the name you want to target is not among the potential targets, choose
     the closest available candidate who fits the intent, or re-answer with an
-    available name. [DRAFT -- REV-178a Leg 3, the user's pen]
+    available name.
 [ end system ]
 
 [ user ]
@@ -130,7 +130,7 @@
     (scene context: {{ eh|length }} chars){% else %}(the scene is quiet — nothing recent){% endif %}
 
     ## Relevant memories (what the character remembers — read, do not repeat verbatim)
-    {% set mems = get_relevant_memories(5) %}{% if mems|length > 0 %}{{ mems }}{% else %}(no memories on file){% endif %} [DRAFT -- REV-178a Leg 5]
+    {% set mems = get_relevant_memories(5) %}{% if mems|length > 0 %}{{ mems }}{% else %}(no memories on file){% endif %}
 
     ## The action library (the full module set -- ungated for this mode)
     {{ actionLibrary }}

@@ -1,0 +1,23 @@
+name: "gsanim_player_self_pose"
+description: "The player strikes a GS pose THEMSELVES (grid pick with no crosshair target): nearby characters react. S379 - closes the gap left by REV-137f (event-log only) / REV-174f (triggers for NPC poses only)."
+# [S379] The emission is SkyrimNet_AnimationsGS.psc OnPoseSelected's player leg:
+#   RegisterEvent("gsanim_player_pose", "<Player> strikes a deliberate pose / a pose - <desc>, holding it for show.", PlayerRef, None)
+# Not to be confused with gsanim_pose_player.yaml (event gsanim_pose_player = a pose the player DIRECTS an NPC into).
+# Same shape as that sibling (REV-174k flat content + the REV-179 render seam: the cue text arrives as event_data).
+# Register DRAFT at the user's pen (entry 109).
+
+eventCriteria:
+  eventType: "gsanim_player_pose"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ event_data }}
+    What the cue described is the whole of what happened.
+
+audience: "nearby_npcs"
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 7
+interrupt: false

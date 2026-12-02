@@ -460,6 +460,16 @@ Event OnGameReload()
     EndIf
     _RegisterDeDKeys()
     _RegisterReviveEvent()   ; S363 (DeD Downed revive R2)
+    _VictorWatchClear("a load")   ; S389: an encounter is not saved, its watchers' holds would be
+    _VictorCalmClear("a load")    ; S391: nor is the victors' calm
+    ; S386 (audit B1): GS Poses' muse toggle is session-scoped, and the alias meant to reset it at a load never binds
+    ; (its script sits on the quest, not the alias, in SkyrimNet_AnimationsGS.esp). This event does arrive on every
+    ; load, and the flag is a plain StorageUtil key, so the reset lives here; no GS script is referenced.
+    Debug.Trace("[DeD] reload: GS muse flag " + StorageUtil.GetIntValue(None, "GSAnim.Muse", 0) + " at the load -- S386")
+    If StorageUtil.GetIntValue(None, "GSAnim.Muse", 0) == 1
+        StorageUtil.SetIntValue(None, "GSAnim.Muse", 0)
+        Debug.Trace("[DeD] reload: GS muse reset to off (session-scoped) -- S386")
+    EndIf
 EndEvent
 
 ; S363 (DeD Downed revive, user rules R1-R6): DeDDowned.dll sends DeD_ReviveApproach (sender = the companion) when a
@@ -469,7 +479,168 @@ Function _RegisterReviveEvent()
     RegisterForModEvent("DeD_ReviveApproach", "OnDeDReviveApproach")
     RegisterForModEvent("DeD_ThiefShow", "OnDeDThiefShow")         ; S363 K4 / D-K6
     RegisterForModEvent("DeD_ThiefRelease", "OnDeDThiefRelease")   ; S363 K4
+    RegisterForModEvent("SlaveTats-added", "OnSlaveTatsAdded")     ; S386: another mod applied a mark
+    RegisterForModEvent("DeD_VictorWatch", "OnDeDVictorWatch")     ; S389: the victors stay and watch
+    RegisterForModEvent("DeD_VictorCalm", "OnDeDVictorCalm")       ; S391: the victors are calmed for the encounter
 EndFunction
+
+; S392: DeDDowned.dll no longer calms the victors (an unaggressive enemy reads as no enemy, and calmed enemies did not
+; fight back - S363 J3); the handler and the load-time clear stay so a save made with [REV-209] gets its aggression back.
+; S391: DeDDowned.dll sends DeD_VictorCalm "on" for every victor of a party defeat (Aggression 0: they start no fight of
+; their own - a rabbit, a captive, a passer-by - but still defend themselves), "off" when the encounter and the "after"
+; are over, and "clear" (sender = the player) for everyone. The old value is kept in DeD.CalmAgg on the actor and the
+; list in DeD.VictorCalm, so a save made mid-encounter is put right at the next load.
+Function _VictorCalmRelease(Actor akWho)
+    If !akWho || !StorageUtil.HasFloatValue(akWho, "DeD.CalmAgg")
+        Return
+    EndIf
+    Float old = StorageUtil.GetFloatValue(akWho, "DeD.CalmAgg", 0.0)
+    akWho.SetActorValue("Aggression", old)
+    StorageUtil.UnsetFloatValue(akWho, "DeD.CalmAgg")
+    If !akWho.IsDead()
+        akWho.EvaluatePackage()
+    EndIf
+    Debug.Trace("[DeD_MCM] victor calm: " + akWho.GetDisplayName() + " aggression back to " + old + " -- S391")
+EndFunction
+
+Function _VictorCalmClear(String asWhy)
+    Actor p = Game.GetPlayer()
+    Int n = StorageUtil.FormListCount(p, "DeD.VictorCalm")
+    If n <= 0
+        Return
+    EndIf
+    Int i = 0
+    While i < n
+        _VictorCalmRelease(StorageUtil.FormListGet(p, "DeD.VictorCalm", i) as Actor)
+        i += 1
+    EndWhile
+    StorageUtil.FormListClear(p, "DeD.VictorCalm")
+    Debug.Trace("[DeD_MCM] victor calm: " + n + " victor(s) released (" + asWhy + ") -- S391")
+EndFunction
+
+Event OnDeDVictorCalm(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor p = Game.GetPlayer()
+    If asStrArg == "clear"
+        _VictorCalmClear("asked")
+        Return
+    EndIf
+    Actor c = akSender as Actor
+    If !c || c == p
+        Return
+    EndIf
+    If asStrArg == "off"
+        _VictorCalmRelease(c)
+        StorageUtil.FormListRemove(p, "DeD.VictorCalm", c, True)
+        Return
+    EndIf
+    If asStrArg == "on" && !c.IsDead()
+        If !StorageUtil.HasFloatValue(c, "DeD.CalmAgg")
+            StorageUtil.SetFloatValue(c, "DeD.CalmAgg", c.GetActorValue("Aggression"))
+        EndIf
+        StorageUtil.FormListAdd(p, "DeD.VictorCalm", c, False)
+        c.SetActorValue("Aggression", 0.0)
+        c.StopCombatAlarm()
+        Debug.Trace("[DeD_MCM] victor calm: " + c.GetDisplayName() + " unaggressive (was " + StorageUtil.GetFloatValue(c, "DeD.CalmAgg", 0.0) + ") -- S391")
+    EndIf
+EndEvent
+
+; S389 (user: "the bandits that beat us all went back about their business leaving us where we lay. They should stay
+; nearby looking at us, ready to approach when it's their turn"): DeDDowned.dll sends DeD_VictorWatch for everyone who
+; beat the party and waits - "walk" (come to the player), "hold" (stand still and watch), "off" (released: their turn, a
+; fight, the end), and "clear" (sender = the player: everyone). The stand is DeD_DownedHoldPackage (DeD_Framework.esp
+; 0x807, a DoNothing package) as a PapyrusUtil override; the look is SetLookAt. Package overrides are saved, so the
+; watchers are listed in DeD.VictorWatch and released at every load (an encounter is not saved).
+Package Function _VictorWatchPackage()
+    If !Game.IsPluginInstalled("DeD_Framework.esp")
+        Return None
+    EndIf
+    Return Game.GetFormFromFile(0x807, "DeD_Framework.esp") as Package
+EndFunction
+
+Function _VictorWatchRelease(Actor akWho, Package akHold)
+    If !akWho
+        Return
+    EndIf
+    If akHold
+        ActorUtil.RemovePackageOverride(akWho, akHold)
+    EndIf
+    akWho.ClearLookAt()
+    If !akWho.IsDead()
+        akWho.EvaluatePackage()
+    EndIf
+EndFunction
+
+Function _VictorWatchClear(String asWhy)
+    Actor p = Game.GetPlayer()
+    Int n = StorageUtil.FormListCount(p, "DeD.VictorWatch")
+    If n <= 0
+        Return
+    EndIf
+    Package hold = _VictorWatchPackage()
+    Int i = 0
+    While i < n
+        _VictorWatchRelease(StorageUtil.FormListGet(p, "DeD.VictorWatch", i) as Actor, hold)
+        i += 1
+    EndWhile
+    StorageUtil.FormListClear(p, "DeD.VictorWatch")
+    Debug.Trace("[DeD_MCM] victor watch: " + n + " watcher(s) released (" + asWhy + ") -- S389")
+EndFunction
+
+Event OnDeDVictorWatch(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor p = Game.GetPlayer()
+    If asStrArg == "clear"
+        _VictorWatchClear("asked")
+        Return
+    EndIf
+    Actor c = akSender as Actor
+    If !c || c == p
+        Return
+    EndIf
+    ; S398: "walk|<FormID>" / "hold|<FormID>" - whom to watch: the player, or a downed companion
+    String what = asStrArg
+    Actor focus = p
+    Int bar = StringUtil.Find(asStrArg, "|")
+    If bar > 0
+        what = StringUtil.Substring(asStrArg, 0, bar)
+        Actor f = Game.GetForm(StringUtil.Substring(asStrArg, bar + 1) as Int) as Actor
+        If f && !f.IsDead()
+            focus = f
+        EndIf
+    EndIf
+    Package hold = _VictorWatchPackage()
+    If what == "off"
+        _VictorWatchRelease(c, hold)
+        StorageUtil.FormListRemove(p, "DeD.VictorWatch", c, True)
+        Debug.Trace("[DeD_MCM] victor watch: " + c.GetDisplayName() + " released -- S389")
+        Return
+    EndIf
+    If c.IsDead()
+        Return
+    EndIf
+    StorageUtil.FormListAdd(p, "DeD.VictorWatch", c, False)
+    c.SetLookAt(focus)
+    If what == "hold"
+        If hold
+            ActorUtil.AddPackageOverride(c, hold, 31, 1)
+            c.EvaluatePackage()
+        EndIf
+        Debug.Trace("[DeD_MCM] victor watch: " + c.GetDisplayName() + " stands and watches " + focus.GetDisplayName() + " (package " + hold + ") -- S389 / S398")
+    ElseIf what == "walk"
+        If hold
+            ActorUtil.RemovePackageOverride(c, hold)
+        EndIf
+        Debug.Trace("[DeD_MCM] victor watch: " + c.GetDisplayName() + " walks to " + focus.GetDisplayName() + " -- S389 / S398")
+        Bool arrived = c.PathToReference(focus, 0.6)
+        Debug.Trace("[DeD_MCM] victor watch: " + c.GetDisplayName() + " PathToReference returned " + arrived + " -- S389")
+    EndIf
+EndEvent
+
+; S386 (the 0.6.2 feedback: "Can we detect when other mods apply tattoos through Slavetats and bring up the custom
+; description box when they do (if that setting is active)?"): SlaveTats sends SlaveTats-added (section, name, actor)
+; for every mark it activates. The SlaveTats module sorts out its own applies and preview try-ons.
+Event OnSlaveTatsAdded(String asSection, String asName, Form akTarget)
+    SNBaka_SlaveTatsModule.OnForeignApplied(asSection, asName, akTarget as Actor)
+EndEvent
 
 ; S363 (DeD Downed K4 / D-K6): DeDDowned.dll holds each robber in an alias of DeD_DownedThieves (DeD_Framework.esp
 ; 0x806, aliases Thief0..3; objective i targets alias i) so the thief is persistent. These two events show the
@@ -537,7 +708,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.2"   ; S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.6.3"   ; S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -1357,9 +1528,9 @@ Event OnPageReset(String page)
         SetCursorFillMode(TOP_TO_BOTTOM)
         AddHeaderOption("Acheron")
         If Acheron.IsProcessingDisabled()
-            AddTextOption("Acheron is switched off", "DeD Downed in charge", OPTION_FLAG_DISABLED)
+            AddTextOption("Acheron is switched off", "DeD Defeat in charge", OPTION_FLAG_DISABLED)
         Else
-            AddTextOption("Acheron is switched on", "DeD Downed waits", OPTION_FLAG_DISABLED)
+            AddTextOption("Acheron is switched on", "DeD Defeat waits", OPTION_FLAG_DISABLED)
         EndIf
         _achPacifyReleaseOID = AddTextOption("Release Stuck Pacified (all)", "Release")
         _achPrepareOID = AddTextOption("Prepare to Remove Acheron", "Run")   ; S342 placeholder (register 75)
@@ -3199,7 +3370,7 @@ Event OnOptionHighlight(Int option)
     ElseIf option == _humanHitChanceOID
         SetInfoText("Chance that a hostile humanoid's melee hit attempts the Struggle at all (shares the same 3s per-victim cooldown as the creature version). Lower this if it triggers too often. Default 25%.")
     ElseIf option == _achPrepareOID && _achPrepareOID != -1
-        SetInfoText("Before removing Acheron from a running playthrough: gets everyone Acheron has down back up and ends every Acheron pacify. Then save and remove Acheron; DeD Downed takes over.")
+        SetInfoText("Before removing Acheron from a running playthrough: gets everyone Acheron has down back up and ends every Acheron pacify. Then save and remove Acheron; DeD Defeat takes over.")
     ElseIf option == _achPacifyReleaseOID && _achPacifyReleaseOID != -1
         SetInfoText("Emergency valve: release every loaded pacified actor that matches the stuck signature (not defeated/bleeding out/dead, not in an active scene, no scene keys set) from Acheron's Pacified list via Acheron.ReleaseActor, and gets everyone Acheron has down back up. See the Papyrus log for who was released.")
     ElseIf option == _stEnabledOID

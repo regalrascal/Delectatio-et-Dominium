@@ -1,4 +1,4 @@
-# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_FeelBreasts
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_role is empty; S380 A3), entry DownedAct_FeelBreasts
 name: FeelBreasts
 description: |
   Grope and fondle the breasts/chest of a DOWNED, helpless victim while they lie defeated on the ground. A SEXUAL, humiliating act on a beaten target who cannot fight back. Valid even mid-combat.
@@ -19,10 +19,10 @@ defaultPriority: 2
 customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
-      - decoratorName: "get_ded_encounter_member"
+      - decoratorName: "get_ded_encounter_role"
         arguments: ["currentActor"]
-        comparisonOperator: "=="
-        expectedValue: 0
+        comparisonOperator: "is_empty"
+        expectedValue: ""
     logicalOperator: "AND"
     required: true
   - conditions:

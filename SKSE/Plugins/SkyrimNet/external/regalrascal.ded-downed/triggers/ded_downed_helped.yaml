@@ -1,0 +1,23 @@
+# S384 (DeD Downed, the 0.6.2 feedback): DRAFT text at the user's pen (register 113). ASCII.
+name: "ded_downed_helped"
+description: "DeD Downed (S384): the player has just helped an enemy they beat back to their feet. The enemy is hurt and cannot fight for now, and is still an enemy."
+
+eventCriteria:
+  eventType: "ded_downed_helped"
+
+response:
+  type: "direct_narration"
+  content: |
+    The one who beat them has just helped this enemy back to their feet. They are hurt
+    and cannot fight for the moment. They are still enemies; the help changes nothing
+    yet. Voice the enemy's reaction to being helped up by the one who beat them, in
+    character, in a line: suspicion, wounded pride, confusion or grudging thanks.
+    {{ event_data }}
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 8
+priority: 8
+interrupt: false

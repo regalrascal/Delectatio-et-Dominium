@@ -754,6 +754,9 @@ Bool Function IsEligible(Actor akA1, Actor akA2, Bool abAllowMidCombat = False)
     If _ChildBoundaryRefused(akA1, akA2, "IsEligible")
         Return False
     EndIf
+    If _DeDEncounterRefused("IsEligible", akA1, akA2)   ; S380 A4
+        Return False
+    EndIf
     If akA1.IsDead() || akA2.IsDead()
         _Log("[SNBaka] IsEligible: blocked — actor dead (" + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + ")")
         Return False
@@ -4129,9 +4132,17 @@ EndFunction
 ; (that's arousal, lingers outside scenes, and was never assigned since OStim isn't a master).
 Faction _ostimFac
 Faction _slAnimFac   ; S378 (menu speed): the SexLab bridge's animating faction, resolved once (was 4 engine calls per check)
+; S381 AE10 (a tester's log: 456 "File OStim.esp does not exist" errors in one session - one per check on a list
+; without OStim): looked up once per load, and only when the plugin is installed. _RegisterModEvents clears the flags.
+Bool _ostimTried
+Bool _tearsTried
 Faction Function _OStimSceneFaction()
-    If !_ostimFac
-        _ostimFac = Game.GetFormFromFile(0x000ECA, "OStim.esp") as Faction
+    If !_ostimFac && !_ostimTried
+        _ostimTried = True
+        If Game.IsPluginInstalled("OStim.esp")
+            _ostimFac = Game.GetFormFromFile(0x000ECA, "OStim.esp") as Faction
+        EndIf
+        Debug.Trace("[SNBaka] OStim scene faction looked up once: " + _ostimFac + " -- S381 AE10")
     EndIf
     Return _ostimFac
 EndFunction
@@ -5229,7 +5240,7 @@ EndFunction
 ; broke the scene mid-animation). Sets Aggression 0 + stops combat; stores the original once
 ; (guarded by the SNBaka.Pacified flag so double-calls during the active anim AND the down
 ; window don't lose it). Never touches the player.
-Function _PacifyActor(Actor ak, Bool on)
+Function _PacifyActor(Actor ak, Bool on, Bool abRecordFallback = False)
     If !ak || ak == PlayerRef
         Return
     EndIf
@@ -5244,6 +5255,7 @@ Function _PacifyActor(Actor ak, Bool on)
         If StorageUtil.GetIntValue(ak, "SNBaka.Pacified", 0) == 0 && StorageUtil.GetIntValue(ak, "GSAnim.Pacified", 0) == 0
             StorageUtil.SetFloatValue(ak, "SNBaka.OrigAggr", ak.GetActorValue("Aggression"))
             StorageUtil.SetIntValue(ak, "SNBaka.Pacified", 1)
+            StorageUtil.SetIntValue(ak, "SNBaka.PacInCombat", ak.IsInCombat() as Int)   ; S381 AE6
         ElseIf StorageUtil.GetIntValue(ak, "SNBaka.Pacified", 0) == 0
             StorageUtil.SetIntValue(ak, "SNBaka.Pacified", 1)   ; GS owns the original; we ride it
         EndIf
@@ -5261,9 +5273,23 @@ Function _PacifyActor(Actor ak, Bool on)
         ; the GS tree still holding means the aggression restore belongs to ITS
         ; release, not ours.
         If StorageUtil.GetIntValue(ak, "GSAnim.Pacified", 0) == 0
-            ak.SetActorValue("Aggression", StorageUtil.GetFloatValue(ak, "SNBaka.OrigAggr", 1.0))
+            ; S381 AE6 (a tester's log: "restored wolf (aggr back to 0.000000)" three times - the original had been
+            ; saved while already zeroed, so the wolf stayed docile for good): a saved 0 on an actor that was fighting
+            ; when it was calmed (or on any actor at a panic reset) gives way to the aggression in its own record,
+            ; unless DeD's stand-down holds it at 0 on purpose
+            Float orig = StorageUtil.GetFloatValue(ak, "SNBaka.OrigAggr", 1.0)
+            If orig <= 0.0 && (abRecordFallback || StorageUtil.GetIntValue(ak, "SNBaka.PacInCombat", 0) == 1) && !DeDService.IsNonViolent(ak)
+                Int rec = DeDService.GetRecordAggression(ak)
+                If rec > 0
+                    Debug.Trace("[SNBaka] _PacifyActor: " + ak.GetDisplayName() + " had a saved aggression of 0 - its record's " + rec + " is restored instead -- S381 AE6")
+                    orig = rec as Float
+                    StorageUtil.SetFloatValue(ak, "SNBaka.OrigAggr", orig)
+                EndIf
+            EndIf
+            ak.SetActorValue("Aggression", orig)
         EndIf
         StorageUtil.SetIntValue(ak, "SNBaka.Pacified", 0)
+        StorageUtil.UnsetIntValue(ak, "SNBaka.PacInCombat")
         ; The Calm EFFECT cast on pacify does NOT end with the aggression restore — with any real
         ; duration it kept "liberated" aggressors becalmed and passive long after the struggle
         ; (confirmed: the giant Joylie broke free from attacked nobody). Dispel it explicitly.
@@ -5324,7 +5350,105 @@ EndFunction
 ; Runs on every genuine liberation: repairs the CURRENT pair even if the caller lost track of it, and
 ; self-heals stale links baked into saves by builds that never reverted them (confirmed symptom: a
 ; giant that had previously beaten Joylie would never attack her again).
+; ===== S397: ally links (relationship rank 4) =====
+; Baka makes a captor or a scene's attacker an ally of its victim so neither re-opens the fight. Testers' persistent
+; pacification was these links never being undone after a DeD defeat. Every link is now recorded with the rank before
+; (StorageUtil on the "from" actor, key SNBaka.AllyPrior.<to FormID>; the list SNBaka.AllyLinks on the "to" actor) and
+; undone when the victim's down ends (DeD_Recovered), on Baka's Release / Help Up, and on Panic Reset.
+Bool Function _DeDOwnsDown(Actor ak)
+    If !ak || !_DDActive()
+        Return False
+    EndIf
+    String k = DeDService.GetDownKind(ak)
+    Return k == "party" || k == "enemy" || k == "bystander" || DeDService.GetEncounterRole(ak) != ""
+EndFunction
+
+Function _AllyLink(Actor akFrom, Actor akTo)
+    If !akFrom || !akTo || akFrom == akTo || akFrom == PlayerRef
+        Return
+    EndIf
+    Int prior = akFrom.GetRelationshipRank(akTo)
+    If prior != 4
+        String k = "SNBaka.AllyPrior." + akTo.GetFormID()
+        If !StorageUtil.HasIntValue(akFrom, k)
+            StorageUtil.SetIntValue(akFrom, k, prior)
+        EndIf
+        StorageUtil.FormListAdd(akTo, "SNBaka.AllyLinks", akFrom, False)
+    EndIf
+    akFrom.SetRelationshipRank(akTo, 4)
+    Debug.Trace("[SNBaka] ally link: " + akFrom.GetDisplayName() + " -> " + akTo.GetDisplayName() + " (rank before " + prior + ") -- S397")
+EndFunction
+
+Function _AllyUndo(Actor akTo, String asWhy)
+    If !akTo
+        Return
+    EndIf
+    Int n = StorageUtil.FormListCount(akTo, "SNBaka.AllyLinks")
+    If n <= 0
+        Return
+    EndIf
+    Int undone = 0
+    Int i = 0
+    While i < n
+        Actor a = StorageUtil.FormListGet(akTo, "SNBaka.AllyLinks", i) as Actor
+        If a
+            String k = "SNBaka.AllyPrior." + akTo.GetFormID()
+            Int prior = StorageUtil.GetIntValue(a, k, 0)
+            If a.GetRelationshipRank(akTo) == 4
+                a.SetRelationshipRank(akTo, prior)
+                undone += 1
+            EndIf
+            StorageUtil.UnsetIntValue(a, k)
+            ; the link back (an NPC victim made an ally of its attacker)
+            String kb = "SNBaka.AllyPrior." + a.GetFormID()
+            If akTo != PlayerRef && StorageUtil.HasIntValue(akTo, kb)
+                If akTo.GetRelationshipRank(a) == 4
+                    akTo.SetRelationshipRank(a, StorageUtil.GetIntValue(akTo, kb, 0))
+                EndIf
+                StorageUtil.UnsetIntValue(akTo, kb)
+                StorageUtil.FormListRemove(a, "SNBaka.AllyLinks", akTo, True)
+            EndIf
+            If !a.IsDead()
+                a.EvaluatePackage()
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    StorageUtil.FormListClear(akTo, "SNBaka.AllyLinks")
+    Debug.Trace("[SNBaka] ally links undone for " + akTo.GetDisplayName() + ": " + undone + " of " + n + " (" + asWhy + ") -- S397")
+EndFunction
+
+; S397 (user ruling 2: saves already affected; "the one exception I'd make is for any bandits that have made the decision
+; to join you after a help-up"): an actor near the player who is an ally of the player (rank 4) while its faction is the
+; player's enemy cannot be a spouse or a friend - it is a link Baka left before S397. It goes back to rank 0. Never: one
+; who stood down after a help-up (DeDService's non-violent mark), a teammate, the captor of a current Baka captivity.
+Function _AllySweepStale(String asWhy)
+    If StorageUtil.GetIntValue(PlayerRef, "SNBaka.CaptureHeld", 0) == 1 || (StorageUtil.GetIntValue(PlayerRef, "SNBaka.Captive", 0) == 1 && _IsDownedAny(PlayerRef))
+        Return   ; a running captivity keeps its links (S399: a capture stands the player up - still running)
+    EndIf
+    Actor[] near = MiscUtil.ScanCellNPCs(PlayerRef, 8000.0, None, True)
+    Int fixed = 0
+    Int i = 0
+    While i < near.Length
+        Actor a = near[i]
+        If a && a != PlayerRef && a.GetRelationshipRank(PlayerRef) == 4 && a.GetFactionReaction(PlayerRef) == 1 && !a.IsPlayerTeammate()
+            Bool joined = _DDActive() && DeDService.IsNonViolent(a)
+            If !joined
+                a.SetRelationshipRank(PlayerRef, 0)
+                StorageUtil.UnsetIntValue(a, "SNBaka.AllyPrior." + PlayerRef.GetFormID())
+                StorageUtil.FormListRemove(PlayerRef, "SNBaka.AllyLinks", a, True)
+                a.EvaluatePackage()
+                fixed += 1
+                Debug.Trace("[SNBaka] stale ally link reset: " + a.GetDisplayName() + " is your enemy by faction, rank 4 -> 0 (" + asWhy + ") -- S397")
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    Debug.Trace("[SNBaka] stale ally sweep (" + asWhy + "): " + near.Length + " near, " + fixed + " reset -- S397")
+EndFunction
+
 Function _ClearAggressorBonds(Actor akVictim)
+    _AllyUndo(akVictim, "bonds cleared")   ; S397
     Actor[] loaded = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
     Int i = 0
     While i < loaded.Length
@@ -5416,7 +5540,7 @@ Function _PacifyNearbyHostiles(Actor akVictim, Float radius = 3000.0)
                 _PacifyActor(a, True)
                 a.StopCombat()
                 a.StopCombatAlarm()
-                a.SetRelationshipRank(akVictim, 4)   ; ally-level so they don't re-aggro the prisoner
+                _AllyLink(a, akVictim)   ; ally-level so they don't re-aggro the prisoner (S397: recorded, undone at the end)
                 a.EvaluatePackage()
                 pacified += 1
             EndIf
@@ -5678,8 +5802,11 @@ Function _StartTears(Actor akVictim)
     ; script), so TearSpell can be None here.  Resolve it LAZILY, where it's actually
     ; used, with the CONFIRMED-correct id 0x802 = zzNPCTearsTestApplySelf in
     ; EmoTears4NPCs.esp.  (The old wrong 0x322E was a visual-frame effect, not a spell.)
-    If !TearSpell
-        TearSpell = Game.GetFormFromFile(0x000802, "EmoTears4NPCs.esp") as Spell
+    If !TearSpell && !_tearsTried   ; S381 AE10: once per load, only when the plugin is installed
+        _tearsTried = True
+        If Game.IsPluginInstalled("EmoTears4NPCs.esp")
+            TearSpell = Game.GetFormFromFile(0x000802, "EmoTears4NPCs.esp") as Spell
+        EndIf
         _Log("[SNBaka] _StartTears: lazy-resolved TearSpell=" + TearSpell)
     EndIf
     If !TearSpell || _SexOf(akVictim) != 1
@@ -7257,6 +7384,9 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
         If DeDService.GetDownedPhase(akVictim) > 0
             akVictim.SendModEvent("DeD_DownedAssault", "baka", 0.0)
             Debug.Trace("[SNBaka][DOWNED] assault marked on " + akVictim.GetDisplayName() + " (D-A53) -- S349")
+            If akAggressor == PlayerRef   ; S384: the optional bounty, decided by DeD Downed
+                akVictim.SendModEvent("DeD_DownedPlayerAssault", "scene", 0.0)
+            EndIf
         EndIf
     EndIf
     ; FINAL combat gate, at the single choke point every scene start funnels through: if the PLAYER is
@@ -7943,7 +8073,18 @@ Function _EscalationCleanup(Actor akA1, Actor akA2)
     ; through the entire window right after cleanup). The attacker returns to normal; the DEFEATED victim
     ; stays SUBDUED — "at the attacker's mercy": aggression is NOT restored and they're allied to the
     ; captor so neither re-aggros, until Release or HelpUp frees them.
-    akA1.SetRelationshipRank(akA2, 4)
+    ; S397 (user ruling: "I see no need for it to happen in DeD encounters, and it's already causing problems ... Keep it
+    ; for pure baka downs with the fix"): a victim DeD Defeat holds (a party defeat, a beaten enemy or bystander, or anyone
+    ; on a DeD encounter) gets no ally link - DeD holds everyone itself. A pure Baka down keeps it, recorded so it is undone.
+    ; S400 (user: "Yes, skip them"): with DeD Defeat active no scene makes an ally link at all - the victim stays down, so
+    ; DeD keeps them unseen and absorbs every blow, and the aggressor bond calms the attacker until the down ends. Without
+    ; DeD Defeat the link is still Baka's only guard and is kept (recorded, undone at the end).
+    Bool dedDown = _DDActive()
+    If dedDown
+        Debug.Trace("[SNBaka][DOWNED] no ally link for " + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + ": DeD Defeat holds the down -- S400")
+    Else
+        _AllyLink(akA1, akA2)
+    EndIf
     ; SNBaka.Captive used to be set only in this NPC-only branch (SetRelationshipRank on an NPC's OWN
     ; faction/AI disposition is what actually needs the != PlayerRef guard -- the player has no AI to
     ; read it). That bundled the tracking flag in with it by accident: SNBaka.Captive is a plain
@@ -7952,8 +8093,8 @@ Function _EscalationCleanup(Actor akA1, Actor akA2)
     ; accurate for BOTH. Confirmed bug: the player never got flagged, so the premature-AcheronNG-rescue
     ; fix silently didn't apply to the exact player scenario it was built for.
     StorageUtil.SetIntValue(akA2, "SNBaka.Captive", 1)
-    If akA2 != PlayerRef
-        akA2.SetRelationshipRank(akA1, 4)
+    If akA2 != PlayerRef && !dedDown
+        _AllyLink(akA2, akA1)   ; S397
     EndIf
     _Log("[SNBaka] _EscalationCleanup: relationship rank set (ally) BEFORE releasing AI/aggression — " + akA1 + " <-> " + akA2)
     ; Give the attacker back its AI package (so it resumes normal behavior instead of standing frozen),
@@ -9328,6 +9469,13 @@ Function Struggle_Execute(Actor akInitiator, Actor akTarget, Bool abFromHit = Fa
     If !IsEligible(akInitiator, akTarget, abFromHit)
         Return
     EndIf
+    ; S384 (user ruling: an optional bounty when the player forces a struggle on a downed bystander): DeD Downed decides
+    If akInitiator == PlayerRef && akTarget != PlayerRef && !akTarget.IsPlayerTeammate() && _DDActive()
+        If DeDService.GetDownedPhase(akTarget) > 0
+            akTarget.SendModEvent("DeD_DownedPlayerAssault", "struggle", 0.0)
+            Debug.Trace("[SNBaka][DOWNED] the player's struggle on the downed " + akTarget.GetDisplayName() + " told to DeD Downed -- S384")
+        EndIf
+    EndIf
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
@@ -10216,11 +10364,26 @@ String Function GetDeDEncounterRole(Actor akActor) Global
     Return DeDService.GetEncounterRole(akActor)
 EndFunction
 
-Int Function GetDeDEncounterMember(Actor akActor) Global
+; S380 A3: a SkyrimNet decorator must return String (the Int return logged "Result variable ... was not a string" and
+; the decorator came back empty). The downed group's rule now reads get_ded_encounter_role with is_empty; this stays
+; registered for anything that still asks for it.
+String Function GetDeDEncounterMember(Actor akActor) Global
     If akActor && DeDService.GetEncounterRole(akActor) != ""
-        Return 1
+        Return "1"
     EndIf
-    Return 0
+    Return "0"
+EndFunction
+
+; S380 A4 (audit; user log 17:44: a DeD encounter's victors fired Baka's Execute on the player four times and Struggle
+; once from their own SkyrimNet replies - stopped only by "never the player" and the player-target policy; a downed
+; companion had neither guard): an action an NPC starts is refused when that NPC is on a DeD party defeat's roster, or
+; its target lies in a party defeat. DeD's own outcomes do not come this way (OnDeDVictorAct / OnDeDVictorTurn call
+; the internal executors); the player's own menu picks are never refused here.
+Bool Function _DeDEncounterRefused(String asAct, Actor akInitiator, Actor akTarget)
+    If !akInitiator || akInitiator == PlayerRef
+        Return False
+    EndIf
+    Return _DownedActRefused(asAct, akInitiator, akTarget)
 EndFunction
 
 Bool Function _DownedActRefused(String asAct, Actor akInitiator, Actor akTarget)
@@ -10361,6 +10524,7 @@ Function _ForceRecover(Actor akActor, Bool abFullRescue = True)
     ; "AcheronNG's own defeat-duration timer rescued them out from under an intended captivity" — if
     ; this stayed 1 through a real release, that check couldn't tell the two apart.
     StorageUtil.SetIntValue(akActor,    "SNBaka.Captive",       0)
+    StorageUtil.UnsetIntValue(akActor, "SNBaka.CaptureHeld")   ; S399: Release / Help Up end the captivity
     ; The victim is actually being freed now — this is where the tracked aggressor (held pacified since
     ; _EscalationCleanup, if a scene happened) finally gets its aggression back, not immediately after
     ; the scene ends. Read it before clearing the reference.
@@ -10436,6 +10600,7 @@ EndFunction
 ; currently holds DEFEATED: that state is legitimate and owned by the down pipeline -- HelpUp or
 ; the get-up key is the correct way out of it, not this. Returns how many actors had a stuck state.
 Int Function PanicReset()
+    StorageUtil.ClearIntValuePrefix("SNBaka.CaptureHeld")   ; S399: Panic Reset ends captures too - their links go with the releases
     If _DDActive()   ; S343: DeD Downed's downs, Recovering and scene pacifies end too
         Actor[] ddAll = DeDService.GetPacifiedActors()
         Int ddI = 0
@@ -10489,7 +10654,7 @@ Int Function PanicReset()
         If a && a != PlayerRef && !a.IsDead()
             Bool wasStuck = StorageUtil.GetIntValue(a, "SNBaka.Locked",   0) == 1 \
                 || StorageUtil.GetIntValue(a, "SNBaka.Pacified", 0) == 1
-            _PacifyActor(a, False)             ; restores original aggression (no-op if never pacified)
+            _PacifyActor(a, False, True)       ; restores original aggression (no-op if never pacified); S381 AE6: a saved 0 -> the record's
             If SNBakaCalm
                 a.DispelSpell(SNBakaCalm)
             EndIf
@@ -10592,6 +10757,12 @@ Function HelpUp_Execute(Actor akInitiator, Actor akTarget)
             _Log("[SNBaka] HelpUp_Execute: down state landed after " + settle + "s — proceeding")
         EndIf
     EndIf
+    ; S384: the player helps someone outside the party up - DeD Downed hears it before the lift (an enemy stays unable
+    ; to fight and the help counts toward their stand-down; a bystander is simply up)
+    If akInitiator == PlayerRef && akTarget != PlayerRef && !akTarget.IsPlayerTeammate() && _DDActive()
+        akTarget.SendModEvent("DeD_DownedHelped", "player", 0.0)
+        Debug.Trace("[SNBaka][DOWNED] help-up by the player told to DeD Downed: " + akTarget.GetDisplayName() + " -- S384")
+    EndIf
     If akInitiator == PlayerRef && PlayerRef.IsInCombat() && _DDActive()   ; S344 (D-A46 / D-A50): healing in a fight
         ; S363 (user ruling, after LoreRim's Press E to Heal Followers): the potion goes to the downed person, who drinks
         ; it; its heal plays out and DeDDowned.dll stands them up once their health passes 30%. A weak potion leaves them
@@ -10669,6 +10840,9 @@ Function Execute_Execute(Actor akInitiator, Actor akTarget)
     _ActionLaneFire(akInitiator, akTarget, "Execute") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
     _Log("[SNBakaACT] Execute ENTER")
     If !akInitiator || !akTarget
+        Return
+    EndIf
+    If _DeDEncounterRefused("Execute", akInitiator, akTarget)   ; S380 A4: DeD's own "execute" outcome decides in a party defeat
         Return
     EndIf
     If _IsCreatureActor(akInitiator) || _IsCreatureActor(akTarget)
@@ -10935,15 +11109,18 @@ Function Capture_Execute(Actor akCaptor, Actor akVictim)
 
     ; End the fight LAST, so the pacify isn't undone by the animation above. Captor + whole nearby
     ; group go ALLY rank so faction hostility can't re-open the fight on the new prisoner.
+    ; S399: a capture is a lasting captivity - its links stay until Release / Help Up / Panic Reset, never undone by the
+    ; end of the down the capture itself brings about (DeD_Recovered)
+    StorageUtil.SetIntValue(akVictim, "SNBaka.CaptureHeld", 1)
     _PacifyActor(akCaptor, True)
     akCaptor.StopCombat()
     akCaptor.StopCombatAlarm()
-    akCaptor.SetRelationshipRank(akVictim, 4)
+    _AllyLink(akCaptor, akVictim)   ; S397
     akCaptor.EvaluatePackage()
     _PacifyNearbyHostiles(akVictim, 3000.0)
     If !isPlayer
         _PacifyActor(akVictim, True)
-        akVictim.SetRelationshipRank(akCaptor, 4)
+        _AllyLink(akVictim, akCaptor)   ; S397
     EndIf
     If isPlayer
         Game.EnablePlayerControls()
@@ -11710,6 +11887,9 @@ Function ApplyTattoo_Execute(Actor akInitiator, Actor akTarget)
     If !akTarget || !SNBaka_SlaveTatsModule.Installed()
         Return
     EndIf
+    If _DeDEncounterRefused("ApplyTattoo", akInitiator, akTarget)   ; S380 A4: DeD's own "tattoo" outcome decides in a party defeat
+        Return
+    EndIf
     ; REV-164 downed-gate (user ruling): the LLM apply lane requires the target
     ; to be downed.
     If !_IsDownedAny(akTarget)
@@ -11775,6 +11955,9 @@ Function CommandTattoo_Execute(Actor akInitiator, Actor akTarget, String asSecti
     _Log("[SNBaka] CommandTattoo ENTER: initiator=" + akInitiator + " target=" + akTarget + " pick=" + asSection + "/" + asName + " color=" + asColor + " -- REV-156")
     If !akInitiator || !akTarget || !SNBaka_SlaveTatsModule.Installed()
         _Log("[SNBaka] CommandTattoo REFUSE [null]: null actor or SlaveTats absent -- REV-156")
+        Return
+    EndIf
+    If _DeDEncounterRefused("CommandTattoo", akInitiator, akTarget)   ; S380 A4
         Return
     EndIf
     If _ChildBoundaryRefused(akInitiator, akTarget, "CommandTattoo")
@@ -11868,6 +12051,9 @@ Function MarkPlayer_Execute(Actor akInitiator, String asSection, String asName, 
     _Log("[SNBaka] MarkPlayer ENTER: initiator=" + akInitiator + " pick=" + asSection + "/" + asName + " color=" + asColor + " -- REV-156")
     If !akInitiator || !SNBaka_SlaveTatsModule.Installed()
         _Log("[SNBaka] MarkPlayer REFUSE [null]: null initiator or SlaveTats absent -- REV-156")
+        Return
+    EndIf
+    If _DeDEncounterRefused("MarkPlayer", akInitiator, PlayerRef)   ; S380 A4
         Return
     EndIf
     If !PlayerRef
@@ -13173,9 +13359,13 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim)
         ; report). Idempotent with the scene path's later call; every no-scene exit re-downs the victim
         ; with GroundWindowAggressor tracked, so recovery restores the creature's aggression properly.
         _PacifyActor(akCreature, True)
-        akCreature.SetRelationshipRank(akVictim, 4)
-        If akVictim != PlayerRef
-            akVictim.SetRelationshipRank(akCreature, 4)
+        If _DDActive()   ; S400: DeD Defeat holds the down - no ally link (the creature is calmed by the bond above)
+            Debug.Trace("[SNBaka][DOWNED] no ally link for " + akCreature.GetDisplayName() + " -> " + akVictim.GetDisplayName() + ": DeD Defeat holds the down -- S400")
+        Else
+            _AllyLink(akCreature, akVictim)   ; S397
+            If akVictim != PlayerRef
+                _AllyLink(akVictim, akCreature)
+            EndIf
         EndIf
         _StampDefeatGrace(akVictim)
         Utility.Wait(0.3)
@@ -13617,6 +13807,7 @@ Event OnTryCreatureOnDowned(String eventName, String strArg, Float numArg, Form 
         Actor v = StorageUtil.FormListGet(PlayerRef, "SNBaka.CreaturePounceQueue", i) as Actor
         If v
             _TryCreatureEscalateOnDowned(v)
+            StorageUtil.FormListRemove(PlayerRef, "SNBaka.CreaturePetOK", v, True)   ; S386: the permission is for this try only
         EndIf
         i += 1
     EndWhile
@@ -13709,6 +13900,11 @@ Function _TryCreatureEscalateOnDowned(Actor akVictim)
     StorageUtil.SetFloatValue(akVictim, "SNBaka.LastCreatureAttemptRT", now)
     Actor best        = None
     Float bestDist    = 1500.0
+    ; S386 (user ruling): one of the party's own creatures may take this chance only on an enemy of the party and with
+    ; DeD Downed's "Your creatures act on beaten enemies" on - DeD Downed lists such victims in SNBaka.CreaturePetOK.
+    ; Never on the player or a follower, never on a bystander.
+    Bool petOK = akVictim != PlayerRef && !akVictim.IsPlayerTeammate() && StorageUtil.FormListFind(PlayerRef, "SNBaka.CreaturePetOK", akVictim) >= 0
+    Debug.Trace("[SNBaka] creature: the party's own creatures " + petOK + " for " + akVictim.GetDisplayName() + " (True = allowed) -- S386")
     ; Fast path, Yamete Redux style: whoever/whatever downed this victim is already a known reference
     ; (SNBaka.GroundWindowAggressor, set at down-time) — check it directly with GetDistance() before
     ; falling back to the cell sweep below for a DIFFERENT creature that merely wandered up afterward.
@@ -13726,7 +13922,7 @@ Function _TryCreatureEscalateOnDowned(Actor akVictim)
         ; fooled by that; a race-name match here means it's a supported creature no matter what keyword
         ; it carries.
         If _CreatureStruggleKey(threat, akVictim != PlayerRef) != ""
-            If threat != PlayerRef && !IsActorLocked(threat)
+            If threat != PlayerRef && !IsActorLocked(threat) && (petOK || !threat.IsPlayerTeammate())
                 best     = threat
                 bestDist = akVictim.GetDistance(threat)
             EndIf
@@ -13751,7 +13947,7 @@ Function _TryCreatureEscalateOnDowned(Actor akVictim)
             If ck != ""
                 ; Log every nearby beast we recognise, so we can see what's around when testing.
                 _Log("[SNBaka] nearby creature: '" + a.GetDisplayName() + "' key=" + ck + " inCombat=" + a.IsInCombat() + " locked=" + IsActorLocked(a) + " dist=" + a.GetDistance(akVictim))
-                If !IsActorLocked(a) && a.GetDistance(akVictim) < bestDist
+                If !IsActorLocked(a) && a.GetDistance(akVictim) < bestDist && (petOK || !a.IsPlayerTeammate())
                     bestDist = a.GetDistance(akVictim)
                     best = a
                 EndIf
@@ -13863,9 +14059,16 @@ Event OnCreatureHitFollower(string eventName, string strArg, float numArg, Form 
     If sender as Actor == PlayerRef
         _fLastPlayerHitRT = Utility.GetCurrentRealTime()
     EndIf
-    If !bCreatureEscalateFollowersOnHit || !bCreatureCombatAllowed
+    ; S385: someone outside the party arrives here only when DeD Downed's "Creatures grapple others mid-fight" is on
+    ; (the Baka DLL's hit sink checks it); the followers' own toggle does not gate them
+    Actor hit0 = sender as Actor
+    Bool outsider = hit0 && hit0 != PlayerRef && !hit0.IsPlayerTeammate()
+    If (!outsider && !bCreatureEscalateFollowersOnHit) || !bCreatureCombatAllowed
         _Log("[SNBaka] OnCreatureHitFollower: blocked — bCreatureEscalateFollowersOnHit or bCreatureCombatAllowed is off in MCM")
         Return
+    EndIf
+    If outsider
+        Debug.Trace("[SNBaka] OnCreatureHitFollower: " + hit0.GetDisplayName() + " is outside the party - creature attackers only (creature.npcfight) -- S385")
     EndIf
     Actor victim = sender as Actor
     If !victim
@@ -13891,13 +14094,27 @@ Event OnCreatureHitFollower(string eventName, string strArg, float numArg, Form 
         _Log("[SNBaka] OnCreatureHitFollower: blocked — " + victim.GetDisplayName() + " is still in their post-defeat grace window")
         Return
     EndIf
+    ; S381 AE2 (a tester's log: a struggle started on the blow that downed the player re-downed them as a Baka down, and
+    ; one on the companion who fought on calmed the bandits - both times DeD's encounter never ran): while the player
+    ; lies in a DeD party defeat, DeD decides what happens to the party
+    If _DDActive() && DeDService.GetDownKind(PlayerRef) == "party"
+        Debug.Trace("[SNBaka] OnCreatureHitFollower: blocked - the player lies in a party defeat, DeD decides (" + victim.GetDisplayName() + ") -- S381 AE2")
+        Return
+    EndIf
     ; GetCombatTarget() first for a follower (usually right, no native round-trip needed) but fall back
     ; to the native hit-cache either way -- confirmed in testing that a follower JUST released from a
     ; struggle/pairing can read a stale/empty GetCombatTarget() for a beat even though a fresh hit just
     ; landed (StopCombat()-heavy cleanup a moment earlier hadn't been re-acquired by AI yet). The native
     ; cache is ground truth from the actual hit event regardless of victim type.
     Actor aggressor = None
-    If !victimIsPlayer
+    ; S388 A4: someone outside the party is usually fighting a person (you) while the creature bites them - their combat
+    ; target named the wrong attacker and the handler stopped with "no supported creature". For an outsider the last
+    ; physical attacker (the hit that brought us here) comes first.
+    If outsider
+        aggressor = SNBakaUI.GetLastHitAggressor(victim)
+        Debug.Trace("[SNBaka] OnCreatureHitFollower: outsider " + victim.GetDisplayName() + " - last attacker " + aggressor + " -- S388 A4")
+    EndIf
+    If !aggressor && !victimIsPlayer
         aggressor = victim.GetCombatTarget()
     EndIf
     If !aggressor
@@ -13916,6 +14133,10 @@ Event OnCreatureHitFollower(string eventName, string strArg, float numArg, Form 
     ; action); an unsupported creature type (horker, rabbit...) takes neither.
     String aggKey = _CreatureStruggleKey(aggressor, victim != PlayerRef)
     Bool humanPath = False
+    If aggKey == "" && outsider   ; S385: never a humanoid's struggle on someone outside the party from this handler
+        Debug.Trace("[SNBaka] OnCreatureHitFollower: blocked - " + aggressor.GetDisplayName() + " is no supported creature, and " + victim.GetDisplayName() + " is outside the party -- S385")
+        Return
+    EndIf
     If aggKey == ""
         If !bHumanEscalateOnHit || _IsCreatureActor(aggressor)
             _Log("[SNBaka] OnCreatureHitFollower: blocked — aggressor=" + aggressor.GetDisplayName() + " not a supported creature (humanOnHit=" + bHumanEscalateOnHit + " isCreature=" + _IsCreatureActor(aggressor) + ")")
@@ -14244,6 +14465,11 @@ EndFunction
 ; persistent game-time self-heal (OnUpdateGameTime). Without this the creature hand-off (and AEL/menu
 ; events) silently stop working after the first reload. Idempotent, so re-calling is harmless.
 Function _RegisterModEvents()
+    _ostimTried = False   ; S381 AE10: the optional lookups run once more after each load
+    _tearsTried = False
+    RegisterForModEvent("DeD_DownedBounty",           "OnDeDBounty")       ; S384: the optional assault bounty
+    RegisterForModEvent("DeD_Recovered",              "OnDeDRecovered")    ; S381 AE6: DeD ended a down
+    RegisterForModEvent("DeD_Recovering",             "OnDeDRecovered")
     RegisterForModEvent("AEL_GameEnd",                "OnAELGameEnd")
     RegisterForModEvent("SNBaka_MenuChoice",          "OnSNBakaMenuChoice")
     RegisterForModEvent("SNBaka_TryCreatureOnDowned", "OnTryCreatureOnDowned")
@@ -14276,6 +14502,8 @@ Function _RegisterModEvents()
     ; S347 (DeD Downed A4 leg 4b, spec 19.2): the encounter coordinator's turns
     RegisterForModEvent("DeD_DownedVictorJoin",       "OnDeDVictorJoin")
     RegisterForModEvent("DeD_DownedVictorTurn",       "OnDeDVictorTurn")
+    _DeDPaceClear("a load", False)   ; S395: the engine keeps none of it across a load; the list goes too
+    _AllySweepStale("a load")        ; S397
     ; S349 (DeD Downed A4 leg 4d, spec 8): a tie that ends in DeDService (its time, Free from restraints) unties here
     RegisterForModEvent("DeD_RestraintChanged",       "OnDeDRestraintChanged")
     ; S351 (DeD Downed spec 20): Baka's outcomes chosen by a victor (strip, tattoo, makeup, execute)
@@ -14430,6 +14658,13 @@ Event OnDefeatedExecuted(String eventName, String strArg, Float numArg, Form sen
         Return
     EndIf
     If IsActorLocked(victim) || IsInSexAnimation(victim)
+        Return
+    EndIf
+    ; S386 (user ruling: "only baka downs should be seen as executions if DeD Downed isn't installed. Vanilla bleedouts
+    ; should be left alone"): the hit sink forwards any weapon hit on a bleeding-out actor; only Baka's own ground
+    ; window is an execution here. (With DeD Downed active the sink does not forward at all - DeD decides the blow.)
+    If StorageUtil.GetIntValue(victim, "SNBaka.OnGround", 0) != 1
+        Debug.Trace("[SNBaka] OnDefeatedExecuted: " + victim.GetDisplayName() + " is in a bleedout that is not Baka's - left alone -- S386")
         Return
     EndIf
     _Log("[SNBaka] OnDefeatedExecuted: " + victim.GetDisplayName() + " takes a killing blow while defeated")
@@ -15278,19 +15513,19 @@ EndFunction
 
 ; ---- LLM action callbacks (called from YAML via quest instance) ----
 Function SpankButt_Action(Actor akInitiator, Actor akTarget)
-    If akTarget
+    If akTarget && !_DeDEncounterRefused("SpankButt", akInitiator, akTarget)   ; S380 A4
         SpankTarget_Execute(akInitiator, akTarget, True)
     EndIf
 EndFunction
 
 Function SpankBreast_Action(Actor akInitiator, Actor akTarget)
-    If akTarget
+    If akTarget && !_DeDEncounterRefused("SlapBreast", akInitiator, akTarget)   ; S380 A4
         BreastSlap_Execute(akInitiator, akTarget)
     EndIf
 EndFunction
 
 Function SlapFace_Action(Actor akInitiator, Actor akTarget)
-    If akTarget
+    If akTarget && !_DeDEncounterRefused("SlapFace", akInitiator, akTarget)   ; S380 A4
         SlapFace_Execute(akInitiator, akTarget)
     EndIf
 EndFunction
@@ -15643,6 +15878,101 @@ EndFunction
 ; active; when it ends there (its game time ran out, or the DeD Downed page's Free from restraints) the tie ends here.
 ; S359: a fresh DeD Downed down (any reason) - creature escalation waits fFreshDownGraceDuration so the collapse can settle
 ; (the grace once read the Acheron bridge's SNAcheron.FreshDownRT stamp).
+; S381 AE6 (a tester's log: a creature that won an escalation was calmed at 19:26:53, the player stood up on DeD's timer
+; at 19:32:32, and the creature stayed calmed until the panic button at 19:44:12 - "they act like besties"): the winner
+; of a struggle / escalation keeps aggression 0, the Calm spell and relationship rank 4 with its victim
+; (SNBaka.GroundWindowAggressor) until the victim is freed. Only _ForceRecover (Baka's own Help Up / Release) lifted
+; that. DeD Downed's own ends of a down (its timer, the fade, a heal, a rescue) now lift it too.
+; S384 (user ruling 6, a setting, default off): DeD Downed asks for an assault bounty when the player forced a struggle or
+; a scene on a downed person who was not their enemy. The amount comes in the string argument.
+Event OnDeDBounty(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor v = akSender as Actor
+    Int gold = asStrArg as Int
+    If !v || gold <= 0
+        Return
+    EndIf
+    Faction cf = v.GetCrimeFaction()
+    If cf
+        cf.ModCrimeGold(gold, True)
+        Debug.Trace("[SNBaka][DOWNED] assault bounty: " + gold + " gold with " + cf + " for " + v.GetDisplayName() + " -- S384")
+    Else
+        Debug.Trace("[SNBaka][DOWNED] assault bounty: " + v.GetDisplayName() + " has no crime faction - none added -- S384")
+    EndIf
+EndEvent
+
+Event OnDeDRecovered(String asEventName, String asStrArg, Float afNumArg, Form akSender)
+    Actor a = akSender as Actor
+    If a && asEventName == "DeD_Recovered"   ; S397: the down is over - its ally links and Baka's scene-hold flag go
+        If StorageUtil.GetIntValue(a, "SNBaka.DDScenePacify", 0) == 1
+            StorageUtil.UnsetIntValue(a, "SNBaka.DDScenePacify")
+            Debug.Trace("[SNBaka][DOWNED] scene-hold flag cleared with the down: " + a.GetDisplayName() + " -- S397")
+        EndIf
+        If StorageUtil.GetIntValue(a, "SNBaka.CaptureHeld", 0) == 1 && asStrArg != "panic"   ; S399: a capture keeps its links
+            Debug.Trace("[SNBaka][DOWNED] " + a.GetDisplayName() + " is a captive - the capture's links stay until Release or Help Up -- S399")
+        Else
+            _AllyUndo(a, "the down ended (" + asStrArg + ")")
+            StorageUtil.UnsetIntValue(a, "SNBaka.CaptureHeld")
+            StorageUtil.SetIntValue(a, "SNBaka.Captive", 0)   ; S399: the scene's "subdued captive" ends with the down
+        EndIf
+        If a == PlayerRef
+            _AllySweepStale("you are up")
+        EndIf
+    EndIf
+    If a == PlayerRef && asEventName == "DeD_Recovered"
+        _DeDPaceClear("the down is over", False)   ; S395
+    EndIf
+    If a
+        ; S386: an interrupted DeD encounter struggle could leave its two markers behind.
+        ; S388 A5: only on the final recovery (DeD_Recovered) of someone no running encounter holds - inside an encounter
+        ; a companion is stood up and put back down, and that fired this in the middle of a struggle.
+        If StorageUtil.GetIntValue(a, "SNBaka.DDEncStruggle", 0) == 1 || StorageUtil.HasFloatValue(a, "SNBaka.DDEscapeChance")
+            String encRole = DeDService.GetEncounterRole(a)
+            If asEventName == "DeD_Recovered" && encRole == ""
+                StorageUtil.UnsetIntValue(a, "SNBaka.DDEncStruggle")
+                StorageUtil.UnsetFloatValue(a, "SNBaka.DDEscapeChance")
+                Debug.Trace("[SNBaka][DOWNED] leftover encounter-struggle markers cleared on " + a.GetDisplayName() + " (" + asEventName + ") -- S386")
+            Else
+                Debug.Trace("[SNBaka][DOWNED] encounter-struggle markers kept on " + a.GetDisplayName() + " (" + asEventName + ", encounter role '" + encRole + "') -- S388 A5")
+            EndIf
+        EndIf
+        _ReleaseAggressorBond(a, asEventName + " " + asStrArg)
+    EndIf
+EndEvent
+
+Function _ReleaseAggressorBond(Actor akVictim, String asWhy)
+    If !(StorageUtil.GetFormValue(akVictim, "SNBaka.GroundWindowAggressor") as Actor)
+        Return
+    EndIf
+    ; Baka's own flow on the victim (a struggle, a scene) finishes first
+    Int waited = 0
+    While (IsActorLocked(akVictim) || IsInSexAnimation(akVictim)) && waited < 180
+        Utility.Wait(1.0)
+        waited += 1
+    EndWhile
+    Utility.Wait(1.0)   ; S388 B2: the engine can report the old bleedout for a moment after the recovery
+    If _IsDownedAny(akVictim)
+        Debug.Trace("[SNBaka] aggressor bond stays: " + akVictim.GetDisplayName() + " is down again (" + asWhy + ") -- S381 AE6")
+        Return
+    EndIf
+    Actor threat = StorageUtil.GetFormValue(akVictim, "SNBaka.GroundWindowAggressor") as Actor
+    If !threat
+        Return   ; Baka's own recovery lifted it meanwhile
+    EndIf
+    _PacifyActor(threat, False)
+    If threat.GetRelationshipRank(akVictim) == 4
+        threat.SetRelationshipRank(akVictim, 0)
+        If akVictim != PlayerRef
+            akVictim.SetRelationshipRank(threat, 0)
+        EndIf
+    EndIf
+    _ClearAggressorBonds(akVictim)
+    StorageUtil.SetFormValue(akVictim, "SNBaka.GroundWindowAggressor", None)
+    If !threat.IsDead()
+        threat.EvaluatePackage()
+    EndIf
+    Debug.Trace("[SNBaka] aggressor bond lifted: " + threat.GetDisplayName() + " is free of " + akVictim.GetDisplayName() + " (" + asWhy + ", waited " + waited + " s) -- S381 AE6")
+EndFunction
+
 Event OnDeDDownedStamp(String asEventName, String asStrArg, Float afNumArg, Form akSender)
     Actor a = akSender as Actor
     If a
@@ -15804,6 +16134,15 @@ Event OnDeDVictorTurn(String asEventName, String asStrArg, Float afNumArg, Form 
         i += 1
     EndWhile
     StorageUtil.FormListClear(PlayerRef, "SNBaka.DDTurnVictors")
+    ; S395: "kind|n|chance|pace" - the scene pace DeD Downed asks for this turn (encounter.scenepace, 1 = none). A new
+    ; turn first takes back any pace an earlier turn's scene still holds.
+    _DeDPaceClear("a new turn", False)
+    Float pace = 1.0
+    String[] pp = StringUtil.Split(asStrArg, "|")
+    If pp.Length >= 4
+        pace = pp[3] as Float
+    EndIf
+    StorageUtil.SetFloatValue(PlayerRef, "SNBaka.DDScenePace", pace)
     ; S363 (DeD Downed flow, user rulings R1-R3): "struggle|n" = this victim's first scene this encounter - the struggle
     ; and the chokedown come first; "sex|n" = straight to the scene
     If StringUtil.Find(asStrArg, "struggle") == 0 && actors[1]
@@ -15825,6 +16164,59 @@ Function _DeDEncounterScene(Actor[] akActors, Actor akTarget, String asNames)
     Debug.Trace("[SNBaka][DOWNED] encounter turn: " + asNames + " with " + akTarget.GetDisplayName() + " -> scene " + tid + " -- S347 / S363")
     If tid >= 0
         SkyrimNetApi.RegisterEvent("baka_sexlab_trigger", asNames + " take the beaten " + akTarget.GetDisplayName() + " where they lie.", akActors[1], akTarget)
+        _DeDPaceScene(akActors)   ; S395
+    EndIf
+EndFunction
+
+; S395 (user: "Speed up scenes"; "Just make sure the setting doesn't stick afterward if it clashes with player
+; settings"): SkyrimNet SexLab paces a scene by its actors' enjoyment. For an encounter scene DeD adds a rate modifier
+; under its own source name "ded_encounter" (SkyrimNet_SexLab_OrgasmEngine.SetRateModifier) on each actor once the
+; engine runs the scene - the integration's own settings are never touched, and the modifier is taken off again when the
+; scene ends (HookAnimationEnd), when the next turn starts, when DeD ends the down, and at every load.
+Function _DeDPaceScene(Actor[] akActors)
+    Float pace = StorageUtil.GetFloatValue(PlayerRef, "SNBaka.DDScenePace", 1.0)
+    If pace <= 1.01 || !Game.IsPluginInstalled("SkyrimNet_SexLab.esp")
+        Return
+    EndIf
+    Int waited = 0
+    While waited < 20 && akActors[0] && !SkyrimNet_SexLab_OrgasmEngine.IsManaged(akActors[0])
+        Utility.Wait(1.0)
+        waited += 1
+    EndWhile
+    Int i = 0
+    Int n = 0
+    While i < akActors.Length
+        Actor a = akActors[i]
+        If a && !a.IsDead() && SkyrimNet_SexLab_OrgasmEngine.IsManaged(a)
+            SkyrimNet_SexLab_OrgasmEngine.SetRateModifier(a, "ded_encounter", pace)
+            StorageUtil.FormListAdd(PlayerRef, "SNBaka.DDPaced", a, False)
+            n += 1
+        EndIf
+        i += 1
+    EndWhile
+    Debug.Trace("[SNBaka][DOWNED] scene pace x" + pace + " on " + n + " actor(s) (ded_encounter, until the scene ends) -- S395")
+EndFunction
+
+Function _DeDPaceClear(String asWhy, Bool abOnlyIdle)
+    Int n = StorageUtil.FormListCount(PlayerRef, "SNBaka.DDPaced")
+    If n <= 0 || !Game.IsPluginInstalled("SkyrimNet_SexLab.esp")
+        Return
+    EndIf
+    Int cleared = 0
+    Int i = n - 1
+    While i >= 0
+        Actor a = StorageUtil.FormListGet(PlayerRef, "SNBaka.DDPaced", i) as Actor
+        If !a || !abOnlyIdle || !IsInSexAnimation(a)
+            If a
+                SkyrimNet_SexLab_OrgasmEngine.ClearRateModifier(a, "ded_encounter")
+            EndIf
+            StorageUtil.FormListRemoveAt(PlayerRef, "SNBaka.DDPaced", i)
+            cleared += 1
+        EndIf
+        i -= 1
+    EndWhile
+    If cleared > 0
+        Debug.Trace("[SNBaka][DOWNED] scene pace taken off " + cleared + " actor(s) (" + asWhy + ") -- S395")
     EndIf
 EndFunction
 
@@ -15925,6 +16317,10 @@ EndEvent
 
 Event OnSLAnimationEnd(Int aiThreadID, Bool abHasPlayer)
     SNBaka_FHUInflationModule.HandleSceneEndSL(Self, aiThreadID)
+    If StorageUtil.FormListCount(PlayerRef, "SNBaka.DDPaced") > 0   ; S395
+        Utility.Wait(1.0)
+        _DeDPaceClear("the scene ended", True)
+    EndIf
 EndEvent
 
 ; ---- REV-129: get_ded_arousal DECORATOR (FRAMEWORK-CLASS, motherboard-owned; ----
@@ -16211,6 +16607,9 @@ Function ApplyMakeup_Execute(Actor akInitiator, Actor akTarget)
     _ActionLaneFire(akInitiator, akTarget, "ApplyMakeup")
     If !akInitiator || !akTarget || !SNBaka_SlaveTatsModule.Installed()
         Debug.Trace("[SNBaka] ApplyMakeup REFUSE [null/absent] (S316)")
+        Return
+    EndIf
+    If _DeDEncounterRefused("ApplyMakeup", akInitiator, akTarget)   ; S380 A4
         Return
     EndIf
     If _ChildBoundaryRefused(akInitiator, akTarget, "ApplyMakeup")

@@ -27,7 +27,7 @@ description: |
 
   CONSEQUENCES:
   - Five-stage escalating struggle — each stage brings the target closer to submission
-  - Fires baka_panic event after the target is overpowered
+  - Once overpowered, the target panics
   - Both actors are physically committed throughout — neither can disengage early
   - The target ends the sequence subdued and exhausted
 

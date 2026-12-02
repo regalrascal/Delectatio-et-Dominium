@@ -81,6 +81,7 @@ namespace DeD
 		void Tick(float a_delta);
 		void SetDurations(float a_downed, float a_pacified);
 		void TimeSkipClear(const std::string& a_why);
+		void HoldTimer(std::uint32_t a_actor, bool a_hold);   // S381 AE4
 		float GetSetting(const std::string& a_key, float a_default) const;
 		void SetSetting(const std::string& a_key, float a_value);
 		bool IsMigrated() const;
@@ -110,6 +111,8 @@ namespace DeD
 			std::vector<std::string> robbed;   // player only (spec 9)
 			std::int32_t sceneRefs = 0;        // scene pacify ref count; never saved
 			bool expiryHeld = false;           // a timer ran out during a scene; applied at ScenePacifyEnd
+			bool timerHeld = false;            // S381 AE4: the Downed timer waits; never saved
+			float sceneHeld = 0.0f;            // S386: seconds the scene-pacify count has been above 0; never saved
 		};
 
 		bool Empty(const Row& a_row) const;
@@ -119,8 +122,8 @@ namespace DeD
 
 		mutable std::mutex m_mx;
 		std::unordered_map<std::uint32_t, Row> m_rows;
-		float m_downedSeconds = 300.0f;
-		float m_pacifiedSeconds = 300.0f;
+		float m_downedSeconds = 180.0f;   // S383: 3 min / 2 min defaults
+		float m_pacifiedSeconds = 120.0f;
 		static constexpr int kAcheronAbsent = 0, kAcheronOn = 1, kAcheronOff = 2;
 		std::atomic<bool> m_armed{ false };              // the module's hooks are installed
 		std::atomic<int>  m_acheron{ kAcheronAbsent };   // present = On until DeD_MCM reports its toggle
@@ -131,6 +134,7 @@ namespace DeD
 		std::unordered_map<std::uint32_t, std::uint32_t> m_givenPotion;                      // S363 H2: target -> potion
 		std::atomic<std::uint32_t> m_talkPass{ 0 };          // S344: one activation that opens dialogue
 		std::unordered_map<std::uint32_t, std::string> m_kinds;   // S374: down kind per actor (never saved)
+		std::unordered_map<std::uint32_t, float>       m_kindsDue;   // S388 A6: kinds of ended rows, erased 10 s later
 		std::unordered_map<std::uint32_t, std::string> m_roles;   // S374: the party defeat's roster (never saved)
 	};
 }

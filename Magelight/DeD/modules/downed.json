@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "id": "downed",
-  "name": "DeD Downed",
+  "name": "DeD Defeat",
   "requiresDll": "DeDDowned.dll",
   "panel": {
     "tagline": "beaten, not dead",

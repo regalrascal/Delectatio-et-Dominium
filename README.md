@@ -16,18 +16,31 @@ Delectatio et Dominium
 **Important:** every DeD menu runs on **[Magelight UI](https://www.nexusmods.com/skyrimspecialedition/mods/193303) 1.9.0 or newer**
 (a separate download). PrismaUI is no longer used.
 
-**Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Downed** replaces Acheron. Install into a
+**Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-062) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-063) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.2
+What's new in 0.6.3
 -------------------
+
+**0.6.3 "Back on Your Feet"** - DeD Defeat is now **DeD Defeat** (names only; saves and settings carry over).
+- **No more enemies stuck peaceful:** after a defeat, enemies and companions fight again as they should; saves already
+  affected are cleaned up at load.
+- **Free camera while down:** TFC and photo modes work while you lie beaten; DeD's own camera turning is now an option
+  (off by default), so it leaves your camera mods alone.
+- **Hold Jump to break free:** hold Jump for 10 seconds while down to get up with your companions; Panic Reset ends an
+  encounter cleanly.
+- **The winners stay and watch** you and your downed companions; the fade waits for every scene to end; encounter scenes
+  can run quicker (your own scenes keep your pace unless you choose otherwise); the robbery report is a readable list.
+- **Baka downs** (a lost struggle) keep your health, and turn into a defeat if an enemy attacks you while you lie there.
+- **One defeat mod at a time:** with SexLab Defeat, ODefeat or Naked Defeat installed, DeD Defeat stands aside and tells
+  you why.
 
 **0.6.2 "Who Did This?"**
 - **Crawl and look around while you're down:** hold Forward to drag yourself along; the mouse turns the camera.
@@ -49,7 +62,7 @@ What's new in 0.6.2
   cleans or a cloth; more decal places; Fill Her Up and SlaveTats fixes.
 
 **0.6.0 "Beaten, Not Dead"**
-- **DeD Downed replaces Acheron:** losing a fight downs you instead of killing you, and the winners decide what
+- **DeD Defeat replaces Acheron:** losing a fight downs you instead of killing you, and the winners decide what
   happens next — robbery, threats, humiliation, a scene, or worse — before you come to somewhere nearby.
 - **You decide what the AI may choose:** every outcome has a Never-to-Very-often setting, and the AI's choices are
   weighted by them.
@@ -122,7 +135,7 @@ Features
   installed, so their own scene choice and settings apply.
 - **Richer scene starts:** the narration says who, how and why, from the choices made.
 
-### DeD Downed — beaten, not dead
+### DeD Defeat — beaten, not dead
 - **Downed instead of killed:** the player, companions and everyone else can be downed by a lethal blow, each with
   its own chance. The downed stay down, in the bleedout pose, until the encounter is over.
 - **The downed menu** (with Baka Interactions): Help Up (costs a health potion in a fight), give a downed companion
@@ -150,7 +163,7 @@ Features
   to stand down for good. An aggressive scene puts them back on the ground.
 - **Restraints:** give a downed captive restraints (Devious Devices or any listed keyword) and they stay restrained;
   Baka's Tie Up holds them down for its hours.
-- **Works with Acheron installed:** switch Acheron off in its MCM (DeD Downed takes over) or remove it after the
+- **Works with Acheron installed:** switch Acheron off in its MCM (DeD Defeat takes over) or remove it after the
   MCM's **Prepare to Remove Acheron**.
 
 ### Ambient life — the daedric modes
@@ -203,7 +216,7 @@ Installer options
 | **GS Poses** | yes | The pose grid, pose actions, Sanguine / Sheogorath | GSPoses |
 | **FHU Inflation** | when FHU is found | Inflation narration | Fill Her Up — Baka Edition |
 | **SlaveTats** | when SlaveTats is found | Tattoos, makeup, descriptions, the tattoo section | SlaveTats |
-| **DeD Downed** | yes | Downs instead of deaths, the encounter, the struggle, robbery and the thief quest, companions, parley | — |
+| **DeD Defeat** | yes | Downs instead of deaths, the encounter, the struggle, robbery and the thief quest, companions, parley | — |
 
 Each module is inert without its prerequisite: its settings grey out and it does nothing rather than breaking.
 
@@ -232,14 +245,15 @@ Compatibility
 
 | Mod | How DeD works with it |
 |---|---|
-| **Acheron** | Replaced by DeD Downed. If it stays installed, switch it off in its own MCM; DeD Downed waits until you do. |
-| **Death alternatives** (e.g. Respawn) | DeD Downed acts before them and keeps you down through its encounter; when its roll says "not this time", or in a special place set to allow death, they run as before. |
+| **Acheron** | Replaced by DeD Defeat. If it stays installed, switch it off in its own MCM; DeD Defeat waits until you do. |
+| **Death alternatives** (e.g. Respawn) | DeD Defeat acts before them and keeps you down through its encounter; when its roll says "not this time", or in a special place set to allow death, they run as before. |
 | **Press E to Heal Followers** | Works as usual in a fight. During a DeD down, DeD's own healing takes over; without the mod, DeD's downed menu offers the same help. |
 | **Bathing in Skyrim** | Its baths and wash rags clear DeD's cum, and its dirt is never mistaken for a tattoo. |
 | **TNG / SoS** | Futa characters are recognised as cum sources through OStim. |
 | **[SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) / [OStimNet](https://github.com/tetherball88/OStimNet)** | Scenes hand off to them (setting Hand Off Scene Setup). |
 | **SeverActions** | Works alongside; its downed and captive actions add to the AI's options. |
-| **Devious Devices** | Restraints given through DeD Downed are recognised; locked devices stay on without their key. |
+| **Devious Devices** | Restraints given through DeD Defeat are recognised; locked devices stay on without their key. |
+| **Other defeat mods** (SexLab Defeat, ODefeat, Naked Defeat) | Not together: while one is installed, DeD Defeat stands aside (it catches no killing blows) and says so when you go down. Disable the other mod to use DeD Defeat. |
 
 * * *
 
@@ -256,7 +270,7 @@ Installing and upgrading
 ### Upgrading from 0.4.x
 - **Install into a new mod folder** and disable the old one; untick `SkyrimNet_AcheronIntegration.esp`.
 - **Acheron:** keep it switched off in its MCM, or use **Prepare to Remove Acheron** (DeD MCM → Acheron page), save,
-  then remove it. DeD Downed clears the old bridge state on the first load.
+  then remove it. DeD Defeat clears the old bridge state on the first load.
 - **PrismaUI** can be removed.
 - An old save that used the bridge may log Papyrus errors about its missing scripts: harmless, nothing runs.
 
@@ -266,7 +280,7 @@ Settings
 --------
 
 - **In the DeD menu:** each module's **Settings** tab (and the menu-wide Settings at the bottom of the rail) holds
-  almost everything — interaction behaviour, the daedric modes, tattoo options, DeD Downed's outcomes and timers.
+  almost everything — interaction behaviour, the daedric modes, tattoo options, DeD Defeat's outcomes and timers.
 - **In the MCM (Delectatio et Dominium):** the version, the **Open DeD** and **Spank (in a scene)** keys, master
   switches, Panic Reset, and the Acheron page while Acheron is installed.
 
@@ -277,7 +291,8 @@ Support and troubleshooting
 
 **Someone is stuck down or can't fight:**
 - **Help them up** from the downed menu (a health potion in a fight), or heal them above a third of their health.
-- **Wait it out:** downs and "too hurt to fight" end on their timers (1–10 minutes, in DeD Downed's settings); a wait
+- **Break free:** hold Jump for 10 seconds while you are down to get up (DeD Defeat's settings can switch it off).
+- **Wait it out:** downs and "too hurt to fight" end on their timers (1–10 minutes, in DeD Defeat's settings); a wait
   or sleep clears them.
 - **Panic Reset** (MCM → Settings) clears every stuck hold and restores your controls. Always safe to press.
 - **Stuck in black after a defeat:** the screen lifts by itself after a minute and a half.

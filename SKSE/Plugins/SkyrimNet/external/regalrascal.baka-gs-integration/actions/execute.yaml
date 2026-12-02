@@ -21,7 +21,7 @@ description: |
   fights the corpse). Never the player. If you kill, own it - this fires a visible event
   the world reacts to. Self-execution is a deliberate legal choice: a downed character
   may take their own life rather than be taken (defeat over capture) - but never while
-  tied (REV-177b, R-177c).
+  tied.
 
 # Provenance: derived from Oldcustard's execute-llm-action fork (upstream since deleted;
 # user-preserved copy), adopted per user ruling 2026-10-12 (author's community blessing +

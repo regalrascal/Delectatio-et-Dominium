@@ -169,6 +169,15 @@ namespace DeD
 			return;
 		}
 		a_row.expiryHeld = false;
+		// S394 (your test 08:30:20: the encounter ended, its scene hold on the player ended, the expiry the scene had held
+		// was applied at once - Downed -> Recovering - the player was "seen again" and the bandits fought him during the
+		// linger, although DeDDowned had asked the timer to wait): a Downed timer DeDDowned holds (HoldTimer) waits here
+		// too. Tick runs it once the hold is lifted.
+		if (a_row.timerHeld && a_row.phase == Phase::Downed) {
+			a_row.left = 0.0f;
+			SKSE::log::info("[DeDService][DOWNED] {} time down is over, but held by DeDDowned -- stays down (S394).", Who(a_actor));
+			return;
+		}
 		if (a_row.phase == Phase::Downed) {
 			a_row.phase = Phase::Recovering;
 			a_row.left = m_pacifiedSeconds;
@@ -195,9 +204,26 @@ namespace DeD
 			std::lock_guard lk(m_mx);
 			auto& r = m_rows[a_victim];
 			const bool again = r.phase == Phase::Downed;
+			// S383 (user: "pure baka downed effects/timers cannot be applied during DeD downed encounters ... Not for the
+			// player/party, not for downed enemies, not for random combat downs in the wild"): every Baka down arrives here
+			// ("api:baka"). On an actor already lying in a DeD down (kind "party" or "enemy") it changes nothing - not the
+			// timer, not the aggressor, not the kind; DeDDowned.dll only puts the pose back.
+			if (again && a_reason == "api:baka") {
+				const auto k = m_kinds.find(a_victim);
+				if (k != m_kinds.end() && (k->second == "party" || k->second == "enemy" || k->second == "bystander")) {
+					SKSE::log::info("[DeDService][DOWNED] DOWN by Baka ignored: {} lies in a DeD down ({}) - timer {:.0f} s, aggressor and kind stay (S383).",
+						Who(a_victim), k->second, r.left);
+					Send("DeD_Downed", a_victim, "reset:baka-redown");
+					return true;
+				}
+			}
 			r.phase = Phase::Downed;
 			r.left = m_downedSeconds;
 			r.expiryHeld = false;
+			if (!again) {   // S381: a fresh down starts with no kind and no timer hold (AE2 / AE4)
+				m_kinds.erase(a_victim);
+				r.timerHeld = false;
+			}
 			if (a_aggressor) r.aggressor = a_aggressor;
 			SKSE::log::info("[DeDService][DOWNED] DOWN {} by {} reason={}{} -- {:.0f} s.", Who(a_victim), Who(a_aggressor), a_reason,
 				again ? " (already downed: timer reset)" : "", r.left);
@@ -220,6 +246,13 @@ namespace DeD
 				r.left = 0.0f;
 				ev = "DeD_Recovered";
 				SKSE::log::info("[DeDService][DOWNED] RECOVER {} -> None (full rescue).", Who(a_actor));
+				// S397 (testers: a companion "pacified" after every defeat - Baka's own scene hold was never ended, so she
+				// stayed unseen and blind): the down is over, every scene hold on the actor ends with it
+				if (r.sceneRefs > 0) {
+					SKSE::log::info("[DeDService][DOWNED] SCENE-PACIFY cleared for {} with the down ({} left) (S397).", Who(a_actor), r.sceneRefs);
+					r.sceneRefs = 0;
+					r.sceneHeld = 0.0f;
+				}
 				m_kinds.erase(a_actor);   // S374
 				EraseIfEmpty(a_actor);
 			} else if (r.phase == Phase::Downed) {
@@ -260,6 +293,8 @@ namespace DeD
 	// stayed pacified / undetectable through Panic Reset): Panic Reset's release clears the restraint too.
 	bool Downed::PanicRelease(std::uint32_t a_actor)
 	{
+		// S397: DeDDowned ends a running encounter at once (no re-down, no fade) when it sees this flag
+		SetSetting("state.panic", 1.0f);
 		bool restrained = false;
 		{
 			std::lock_guard lk(m_mx);
@@ -469,21 +504,64 @@ namespace DeD
 					r.restrainedSource.clear();
 					r.restrainedUntil = 0.0f;
 				}
+				// S386 (the 0.6.2 feedback: "pacification isn't bugged to extend beyond the end of the timer in any
+				// scenario"): a scene-pacify count that is begun and never ended kept its actor pacified until the next
+				// load. After 30 minutes above 0 it is cleared, and a timer it was holding is applied.
+				if (r.sceneRefs > 0) {
+					// S388 A7: not while the actor is on a running party defeat's roster - a long encounter is no leak
+					if (m_roles.find(id) == m_roles.end()) r.sceneHeld += a_delta;
+					if (r.sceneHeld > 1800.0f) {
+						SKSE::log::warn("[DeDService][DOWNED] SCENE-PACIFY watchdog: {} held for 30 min (count {}) - cleared (S386).", Who(id), r.sceneRefs);
+						r.sceneRefs = 0;
+						r.sceneHeld = 0.0f;
+						if (r.expiryHeld) Advance(id, r, events);
+					}
+				} else {
+					r.sceneHeld = 0.0f;
+				}
 				if (r.phase == Phase::None || r.expiryHeld) {
 					if (Empty(r)) empty.push_back(id);
 					continue;
 				}
 				if (r.restrained && r.restrainedSource == "baka_tie" && r.phase == Phase::Downed) continue;   // S349: tied down
+				if (r.timerHeld) {   // S381 AE4: only ever while Downed
+					if (r.phase == Phase::Downed) continue;
+					r.timerHeld = false;
+				}
 				r.left -= a_delta;
 				if (r.left <= 0.0f) Advance(id, r, events);
 				if (Empty(r)) empty.push_back(id);
 			}
-			for (const auto id : empty) m_rows.erase(id);
+			for (const auto id : empty) {
+				m_rows.erase(id);
+				// S386: a kind leaves with its row. S388 A6: 10 s later, so whoever handles this tick's events still reads
+				// it (after a load the saved kind is all that tells an enemy from a bystander).
+				if (m_kinds.find(id) != m_kinds.end()) m_kindsDue[id] = 10.0f;
+			}
+			for (auto it = m_kindsDue.begin(); it != m_kindsDue.end();) {
+				if ((it->second -= a_delta) > 0.0f) {
+					++it;
+					continue;
+				}
+				if (m_rows.find(it->first) == m_rows.end()) m_kinds.erase(it->first);   // a new down keeps its own kind
+				it = m_kindsDue.erase(it);
+			}
 		}
 		for (const auto& [e, id] : events) {
 			const auto bar = e.find('|');
 			Send(e.substr(0, bar).c_str(), id, e.substr(bar + 1));
 		}
+	}
+
+	// S381 AE4: DeDDowned.dll holds the player's Downed timer while a companion still fights for them
+	void Downed::HoldTimer(std::uint32_t a_actor, bool a_hold)
+	{
+		std::lock_guard lk(m_mx);
+		const auto it = m_rows.find(a_actor);
+		if (it == m_rows.end() || it->second.phase != Phase::Downed) return;
+		if (it->second.timerHeld == a_hold) return;
+		it->second.timerHeld = a_hold;
+		SKSE::log::info("[DeDService][DOWNED] TIMER {} for {} ({:.0f} s left) (AE4).", a_hold ? "held" : "released", Who(a_actor), it->second.left);
 	}
 
 	void Downed::SetDurations(float a_downed, float a_pacified)
@@ -790,7 +868,17 @@ namespace DeD
 			Put(buf, id);
 			Put(buf, d);
 		}
-		SKSE::log::info("[DeDService][DOWNED] DWND save: {} row(s).", count);
+		// S386: the kind of each down still held (u16 count, then u32 formId + str kind), so a Baka down can be told from
+		// a DeD one after a load
+		std::vector<std::pair<std::uint32_t, std::string>> kinds;
+		for (const auto& [id, k] : m_kinds)
+			if (const auto it = m_rows.find(id); it != m_rows.end() && it->second.phase != Phase::None && !k.empty()) kinds.emplace_back(id, k);
+		Put(buf, static_cast<std::uint16_t>(kinds.size()));
+		for (const auto& [id, k] : kinds) {
+			Put(buf, id);
+			PutStr(buf, k);
+		}
+		SKSE::log::info("[DeDService][DOWNED] DWND save: {} row(s), {} kind(s).", count, kinds.size());
 		return buf;
 	}
 
@@ -836,6 +924,18 @@ namespace DeD
 				++dropped;
 				continue;
 			}
+			// S386: a stand-down keeps the actor's own aggression at 0. A reference that respawned or was reset carries its
+			// record's aggression again while the row still says "stood down": the row's stand-down is dropped.
+			if (r.nonViolent) {
+				const float ag = actor->AsActorValueOwner()->GetBaseActorValue(RE::ActorValue::kAggression);
+				if (ag > 0.5f) {
+					SKSE::log::info("[DeDService][DOWNED] LOAD: {} has aggression {:.0f} with a stand-down on record (respawned or reset) - "
+									"the stand-down is dropped (S386).", Who(newId), ag);
+					r.nonViolent = false;
+					r.origAggression = -1.0f;
+					r.origRelationship = -99;
+				}
+			}
 			SKSE::log::info("[DeDService][DOWNED] LOAD-RESTORE {}: {} {:.0f} s left{}{}.", Who(newId), PhaseName(r.phase), r.left,
 				r.restrained ? ", restrained" : "", r.nonViolent ? ", non-violent" : "");
 			m_rows[newId] = std::move(r);
@@ -860,8 +960,24 @@ namespace DeD
 					if (const auto it = m_rows.find(newId); it != m_rows.end()) it->second.restrainedUntil = d;
 			}
 		}
-		SKSE::log::info("[DeDService][DOWNED] DWND load: {} restored, {} dropped, {} setting(s), migrated={}.", kept, dropped,
-			m_settings.size(), m_migrated);
+		m_kinds.clear();
+		m_kindsDue.clear();   // S388
+		std::uint16_t nKind = 0;
+		std::uint32_t kindsBack = 0;
+		if (p < end && Get(p, end, nKind)) {   // S386
+			for (std::uint16_t k = 0; k < nKind; ++k) {
+				std::uint32_t id = 0, newId = 0;
+				std::string kind;
+				if (!Get(p, end, id) || !GetStr(p, end, kind)) return false;
+				if (a_intfc->ResolveFormID(id, newId))
+					if (const auto it = m_rows.find(newId); it != m_rows.end() && it->second.phase != Phase::None) {
+						m_kinds[newId] = kind;
+						++kindsBack;
+					}
+			}
+		}
+		SKSE::log::info("[DeDService][DOWNED] DWND load: {} restored, {} dropped, {} setting(s), {} kind(s), migrated={}.", kept, dropped,
+			m_settings.size(), kindsBack, m_migrated);
 		return true;
 	}
 
@@ -917,6 +1033,7 @@ namespace DeD
 	{
 		std::lock_guard lk(m_mx);
 		m_kinds.clear();   // S374
+		m_kindsDue.clear();   // S388
 		m_roles.clear();
 		m_rows.clear();
 		m_settings.clear();
@@ -978,6 +1095,7 @@ namespace DeD
 		void A_SetEncounterRole(std::uint32_t a, const char* r) { Downed::GetSingleton().SetEncounterRole(a, r ? r : ""); }
 		void A_GetEncounterRole(std::uint32_t a, char* b, std::uint32_t n) { Copy(Downed::GetSingleton().GetEncounterRole(a), b, n); }
 		void A_ClearRoster() { Downed::GetSingleton().ClearRoster(); }
+		void A_HoldTimer(std::uint32_t a, bool h) { Downed::GetSingleton().HoldTimer(a, h); }   // S381 AE4
 
 		const DeDDowned::Api1 kApi1{
 			DeDDowned::kApiVersion1,
@@ -992,7 +1110,8 @@ namespace DeD
 			A_GiveHealing,
 			A_HealingGivenRecently,
 			A_GivenPotion,
-			A_SetDownKind, A_GetDownKind, A_SetEncounterRole, A_GetEncounterRole, A_ClearRoster   // S374
+			A_SetDownKind, A_GetDownKind, A_SetEncounterRole, A_GetEncounterRole, A_ClearRoster,   // S374
+			A_HoldTimer   // S381 AE4
 		};
 	}
 

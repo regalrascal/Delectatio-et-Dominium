@@ -1,16 +1,16 @@
-# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_Release
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_role is empty; S380 A3), entry DownedAct_Release
 name: Release
 description: |
   The initiator chooses NOT to escalate against the downed victim — they step back
   and let the moment pass. The victim is freed immediately from the defeat state.
-  Valid any time the target reads as downed/defeated (a Baka QTE defeat, a combat
-  bleedout, or an Acheron-held victim) — not just Baka's own ground window.
+  Valid any time the target is downed or defeated: beaten in a fight, overpowered in a
+  struggle, or left bleeding out.
 
-  DECISION CONTEXT — THIS IS A FORCED CHOICE MOMENT:
-  When the target is downed, the attacker MUST choose exactly ONE of three outcomes:
+  DECISION CONTEXT — A MOMENT OF CHOICE:
+  Whoever stands over a downed target decides what happens to them. Among the choices:
   Escalate (force them into sex), HelpUp (show mercy, stand them up), or Release (this
-  action — step back, let the moment pass). This is not optional narration — it is the
-  active decision window. Pick one. Do not stay silent. Use Release if the character
+  action — step back, let the moment pass). It is a decision, not background narration:
+  do not let the moment pass in silence. Use Release if the character
   would hold back for any reason — guilt, risk, honour, or the victim's reaction, but
   isn't moved enough to actively help them up.
 
@@ -35,7 +35,7 @@ description: |
   CONSEQUENCES:
   - The defeat window ends immediately
   - The victim is recovered and freed from the ground state
-  - Fires baka_release event — the victim and witnesses react to being spared
+  - The victim and witnesses react to being spared
   - The moment passes; normal interaction can resume after cooldown
 
   WALKING AWAY IS AN ENDING, NOT AN AVOIDANCE — the third face of the moment. Stepping
@@ -64,10 +64,10 @@ defaultPriority: 9
 customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
-      - decoratorName: "get_ded_encounter_member"
+      - decoratorName: "get_ded_encounter_role"
         arguments: ["currentActor"]
-        comparisonOperator: "=="
-        expectedValue: 0
+        comparisonOperator: "is_empty"
+        expectedValue: ""
     logicalOperator: "AND"
     required: true
   - conditions:

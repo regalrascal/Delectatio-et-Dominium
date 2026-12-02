@@ -1,5 +1,5 @@
-# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_CapturedInspect
-﻿name: CapturedInspect
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_role is empty; S380 A3), entry DownedAct_CapturedInspect
+name: CapturedInspect
 description: |
   Note: this is a SEXUAL act — forcibly groping a helpless captive's chest and between their legs, not
   a neutral inspection. Choose it knowing it's lewd and degrading.
@@ -29,7 +29,7 @@ description: |
   CONSEQUENCES:
   - Three-stage animation — general capture, breast inspection, intimate inspection
   - Target panics throughout all three stages
-  - Fires baka_panic event — severe, lasting psychological damage
+  - Severe, lasting psychological damage
   - After this, the target will be in a state of fear, violation, and despair
 
 questEditorId: SkyrimNet_BakaIntegration
@@ -49,10 +49,10 @@ defaultPriority: 1
 customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
-      - decoratorName: "get_ded_encounter_member"
+      - decoratorName: "get_ded_encounter_role"
         arguments: ["currentActor"]
-        comparisonOperator: "=="
-        expectedValue: 0
+        comparisonOperator: "is_empty"
+        expectedValue: ""
     logicalOperator: "AND"
     required: true
   - conditions:

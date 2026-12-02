@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.6.2)</moduleName>
+	<moduleName>Delectatio et Dominium (0.6.3)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -133,6 +133,8 @@ Requires Magelight UI 1.9.0 or newer, a separate download: every DeD menu runs o
      OCum/SexLab presence. --><plugin name="FHU Inflation">
 							<description>Fill Her Up, narrated: belly inflation cues as it happens - swelling on level-up, release on level-down, creature fills - with ambient follow-up narration on by default, and OStim scenes driving their own fills. Inflation becomes part of the story instead of a silent widget.
 
+For now this option needs Baka Interactions installed too: its actions and menu section run through it.
+
 Unchecking this removes the cue pack only; the module's logic stays installed and simply idles - nothing breaks either way.</description>
 							<files>
 								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.fhu-inflation" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.fhu-inflation"/>
@@ -154,6 +156,8 @@ Unchecking this removes the cue pack only; the module's logic stays installed an
 						</plugin>
 						<plugin name="SlaveTats">
 							<description>Marks that linger: tattoos and makeup from the combined DeD menu - on yourself, on a downed captive, or on someone who agreed to it - plus LLM tattoo and makeup actions with in-character reactions, and ambient rolls narrating who notices the marks a character is wearing. Installed tattoo packs are picked up automatically.
+
+For now this option needs Baka Interactions installed too: its actions and menu section run through it.
 
 Unchecking this removes the tattoo actions, the tattoo menu section and its settings; nothing else breaks.</description>
 							<files>
@@ -178,8 +182,8 @@ Unchecking this removes the tattoo actions, the tattoo menu section and its sett
 						</plugin>
 						<!-- S353 (DeD Downed A5a): the Acheron Bridge option is retired (ded-build/retired-surfaces/acheron-bridge-s353);
 						     DeD Downed replaces Acheron. Text: placeholder (register 83). -->
-						<plugin name="DeD Downed">
-							<description>Beaten, not dead: losing a fight downs you instead of killing you, and the winners decide what happens next - robbery, threats, humiliation or worse - before you come to somewhere nearby. Enemies you beat go down too, and can be talked into standing down. Replaces Acheron: if Acheron is installed, switch it off in its MCM (or use Prepare to Remove Acheron in the DeD MCM).</description>
+						<plugin name="DeD Defeat">
+							<description>Beaten, not dead: losing a fight downs you instead of killing you, and the winners decide what happens next - robbery, threats, humiliation or worse - before you come to somewhere nearby. Enemies you beat go down too, and can be talked into standing down. Replaces Acheron: if Acheron is installed, switch it off in its MCM (or use Prepare to Remove Acheron in the DeD MCM). Do not run it with another defeat mod (SexLab Defeat, ODefeat, Naked Defeat): while one is installed, DeD Defeat stands aside and catches no killing blows.</description>
 							<files>
 								<file source="SKSE/Plugins/DeDDowned.dll" destination="SKSE/Plugins/DeDDowned.dll"/>
 								<file source="SKSE/Plugins/DeDDowned_RestraintKeywords.json" destination="SKSE/Plugins/DeDDowned_RestraintKeywords.json"/>

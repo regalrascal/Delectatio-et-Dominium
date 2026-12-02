@@ -25,7 +25,7 @@ description: |
 
   CONSEQUENCES:
   - Target panics and is held in place against their will
-  - Fires baka_panic event — severe psychological impact on the target
+  - Severe psychological impact on the target
   - Deeply traumatizing — permanent impression on the target's emotional state
   - May trigger hostility or despair afterward
 

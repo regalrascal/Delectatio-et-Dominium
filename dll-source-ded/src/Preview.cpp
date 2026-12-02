@@ -1,5 +1,6 @@
 // Preview -- see Preview.h. Tattoo-overhaul T2 leg 1 (S330).
 #include "PCH.h"
+#include "Utf8Safe.h"   // S380 A2
 #include "Preview.h"
 
 #include <algorithm>
@@ -103,20 +104,20 @@ namespace DeD
 		const auto* api = Api(m_api);
 		if (!api) {
 			lk.unlock();
-			if (op == "open") Send(json{ { "state", "absent" }, { "reason", "phantasm" } }.dump());
+			if (op == "open") Send(utf8safe::Dump(json{ { "state", "absent" }, { "reason", "phantasm" } }));
 			return;
 		}
 		if (op == "open") {
 			const auto actor = ParseForm(p);
 			const auto w = static_cast<std::uint32_t>((std::max)(4.0f, Num(p, "w", 320.0f)));
 			const auto h = static_cast<std::uint32_t>((std::max)(4.0f, Num(p, "h", 480.0f)));
-			if (!actor) { lk.unlock(); Send(json{ { "state", "ended" }, { "reason", "missing" } }.dump()); return; }
+			if (!actor) { lk.unlock(); Send(utf8safe::Dump(json{ { "state", "ended" }, { "reason", "missing" } })); return; }
 			PA::ViewId v = 0;
 			const auto r = api->OpenView(m_client, "figure", actor, w, h, PA::Framing::Figure, &v);
 			if (r != PA::Result::Ok) {
 				SKSE::log::warn("[DeDService][PREVIEW] OpenView {:08X} {}x{} refused ({}).", actor, w, h, static_cast<int>(r));
 				lk.unlock();
-				Send(json{ { "state", "ended" }, { "reason", "refused" } }.dump());
+				Send(utf8safe::Dump(json{ { "state", "ended" }, { "reason", "refused" } }));
 				return;
 			}
 			m_view = v;
@@ -173,8 +174,13 @@ namespace DeD
 				auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(id);
 				if (!obj) continue;
 				// queueEquip false + applyNow true: no equip queue, the 3D changes now
-				if (a_on) mgr->EquipObject(actor, obj, nullptr, 1, nullptr, false, true, false, true);
-				else      mgr->UnequipObject(actor, obj, nullptr, 1, nullptr, false, true, false, true, nullptr);
+				// S383 (a user: gear put back after the tattoo preview "cannot be unequipped through normal means"): the
+				// seventh argument is the engine's "prevent removal" (equip) / "prevent equip" (unequip) lock, as in
+				// Papyrus EquipItem(abPreventRemoval) / UnequipItem(abPreventEquip). On the equip it was true (the lock);
+				// it is false now, so the gear goes back the way it was. Gear locked by an earlier build is freed by its
+				// next preview cycle (off, then back on unlocked).
+				if (a_on) mgr->EquipObject(actor, obj, nullptr, 1, nullptr, false, false, false, true);
+				else      mgr->UnequipObject(actor, obj, nullptr, 1, nullptr, false, true, false, true, nullptr);   // unchanged: keeps an NPC from re-dressing mid-preview
 				++done;
 			}
 			const void* api = nullptr;
@@ -224,6 +230,6 @@ namespace DeD
 			j["lastSeen"] = e->lastSeen;
 		}
 		SKSE::log::info("[DeDService][PREVIEW] view {} {} {}", e->view, KindName(e->kind), e->reason ? e->reason : "");
-		self->Send(j.dump());
+		self->Send(utf8safe::Dump(j));
 	}
 }

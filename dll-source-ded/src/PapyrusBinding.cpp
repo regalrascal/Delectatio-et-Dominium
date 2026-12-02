@@ -312,6 +312,16 @@ namespace DeD
 		if (LockRefuses(a, "ReleaseActor")) return false;
 		return DeD::Downed::GetSingleton().Release(Id(a));
 	}
+	// S381 AE6: the aggression in the actor's own record (0 unaggressive .. 3 frenzied; -1 = none), for a restore
+	// whose saved value was already zeroed
+	static std::int32_t DeD_GetRecordAggression(RE::StaticFunctionTag*, RE::Actor* a)
+	{
+		auto* npc = a ? a->GetActorBase() : nullptr;
+		if (!npc) return -1;
+		const int v = (npc->aiData.aggression1 ? 1 : 0) | (npc->aiData.aggression2 ? 2 : 0);
+		SKSE::log::info("[DeDService] GetRecordAggression {:08X}: {} (S381).", a->GetFormID(), v);
+		return v;
+	}
 	static std::string DeD_GetDownKind(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetDownKind(Id(a)) : std::string{}; }   // S374
 	static std::string DeD_GetEncounterRole(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetEncounterRole(Id(a)) : std::string{}; }   // S374
 	static bool DeD_PanicRelease(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().PanicRelease(Id(a)); }   // S369 Y5
@@ -443,6 +453,7 @@ namespace DeD
 		a_vm->RegisterFunction("RecoverActor", kScriptName, DeD_RecoverActor);
 		a_vm->RegisterFunction("ReleaseActor", kScriptName, DeD_ReleaseActor);
 		a_vm->RegisterFunction("PanicRelease", kScriptName, DeD_PanicRelease);   // S369 Y5
+		a_vm->RegisterFunction("GetRecordAggression", kScriptName, DeD_GetRecordAggression);   // S381 AE6
 		a_vm->RegisterFunction("GetDownKind", kScriptName, DeD_GetDownKind);           // S374
 		a_vm->RegisterFunction("GetEncounterRole", kScriptName, DeD_GetEncounterRole); // S374
 		a_vm->RegisterFunction("ScenePacifyBegin", kScriptName, DeD_ScenePacifyBegin);

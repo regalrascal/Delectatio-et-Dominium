@@ -15,6 +15,7 @@
     {{ render_character_profile("short_inline", npc) }}
     {% if location != "" %}Where: {{ location }}{% endif %}
 
-    What was said between them and the player since the fight:
+    {% if helped %}After beating them, the player helped them back to their feet.
+    {% endif %}    What was said between them and the player since the fight:
     {% if dialogue != "" %}{{ dialogue }}{% else %}(nothing was said){% endif %}
 [ end user ]

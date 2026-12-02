@@ -24,7 +24,7 @@ description: |
 
   CONSEQUENCES:
   - Target will panic and be held against their will
-  - Fires baka_panic event — nearby NPCs and the target may react with fear or anger
+  - Nearby NPCs and the target may react with fear or anger
   - Relationship damage, potential hostility escalation
 
 questEditorId: SkyrimNet_BakaIntegration

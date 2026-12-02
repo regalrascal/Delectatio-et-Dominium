@@ -100,6 +100,8 @@ bool function ReleaseActor(Actor akActor) global native
 bool function PanicRelease(Actor akActor) global native
 ; S374 (spec 27): the kind of a down - "party", "enemy", "baka", "other" or "" - and the running party defeat's role -
 ; "victor", "party", "third" or "". While an actor is "party", RecoverActor / ReleaseActor refuse it (the encounter lock).
+; S381 AE6: the aggression in the actor's own record (0 unaggressive .. 3 frenzied; -1 = none)
+int function GetRecordAggression(Actor akActor) global native
 string function GetDownKind(Actor akActor) global native
 string function GetEncounterRole(Actor akActor) global native
 function ScenePacifyBegin(Actor akActor) global native

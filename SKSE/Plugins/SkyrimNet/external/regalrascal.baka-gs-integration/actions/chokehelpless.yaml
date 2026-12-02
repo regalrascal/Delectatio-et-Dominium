@@ -1,4 +1,4 @@
-# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_ChokeHelpless
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_role is empty; S380 A3), entry DownedAct_ChokeHelpless
 name: ChokeHelpless
 description: |
   Choke a DOWNED, helpless victim by the throat while they lie defeated on the ground — dominating, near-lethal punishment. Valid even while combat is still nominally live, because the target is already beaten and cannot resist. Pure violent domination, not sex.
@@ -41,10 +41,10 @@ defaultPriority: 4
 customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
-      - decoratorName: "get_ded_encounter_member"
+      - decoratorName: "get_ded_encounter_role"
         arguments: ["currentActor"]
-        comparisonOperator: "=="
-        expectedValue: 0
+        comparisonOperator: "is_empty"
+        expectedValue: ""
     logicalOperator: "AND"
     required: true
   - conditions:

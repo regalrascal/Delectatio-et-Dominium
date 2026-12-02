@@ -2344,6 +2344,7 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
         StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Self")
         StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Scanned")
         StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Worn")
+        StorageUtil.UnsetStringValue(p, "SNBaka.ST.P.WornF")   ; S382
         Return
     EndIf
     If asKind == "set"
@@ -2367,11 +2368,25 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
             StorageUtil.SetStringValue(p, "SNBaka.ST.P.Tab", asTab)
             _PanelReset()
             StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Worn")
+            StorageUtil.UnsetStringValue(p, "SNBaka.ST.P.WornF")   ; S382
         EndIf
     ElseIf asKind == "act"
         Actor subj = _PanelSubject(akTarget)
-        If asPick == "__back" && StorageUtil.GetIntValue(p, "SNBaka.ST.P.Worn", -1) >= 0
+        If asPick == "__back" && StorageUtil.GetStringValue(p, "SNBaka.ST.P.WornF", "") != ""   ; S382
+            StorageUtil.UnsetStringValue(p, "SNBaka.ST.P.WornF")
+        ElseIf asPick == "__back" && StorageUtil.GetIntValue(p, "SNBaka.ST.P.Worn", -1) >= 0
             StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Worn")
+        ElseIf StringUtil.Find(asPick, "wornf:") == 0   ; S382: another mod's mark, picked by its place in the fresh list
+            String fj = _WornForeignJoined(subj)
+            Int fpick = StringUtil.Substring(asPick, 6) as Int
+            If fj != ""
+                String[] fa = StringUtil.Split(fj, "~")
+                If fpick >= 0 && fpick < fa.Length
+                    StorageUtil.SetStringValue(p, "SNBaka.ST.P.WornF", fa[fpick])
+                    StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Worn")
+                    Debug.Trace("[SNBaka.ST][PANEL] Worn: another mod's mark opened (" + fa[fpick] + ") -- S382")
+                EndIf
+            EndIf
         ElseIf StringUtil.Find(asPick, "worn:") == 0
             StorageUtil.SetIntValue(p, "SNBaka.ST.P.Worn", StringUtil.Substring(asPick, 5) as Int)
         ElseIf StringUtil.Find(asPick, "desc|") == 0
@@ -2543,6 +2558,15 @@ String Function _PanelMainJson(Actor akTarget) Global
         tab = "tattoo"
     EndIf
     Int worn = StorageUtil.StringListCount(subj, "SNBaka.ST.Applied")
+    ; S382: the marks other mods applied (SlaveTats' own records), listed after the module's own
+    String foreignJoined = _WornForeignJoined(subj)
+    String[] foreign
+    Int nForeign = 0
+    If foreignJoined != ""
+        foreign = StringUtil.Split(foreignJoined, "~")
+        nForeign = foreign.Length
+    EndIf
+    String wornF = StorageUtil.GetStringValue(p, "SNBaka.ST.P.WornF", "")
     Int queued = StorageUtil.StringListCount(p, "SNBaka.ST.P.Queue")
     String subjName = subj.GetDisplayName()
     If subj == p
@@ -2587,6 +2611,12 @@ String Function _PanelMainJson(Actor akTarget) Global
             items += ",{\"id\":\"dskip:" + q + "\",\"label\":" + _Q("Skip: " + dNm) + ",\"stay\":true}"
             q += 1
         EndWhile
+    ElseIf tab == "worn" && wornF != ""
+        ; S382: another mod's mark - its description (editable); never removed here (the other mod owns it)
+        String[] fp = _EntryParts(wornF)
+        steps = "[\"Worn\"," + _Q(fp[1]) + "]"
+        status = DescriptionOfWorn(fp[0], fp[1]) + " - applied by another mod; DeD describes it but does not remove it."
+        items = _DescEditItem(fp[0], fp[1])
     ElseIf tab == "worn" && wornSel >= 0 && wornSel < worn
         ; S326: one worn mark - its description (editable) and Remove
         String[] wp = _EntryParts(StorageUtil.StringListGet(subj, "SNBaka.ST.Applied", wornSel))
@@ -2607,8 +2637,19 @@ String Function _PanelMainJson(Actor akTarget) Global
             EndIf
             i += 1
         EndWhile
+        Int fi = 0   ; S382
+        While fi < nForeign
+            String[] fq = _EntryParts(foreign[fi])
+            If fq[1] != ""
+                If items != ""
+                    items += ","
+                EndIf
+                items += "{\"id\":\"wornf:" + fi + "\",\"label\":" + _Q(fq[1] + " (" + fq[0] + ") - another mod's") + ",\"stay\":true}"
+            EndIf
+            fi += 1
+        EndWhile
         If items == ""
-            notice = "{\"title\":\"Nothing worn\",\"text\":\"No marks applied by DeD.\"}"
+            notice = "{\"title\":\"Nothing worn\",\"text\":\"No marks on this character.\"}"
         EndIf
     ElseIf !mayApply
         notice = "{\"title\":\"They have not agreed\",\"text\":\"Ask them in conversation first.\"}"
@@ -2707,7 +2748,7 @@ String Function _PanelMainJson(Actor akTarget) Global
     ElseIf tab == "describe"
         out = "{\"module\":\"slavetats\",\"section\":\"main\",\"tab\":\"describe\",\"layout\":\"list\""
     EndIf
-    out += ",\"tabs\":[{\"id\":\"tattoo\",\"label\":\"Tattoo\"},{\"id\":\"makeup\",\"label\":\"Makeup\"},{\"id\":\"worn\",\"label\":\"Worn\",\"count\":" + worn + "}"
+    out += ",\"tabs\":[{\"id\":\"tattoo\",\"label\":\"Tattoo\"},{\"id\":\"makeup\",\"label\":\"Makeup\"},{\"id\":\"worn\",\"label\":\"Worn\",\"count\":" + (worn + nForeign) + "}"
     If toDescribe > 0
         out += ",{\"id\":\"describe\",\"label\":\"Describe\",\"count\":" + toDescribe + "}"
     EndIf
@@ -2939,6 +2980,77 @@ Function OnAutoDescribed(String asResponse, Int aiSuccess) Global
     Bool saved = SNBakaUI.STAutoDescribeDone(asResponse, aiSuccess)
     Debug.Trace("[SNBaka.ST] auto description ANSWER success=" + aiSuccess + " saved=" + saved + ": " + asResponse + " -- S329")
     _AutoDescribeKick()
+EndFunction
+
+; S382 (a user: "describing slavetats tattoos that are applied by other mods"): the marks SlaveTats' own records hold on
+; an actor that this module did not apply, as "section|name|area" joined by "~" ("" = none). Worn or covered alike (the
+; Worn tab lists what is on the body); spank makeup stays out, as everywhere.
+String Function _WornForeignJoined(Actor akSubject) Global
+    String out = ""
+    If !akSubject || !Installed()
+        Return out
+    EndIf
+    String own = "~"
+    Int n0 = StorageUtil.StringListCount(akSubject, "SNBaka.ST.Applied")
+    Int k = 0
+    While k < n0
+        String[] op = _EntryParts(StorageUtil.StringListGet(akSubject, "SNBaka.ST.Applied", k))
+        own += op[0] + "|" + op[1] + "~"
+        k += 1
+    EndWhile
+    Int matches = JValue.addToPool(JArray.object(), "SNBaka-ST-WornQuery")
+    Bool qErr = SlaveTats.query_applied_tattoos(akSubject, 0, matches)
+    If qErr
+        Debug.Trace("[SNBaka.ST] _WornForeignJoined: query_applied_tattoos error on " + akSubject.GetDisplayName() + " - none listed (S382)")
+    Else
+        Int n = JArray.count(matches)
+        Int i = 0
+        While i < n
+            Int e = JArray.getObj(matches, i)
+            String sec = JMap.getStr(e, "section")
+            String nm = JMap.getStr(e, "name")
+            String markKey = sec + "|" + nm
+            If sec != "" && nm != "" && !_SectionIsSpankMakeup(sec) && StringUtil.Find(own, "~" + markKey + "~") < 0 && StringUtil.Find("~" + out, "~" + markKey + "|") < 0
+                If out != ""
+                    out += "~"
+                EndIf
+                out += markKey + "|" + JMap.getStr(e, "area")
+            EndIf
+            i += 1
+        EndWhile
+    EndIf
+    JValue.cleanPool("SNBaka-ST-WornQuery")
+    Return out
+EndFunction
+
+; S386: SlaveTats activated a mark on someone (its SlaveTats-added event, forwarded by DeD_MCM). A mark this module
+; applied itself, or one the tattoo menu is only trying on, is not "another mod's". Anything else is queued for a
+; description like a mark applied outside the menu (with "Ask for Descriptions" on) and for an automatic description.
+Function OnForeignApplied(String asSection, String asName, Actor akTarget) Global
+    If !akTarget || asSection == "" || asName == "" || !Installed()
+        Return
+    EndIf
+    Actor p = Game.GetPlayer()
+    If StorageUtil.GetIntValue(p, "SNBaka.ST.Enabled", 1) != 1 || _SectionIsSpankMakeup(asSection)
+        Return
+    EndIf
+    String markKey = asSection + "|" + asName
+    Utility.Wait(1.5)   ; the module's own apply writes its record right after SlaveTats returns
+    If StorageUtil.StringListFind(p, "SNBaka.ST.P.Tried", markKey) >= 0 || StorageUtil.GetStringValue(p, "SNBaka.ST.P.Browse", "") == markKey
+        Return   ; the menu's preview
+    EndIf
+    Int n = StorageUtil.StringListCount(akTarget, "SNBaka.ST.Applied")
+    Int i = 0
+    While i < n
+        String[] op = _EntryParts(StorageUtil.StringListGet(akTarget, "SNBaka.ST.Applied", i))
+        If op[0] == asSection && op[1] == asName
+            Return   ; the module's own
+        EndIf
+        i += 1
+    EndWhile
+    Debug.Trace("[SNBaka.ST] another mod applied '" + asName + "' (" + asSection + ") on " + akTarget.GetDisplayName() + " - queued for a description -- S386")
+    _QueueDescription(asSection, asName, "foreign")
+    _AutoDescribe(asSection, asName)
 EndFunction
 
 ; DescriptionOf for a mark someone is wearing: also queues the automatic description when the design has none yet.

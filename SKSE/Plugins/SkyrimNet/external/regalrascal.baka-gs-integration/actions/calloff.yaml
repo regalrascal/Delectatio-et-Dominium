@@ -24,9 +24,9 @@ description: |
   - When the initiator would have no reason to stop (use InterruptScene if a third party is forcing the stop)
 
   CONSEQUENCES:
-  - The animation ends cleanly within one tick (~0.5s)
+  - The animation ends cleanly, at once
   - Both actors return to normal state
-  - Fires baka_calloff event — the victim and any witnesses react to the initiator stopping
+  - The victim and any witnesses react to the initiator stopping
   - The initiator's motivation for stopping becomes a narrative beat
 
 questEditorId: SkyrimNet_BakaIntegration

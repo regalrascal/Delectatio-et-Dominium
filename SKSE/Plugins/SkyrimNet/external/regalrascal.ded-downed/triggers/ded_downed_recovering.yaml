@@ -1,0 +1,23 @@
+# S384 (DeD Downed, user ruling 5): DRAFT text at the user's pen (register 113). ASCII.
+name: "ded_downed_recovering"
+description: "DeD Downed (S384): an enemy the player's side beat has just got back to their feet, hurt and unable to fight for now. They are still an enemy."
+
+eventCriteria:
+  eventType: "ded_downed_recovering"
+
+response:
+  type: "direct_narration"
+  content: |
+    A beaten enemy has just got back to their feet. They are hurt and cannot fight for
+    the moment; nobody attacks them either. They are not a friend and nothing is
+    forgiven. Voice their reaction in character, in a line: wary, bitter, shaken or
+    grudging, as fits them.
+    {{ event_data }}
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 8
+priority: 7
+interrupt: false

@@ -55,7 +55,7 @@
     A reaction can be its own moment -- arms crossed in fury, a slow
     dismissive drink, a rival action to steal the room back. Someone who
     answers the last outrageous display is often the most interesting
-    next choice of all. [REV-178d Leg 3.2, the user's pen]
+    next choice of all.
 
     Pick in TWO passes. First WHO the pose is for — a target from the
     potential targets (read who they are and who stands near; the pose is
@@ -75,7 +75,7 @@
     revenge. Other characters' feelings and likely reactions are future
     moments, never this justification -- never spend the line on anyone
     but the actor taking the turn. Keep it one line, at most about forty
-    words. [REV-178d Leg 3.1, the user's pen]
+    words.
 
     Answer with EXACTLY these lines, no preamble:
     SUBJECT: <exact name from the subject pool>
@@ -94,7 +94,7 @@
 
     If the name you want to target is not among the candidates, choose the
     closest available candidate who fits the intent, or re-answer with an
-    available name. [DRAFT -- REV-178a Leg 3, the user's pen]
+    available name.
 [ end system ]
 
 [ user ]
@@ -134,7 +134,7 @@
     (scene context: {{ eh|length }} chars){% else %}(the scene is quiet — nothing recent){% endif %}
 
     ## Relevant memories (what the character remembers — read, do not repeat verbatim)
-    {% set mems = get_relevant_memories(5) %}{% if mems|length > 0 %}{{ mems }}{% else %}(no memories on file){% endif %} [DRAFT -- REV-178a Leg 5]
+    {% set mems = get_relevant_memories(5) %}{% if mems|length > 0 %}{{ mems }}{% else %}(no memories on file){% endif %}
 
     ## Potential targets (nearest first, up to 10 — who the pose could be given to)
     {% for c in candidates %}

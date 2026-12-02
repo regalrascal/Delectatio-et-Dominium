@@ -121,6 +121,10 @@ namespace DeDDowned
 		void (*SetEncounterRole)(std::uint32_t actorFormId, const char* role);
 		void (*GetEncounterRole)(std::uint32_t actorFormId, char* buffer, std::uint32_t size);
 		void (*ClearRoster)();
+
+		// ---- S381 AE4: the Downed timer of an actor waits (does not count down) while held. The hold ends by itself
+		// when the actor leaves the Downed phase or is downed afresh.
+		void (*HoldTimer)(std::uint32_t actorFormId, bool hold);
 	};
 
 #ifndef DEDDOWNED_API_NO_LOADER

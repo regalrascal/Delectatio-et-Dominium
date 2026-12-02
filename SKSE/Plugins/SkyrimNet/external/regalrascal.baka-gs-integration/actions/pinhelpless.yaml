@@ -1,4 +1,4 @@
-# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_member), entry DownedAct_PinHelpless
+# S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_role is empty; S380 A3), entry DownedAct_PinHelpless
 name: PinHelpless
 description: |
   Pin and physically restrain a DOWNED victim — grab, hold, and manhandle a defeated target into submission while they lie helpless on the ground. Use to subdue or assert control over a beaten enemy. Valid while combat is still nominally live.
@@ -19,10 +19,10 @@ defaultPriority: 3
 customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
-      - decoratorName: "get_ded_encounter_member"
+      - decoratorName: "get_ded_encounter_role"
         arguments: ["currentActor"]
-        comparisonOperator: "=="
-        expectedValue: 0
+        comparisonOperator: "is_empty"
+        expectedValue: ""
     logicalOperator: "AND"
     required: true
   - conditions:

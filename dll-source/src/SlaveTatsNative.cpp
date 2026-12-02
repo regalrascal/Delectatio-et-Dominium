@@ -5,6 +5,7 @@
 // Data/Textures/Actors/Character/slavetats/, holding one tattoo object or an array of them; a tattoo needs a
 // name, a section, an area of Body / Face / Hands / Feet and a texture; only the "default" domain is listed.
 // Also the REV-150.1 male-wearable screen and an ASCII lower-case, both formerly char-by-char Papyrus loops.
+#include "Utf8Safe.h"   // S380 A2
 #include "PapyrusFunctions.h"
 
 #include <algorithm>
@@ -33,6 +34,12 @@ namespace
         bool                                              scanned = false;
         std::string                                       print;      // file names + sizes + write times
         std::map<std::string, std::string>                display;    // lower-case section -> its own spelling
+        // S382 (a user: marks another mod applies, e.g. from its own hidden pack, were noticed but only ever named):
+        // designs outside the "default" domain. Never listed (the menus, the LLM's picks); looked up by section and
+        // name so a worn one gets a description like any other.
+        std::map<std::string, std::vector<Entry>>         hidden;
+        std::map<std::string, std::string>                hiddenDisplay;
+        int                                               hiddenCount = 0;
     };
     Index             g_idx;
     std::shared_mutex g_mx;
@@ -57,7 +64,14 @@ namespace
         if (area != "Body" && area != "Face" && area != "Hands" && area != "Feet") return;
         const auto dIt = t.find("domain");
         const std::string domain = dIt != t.end() && dIt->is_string() ? dIt->get<std::string>() : "default";
-        if (domain != "default") return;
+        if (domain != "default") {   // S382: known for lookup only
+            auto& hl = idx.hidden[Lower(section)];
+            if (hl.empty()) idx.hiddenDisplay[Lower(section)] = section;
+            for (const auto& e : hl) if (e.name == name) return;
+            hl.push_back({ name, area, texture });
+            ++idx.hiddenCount;
+            return;
+        }
         auto& list = idx.bySection[Lower(section)];
         if (list.empty()) idx.display[Lower(section)] = section;
         for (const auto& e : list) if (e.name == name) return;   // union across areas, first area kept
@@ -92,11 +106,13 @@ namespace
         std::sort(idx.sections.begin(), idx.sections.end(), [](const std::string& a, const std::string& b) { return Lower(a) < Lower(b); });
         idx.scanned = true;
         const int n = static_cast<int>(idx.sections.size());
+        const int hiddenN = idx.hiddenCount;
         {
             std::unique_lock lk(g_mx);
             g_idx = std::move(idx);
         }
-        SKSE::log::info("[SNBaka.ST] native scan: {} pack files ({} unreadable), {} sections.", files, bad, n);
+        SKSE::log::info("[SNBaka.ST] native scan: {} pack files ({} unreadable), {} sections; {} design(s) of other mods' hidden packs known for "
+                        "descriptions only (S382).", files, bad, n, hiddenN);
         return n;
     }
 
@@ -231,7 +247,7 @@ namespace
         std::filesystem::create_directories(std::filesystem::path(kDescFile).parent_path(), ec);
         std::ofstream out(kDescFile, std::ios::binary | std::ios::trunc);
         if (!out) { SKSE::log::error("[SNBaka.ST] descriptions: cannot write {}.", kDescFile); return false; }
-        out << g_desc.dump(2);
+        out << utf8safe::Dump(g_desc, 2);
         return true;
     }
 
@@ -259,6 +275,12 @@ namespace
             if (d != g_idx.display.end()) sec = d->second;
             const auto s = g_idx.bySection.find(Lower(sec));
             if (s != g_idx.bySection.end()) for (const auto& e : s->second) if (Lower(e.name) == Lower(nm)) nm = e.name;
+            if (d == g_idx.display.end()) {   // S382: a hidden pack's own spelling
+                const auto hd = g_idx.hiddenDisplay.find(Lower(sec));
+                if (hd != g_idx.hiddenDisplay.end()) sec = hd->second;
+                const auto hs = g_idx.hidden.find(Lower(sec));
+                if (hs != g_idx.hidden.end()) for (const auto& e : hs->second) if (Lower(e.name) == Lower(nm)) nm = e.name;
+            }
         }
         std::string text = Trim(a_text);
         for (auto& c : text) if (c == '\r' || c == '\n' || c == '\t') c = ' ';
@@ -349,12 +371,18 @@ namespace
     {
         EnsureScanned();
         std::shared_lock lk(g_mx);
-        const auto s = g_idx.bySection.find(Lower(Trim(a_sec)));
-        if (s == g_idx.bySection.end()) return false;
-        const auto d = g_idx.display.find(Lower(Trim(a_sec)));
-        a_secOut = d != g_idx.display.end() ? d->second : Trim(a_sec);
+        const auto low = Lower(Trim(a_sec));
         const auto nm = Lower(Trim(a_name));
-        for (const auto& e : s->second) if (Lower(e.name) == nm) { a_out = e; return true; }
+        if (const auto s = g_idx.bySection.find(low); s != g_idx.bySection.end()) {
+            const auto d = g_idx.display.find(low);
+            a_secOut = d != g_idx.display.end() ? d->second : Trim(a_sec);
+            for (const auto& e : s->second) if (Lower(e.name) == nm) { a_out = e; return true; }
+        }
+        if (const auto h = g_idx.hidden.find(low); h != g_idx.hidden.end()) {   // S382: another mod's hidden pack
+            const auto d = g_idx.hiddenDisplay.find(low);
+            a_secOut = d != g_idx.hiddenDisplay.end() ? d->second : Trim(a_sec);
+            for (const auto& e : h->second) if (Lower(e.name) == nm) { a_out = e; return true; }
+        }
         return false;
     }
 
@@ -419,8 +447,8 @@ namespace
         if (facts.empty()) facts = "no image measurements";
         const std::string kind = Lower(next.first).find("makeup") != std::string::npos ? "makeup" : "tattoo";
         SKSE::log::info("[SNBaka.ST] auto description asked for '{}' ({}): {}", next.second, next.first, facts);
-        return nlohmann::json{ { "section", next.first }, { "name", next.second }, { "area", e.area.empty() ? "Body" : e.area },
-            { "kind", kind }, { "facts", facts } }.dump();
+        return utf8safe::Dump(nlohmann::json{ { "section", next.first }, { "name", next.second }, { "area", e.area.empty() ? "Body" : e.area },
+            { "kind", kind }, { "facts", facts } });
     }
 
     bool STAutoDescribeDone(RE::StaticFunctionTag*, RE::BSFixedString a_response, std::int32_t a_success)
@@ -525,7 +553,7 @@ namespace
             { { "group", "Forced (downed) packs" }, { "collapsible", true }, { "collapsed", true }, { "settings", forced } },
             { { "group", "Voluntary packs" }, { "collapsible", true }, { "collapsed", true }, { "settings", vol } },
             { { "group", "Tattoo or makeup" }, { "collapsible", true }, { "collapsed", true }, { "settings", style } } }) } };
-        return out.dump();
+        return utf8safe::Dump(out);
     }
 
     // The pack tiles of one tab (style) for one method: comma-joined item objects, "" when none.
@@ -543,7 +571,7 @@ namespace
         for (const auto& s : secs) {
             if (IsBakaPack(s) || InList(a_off, s) || StyleOf(s, a_mk, a_tt) != style) continue;
             if (!out.empty()) out += ',';
-            out += nlohmann::json{ { "id", "pack:" + s }, { "label", s }, { "stay", true } }.dump();
+            out += utf8safe::Dump(nlohmann::json{ { "id", "pack:" + s }, { "label", s }, { "stay", true } });
         }
         return out;
     }
@@ -579,7 +607,7 @@ namespace
         std::filesystem::create_directories(std::filesystem::path(kModTextFile).parent_path(), ec);
         std::ofstream out(kModTextFile, std::ios::binary | std::ios::trunc);
         if (!out) { SKSE::log::error("[SNBaka] module texts: cannot write {}.", kModTextFile); return false; }
-        out << g_modText.dump(2);
+        out << utf8safe::Dump(g_modText, 2);
         return true;
     }
     std::string CleanModText(std::string s)

@@ -101,7 +101,18 @@ RE::BSEventNotifyControl HitEventSink::ProcessEvent(const RE::TESHitEvent* a_eve
     // (the vast majority of hits in a busy fight) is skipped right here instead of round-tripping
     // into the VM.
     if (!target->IsPlayerTeammate() && target != player) {
-        return RE::BSEventNotifyControl::kContinue;
+        // S385 (user: "an option to start them on NPCs mid fight too (off by default)"): with DeD Downed's "Creatures
+        // grapple others mid-fight" (creature.npcfight) on, a creature's blow on any other humanoid reaches Papyrus too.
+        // Never a humanoid attacker, a summon or one of the party's own creatures.
+        auto* c0 = skyrim_cast<RE::Actor*>(a_event->cause.get());
+        const auto* dd0 = DeDDowned::RequestApi1();
+        // S388 B1: not while DeD Downed's "Most others down at once" is reached (it publishes state.npcfull)
+        const bool on = dd0 && dd0->IsModuleActive && dd0->IsModuleActive() && dd0->GetSetting && dd0->GetSetting("creature.npcfight", 0.0f) >= 0.5f &&
+                        dd0->GetSetting("state.npcfull", 0.0f) < 0.5f;
+        if (!on || !c0 || c0->IsDead() || c0 == player || c0->IsPlayerTeammate() || c0->IsCommandedActor() ||
+            c0->HasKeywordString("ActorTypeNPC") || !target->HasKeywordString("ActorTypeNPC")) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
     }
 
     auto* cause = skyrim_cast<RE::Actor*>(a_event->cause.get());

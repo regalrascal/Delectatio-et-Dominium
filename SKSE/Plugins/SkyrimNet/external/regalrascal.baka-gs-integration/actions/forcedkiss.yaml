@@ -24,7 +24,7 @@ description: |
 
   CONSEQUENCES:
   - Target will panic and be unable to resist during the animation
-  - Fires baka_panic event — severe relationship damage, potential hostility
+  - Severe relationship damage, potential hostility
   - The target will remember this violation and respond accordingly afterward
 
 questEditorId: SkyrimNet_BakaIntegration

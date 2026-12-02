@@ -1,4 +1,5 @@
 #include "PCH.h"
+#include "Utf8Safe.h"   // S380 A2
 #include "PanelHost.h"
 
 #include <atomic>   // S363 F10
@@ -294,7 +295,7 @@ namespace DeD
 					m_target = target ? target->GetFormID() : 0;
 					m_tab.clear(); m_mode = "claim";
 				}
-				Dispatch(hit->m->id, "claim", json{ { "event", r.event }, { "caster", Hex(caster->GetFormID()) } }.dump());
+				Dispatch(hit->m->id, "claim", utf8safe::Dump(json{ { "event", r.event }, { "caster", Hex(caster->GetFormID()) } }));
 				return false;
 			}
 			if (r.action == "refuse") {
@@ -384,9 +385,9 @@ namespace DeD
 			m_target = a_target ? a_target->GetFormID() : 0;
 			m_pause  = a_pause;
 			m_visited.clear();
-			m_ctxJson = ctx.dump();
+			m_ctxJson = utf8safe::Dump(ctx);
 		}
-		if (!UIHost::GetSingleton().OpenPanelView(a_pause, ctx.dump())) {
+		if (!UIHost::GetSingleton().OpenPanelView(a_pause, utf8safe::Dump(ctx))) {
 			SKSE::log::warn("[DeDService][PANEL] open: {} -> UI mode not granted (another menu holds the cursor) -- nothing opened.", a_why);
 			std::lock_guard lk(m_mx);
 			m_open = false;
@@ -427,7 +428,7 @@ namespace DeD
 	bool PanelHost::Close(const char* a_module)
 	{
 		if (!a_module || !IsOpen()) return false;
-		EndSession("closed by module", a_module, true, json{ { "reason", "module" } }.dump());
+		EndSession("closed by module", a_module, true, utf8safe::Dump(json{ { "reason", "module" } }));
 		return true;
 	}
 
@@ -451,7 +452,7 @@ namespace DeD
 		}
 		if (!j.contains("module")) j["module"] = a_module;
 		SKSE::log::info("[DeDService][PANEL] push {} -> page ({} B).", a_module, std::string(a_json).size());
-		return UIHost::GetSingleton().Interop(kModule, kView, "dedData", j.dump());
+		return UIHost::GetSingleton().Interop(kModule, kView, "dedData", utf8safe::Dump(j));
 	}
 
 	bool PanelHost::SettingResult(const char* a_module, const char* a_json)
@@ -465,7 +466,7 @@ namespace DeD
 		}
 		if (!j.contains("module")) j["module"] = a_module;
 		SKSE::log::info("[DeDService][PANEL] setting result {} key {} ok {}.", a_module, j.value("key", std::string{ "?" }), j.value("ok", false));
-		return UIHost::GetSingleton().Interop(kModule, kView, "dedSetting", j.dump());
+		return UIHost::GetSingleton().Interop(kModule, kView, "dedSetting", utf8safe::Dump(j));
 	}
 
 	void PanelHost::Dispatch(const std::string& a_module, const std::string& a_kind, const std::string& a_dataJson)
@@ -483,7 +484,7 @@ namespace DeD
 		bool ok = false;
 		json data = ParseObject(a_dataJson, ok);
 		json msg{ { "type", a_kind }, { "module", a_module }, { "target", Hex(target) }, { "data", data }, { "route", route } };
-		const auto text = msg.dump();
+		const auto text = utf8safe::Dump(msg);
 		if (h.fn) {
 			SKSE::log::info("[DeDService][PANEL] {} -> {} (handler): {}", a_kind, a_module, Short(text));
 			h.fn(a_module.c_str(), a_kind.c_str(), text.c_str(), target, h.user);
@@ -557,7 +558,7 @@ namespace DeD
 			return;
 		}
 		if (a_listener == "ded_close") {
-			EndSession("page", std::string{}, true, json{ { "reason", "page" } }.dump());
+			EndSession("page", std::string{}, true, utf8safe::Dump(json{ { "reason", "page" } }));
 			return;
 		}
 		if (a_listener == "ded_retarget") {   // S369 W2: the menu on someone else, or on the player ("" = no target)
@@ -583,13 +584,13 @@ namespace DeD
 		if (settingsMsg) {
 			const auto* spec = ModuleRegistry::GetSingleton().FindUnsafe(module);
 			if (spec && spec->settingsVia == "mcm") {
-				DispatchToMcm(module, kind, p.value("key", std::string{}), p.contains("value") ? p["value"].dump() : std::string{});
+				DispatchToMcm(module, kind, p.value("key", std::string{}), p.contains("value") ? utf8safe::Dump(p["value"]) : std::string{});
 				return;
 			}
 		}
 		// An action that ends the panel: every OTHER visited module hears "closed" first, then the owner gets the act.
 		if (a_listener == "ded_act" && !p.value("stay", false)) {
-			EndSession("action", module, true, json{ { "reason", "other_module_action" } }.dump());
+			EndSession("action", module, true, utf8safe::Dump(json{ { "reason", "other_module_action" } }));
 		}
 		Dispatch(module, kind, a_payload);
 	}
@@ -623,7 +624,7 @@ namespace DeD
 				pause   = m_pause;
 			}
 			Preview::GetSingleton().CloseAll("retarget");
-			const auto reason = json{ { "reason", "retarget" } }.dump();
+			const auto reason = utf8safe::Dump(json{ { "reason", "retarget" } });
 			for (const auto& m : visited) Dispatch(m, "closed", reason);
 			SKSE::log::info("[DeDService][PANEL] RETARGET -> {} in {}/{} ({} module(s) told) (S369 W2).",
 				target ? fmt::format("{} {}", target->GetDisplayFullName(), Hex(target->GetFormID())) : std::string("the player (no target)"),
@@ -634,6 +635,6 @@ namespace DeD
 
 	void PanelHost::OnClosed(int a_reason)
 	{
-		EndSession("player/host", std::string{}, false, json{ { "reason", a_reason } }.dump());
+		EndSession("player/host", std::string{}, false, utf8safe::Dump(json{ { "reason", a_reason } }));
 	}
 }
