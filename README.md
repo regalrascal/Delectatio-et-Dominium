@@ -238,10 +238,6 @@ Requirements
 should load, but is untested. **VR** is not supported yet: the DLLs load on VR, but the menus and keys have not been
 tested there.
 
-DeD Downed has [preliminary VR 1.4.15 engine hooks](dll-source-downed/VR.md).
-Its SE/AE detection and magic-hit call-site hooks remain disabled on VR; this does
-not establish full VR support.
-
 * * *
 
 Compatibility

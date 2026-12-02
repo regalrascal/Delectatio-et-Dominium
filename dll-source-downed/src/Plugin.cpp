@@ -1390,8 +1390,6 @@ namespace
 	template <class T>
 	void CallHook(const char* a_name, REL::RelocationID a_id, std::size_t a_se, std::size_t a_ae)
 	{
-		// These offsets describe SE/AE instructions, not the VR call sites. Do not
-		// resolve the SE ID or write a trampoline until a VR location is verified.
 		if (REL::Module::IsVR()) {
 			SKSE::log::warn("{} HOOK {} skipped on VR: call-site offset is unverified.", kTag, a_name);
 			return;
@@ -9710,8 +9708,6 @@ namespace
 		SKSE::log::info("{} WOUNDED-IDLE list: {} idle(s).", kTag, n);
 	}
 
-	// Check VR targets before installing any vtable hook. An existing plugin's
-	// executable hook is valid: Hook() keeps it as the next function in the chain.
 	bool ValidVRHookTarget(REL::VariantID a_vtable, std::size_t a_slot)
 	{
 		REL::Relocation<std::uintptr_t> table{ a_vtable };
