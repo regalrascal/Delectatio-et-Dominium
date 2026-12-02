@@ -16,7 +16,6 @@
 // one-shot Acheron migration (spec 14: player controls here, SNAcheron.* keys by DeD_MCM). Log: SKSE\DeDDowned.log.
 // ASCII only.
 #include "PCH.h"
-#include "HookSlots.h"
 #include "Utf8Safe.h"   // S380 A2
 
 #include <atomic>
@@ -9742,23 +9741,27 @@ namespace
 			SKSE::log::warn("{} Acheron is installed: DeD Downed stays off while Acheron's own Enabled toggle is on (D-A58; "
 			                "DeD_MCM reports the toggle each reload).", kTag);
 		const bool vr = REL::Module::IsVR();
-		const auto slots = DeDDowned::Hooks::Select(vr);
+		const std::size_t healthDamageSlot = vr ? 0x106 : 0x104;
+		const std::size_t combatUpdateSlot = vr ? 0xE6 : 0xE4;
+		const std::size_t playerUpdateSlot = vr ? 0xAF : 0xAD;
+		const std::size_t clampDamageSlot = vr ? 0x129 : 0x127;
+		const std::size_t drinkPotionSlot = vr ? 0x111 : 0x10F;
 		if (vr) {
 			const auto version = REL::Module::get().version();
-			if (!DeDDowned::Hooks::SupportedVR(version.major(), version.minor(), version.patch(), version.build())) {
+			if (version != REL::Version{ 1, 4, 15, 0 }) {
 				g_api->SetModuleArmed(false);
 				SKSE::log::warn("{} VR hooks disabled: unsupported runtime {}.", kTag, version.string());
 				return;
 			}
-			if (!ValidVRHookTarget(RE::VTABLE_Character[0], slots.healthDamage) ||
-				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], slots.healthDamage) ||
-				!ValidVRHookTarget(RE::VTABLE_Character[0], slots.combatUpdate) ||
-				!ValidVRHookTarget(RE::VTABLE_Character[0], slots.clampDamage) ||
-				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], slots.clampDamage) ||
-				!ValidVRHookTarget(RE::VTABLE_Character[0], slots.drinkPotion) ||
-				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], slots.drinkPotion) ||
-				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], slots.playerUpdate) ||
-				!ValidVRHookTarget(RE::VTABLE_TESNPC[0], slots.activate)) {
+			if (!ValidVRHookTarget(RE::VTABLE_Character[0], healthDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], healthDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], combatUpdateSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], clampDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], clampDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], drinkPotionSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], drinkPotionSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], playerUpdateSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_TESNPC[0], 0x37)) {
 				g_api->SetModuleArmed(false);
 				SKSE::log::warn("{} VR hooks disabled: target validation failed; no vtable hooks installed.", kTag);
 				return;
@@ -9773,9 +9776,9 @@ namespace
 		SKSE::log::info("{} scene factions: SexLab={} OStim={}; follower faction={}.", kTag, g_slFaction != nullptr,
 			g_osFaction != nullptr, g_followerFaction != nullptr);
 
-		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], slots.healthDamage);
-		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], slots.healthDamage);
-		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], slots.combatUpdate);
+		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], healthDamageSlot);
+		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], healthDamageSlot);
+		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], combatUpdateSlot);
 		if (!vr) {   // S374 AA5
 			REL::Relocation<std::uintptr_t> tpsVtbl{ RE::VTABLE_ThirdPersonState[0] };
 			g_tpsUpdate = reinterpret_cast<CamUpdateFn>(*reinterpret_cast<std::uintptr_t*>(tpsVtbl.address() + 8 * 0x3));
@@ -9785,12 +9788,12 @@ namespace
 			idm->AddEventSink<RE::InputEvent*>(&g_inputSink);
 			SKSE::log::info("{} INPUT sink registered: the crawl and the camera read the keys, sticks and mouse while you are down (AA5).", kTag);
 		}
-		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], slots.clampDamage);
-		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], slots.clampDamage);
-		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], slots.drinkPotion);
-		Hook<DrinkPlayer>("S363 G2 PlayerCharacter::DrinkPotion", RE::VTABLE_PlayerCharacter[0], slots.drinkPotion);
-		Hook<PlayerUpdate>("H4 PlayerCharacter::Update", RE::VTABLE_PlayerCharacter[0], slots.playerUpdate);
-		Hook<ActivateNPC>("H5 TESNPC::Activate", RE::VTABLE_TESNPC[0], slots.activate);
+		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], clampDamageSlot);
+		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], clampDamageSlot);
+		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], drinkPotionSlot);
+		Hook<DrinkPlayer>("S363 G2 PlayerCharacter::DrinkPotion", RE::VTABLE_PlayerCharacter[0], drinkPotionSlot);
+		Hook<PlayerUpdate>("H4 PlayerCharacter::Update", RE::VTABLE_PlayerCharacter[0], playerUpdateSlot);
+		Hook<ActivateNPC>("H5 TESNPC::Activate", RE::VTABLE_TESNPC[0], 0x37);
 		SKSE::AllocTrampoline(64);   // S363 L2: Acheron's call sites (DoDetect, DoesMagicHitApply)
 		CallHook<DetectHook>("L2 DoDetect", REL::RelocationID(41659, 42742), 0x526, 0x67B);
 		CallHook<MagicHitHook>("L2b DoesMagicHitApply", REL::RelocationID(33742, 34526), 0x1E8, 0x20B);
