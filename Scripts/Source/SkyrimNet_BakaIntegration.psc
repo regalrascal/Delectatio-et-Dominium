@@ -5426,11 +5426,20 @@ Function _AllySweepStale(String asWhy)
     If StorageUtil.GetIntValue(PlayerRef, "SNBaka.CaptureHeld", 0) == 1 || (StorageUtil.GetIntValue(PlayerRef, "SNBaka.Captive", 0) == 1 && _IsDownedAny(PlayerRef))
         Return   ; a running captivity keeps its links (S399: a capture stands the player up - still running)
     EndIf
-    Actor[] near = MiscUtil.ScanCellNPCs(PlayerRef, 8000.0, None, True)
+    Bool vr = DeDService.IsVR()
+    Actor[] near
+    If vr
+        near = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
+    Else
+        near = MiscUtil.ScanCellNPCs(PlayerRef, 8000.0, None, True)
+    EndIf
     Int fixed = 0
     Int i = 0
     While i < near.Length
         Actor a = near[i]
+        If vr && a && (a.IsDead() || a.GetParentCell() != PlayerRef.GetParentCell() || a.GetDistance(PlayerRef) > 8000.0)
+            a = None
+        EndIf
         If a && a != PlayerRef && a.GetRelationshipRank(PlayerRef) == 4 && a.GetFactionReaction(PlayerRef) == 1 && !a.IsPlayerTeammate()
             Bool joined = _DDActive() && DeDService.IsNonViolent(a)
             If !joined
