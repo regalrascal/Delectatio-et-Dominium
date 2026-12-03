@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
+#include <string_view>
 #include <format>
 
 
@@ -13,6 +15,7 @@ static constexpr const char* kHudView  = "hud";
 static constexpr const char* kSTModule = "slavetats";
 static constexpr const char* kSTView   = "picker";
 static constexpr const char* kExecView = "execconfirm";
+static constexpr const char* kRingView = "spankring";   // S418
 struct NoCollisionEntry { RE::FormID id; float radius; };
 static std::vector<NoCollisionEntry> s_noCollisionActors;
 static constexpr const char* kModEventName    = "SNBaka_MenuChoice";
@@ -303,6 +306,11 @@ bool DeDPanelClient::OpenBakaView(const char* view, const std::string& script, b
 void DeDPanelClient::OnUIPick(const char*, const char* view, const char*, const char* payload, void*) {
     SKSE::log::info("[SNBaka][UI] pick from view '{}': '{}'", view ? view : "", payload ? payload : "");
     t_inUICallback = true;
+    if (view && std::string_view(view) == kRingView) {
+        OnRingPick(payload ? payload : "");
+        t_inUICallback = false;
+        return;
+    }
     OnJSChoice(payload ? payload : "");
     t_inUICallback = false;
 }
@@ -310,6 +318,11 @@ void DeDPanelClient::OnUIPick(const char*, const char* view, const char*, const 
 // Game thread. The player left the view (Escape / toggle key / refusal / load failure): cancel it.
 void DeDPanelClient::OnUIClosed(const char*, const char* view, DeDUI::CloseReason reason, void*) {
     SKSE::log::info("[SNBaka][UI] view '{}' closed without a pick (reason {}) - cancel.", view ? view : "", static_cast<int>(reason));
+    if (view && std::string_view(view) == kRingView) {
+        s_ringOpen = false;
+        SKSE::log::info("[SNBaka][RING] ring closed without a pick - no spank (S418).");
+        return;
+    }
     t_inUICallback = true;
     CancelMenu();
     t_inUICallback = false;
@@ -626,6 +639,134 @@ void DeDPanelClient::ShowExecuteConfirm(RE::Actor* initiator, RE::Actor* target)
     OpenBakaView(kExecView, script, /*pause=*/true);
 }
 
+// S418: signed or unsigned decimal numbers after `key` up to ']' (Papyrus sends GetFormID() as a signed Int).
+static std::vector<RE::FormID> ParseIdArray(const std::string& json, const char* key) {
+    std::vector<RE::FormID> v;
+    auto at = json.find(key);
+    if (at == std::string::npos) return v;
+    const char* s = json.c_str() + at + std::strlen(key);
+    while (*s && *s != ']') {
+        if (*s == '-' || (*s >= '0' && *s <= '9')) {
+            char* end = nullptr;
+            const long long n = std::strtoll(s, &end, 10);
+            v.push_back(static_cast<RE::FormID>(static_cast<std::uint32_t>(n)));
+            s = end;
+        } else {
+            ++s;
+        }
+    }
+    return v;
+}
+
+static void DispatchSexSpank(RE::Actor* spanker, RE::Actor* spankee) {
+    auto* vm      = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+    auto* handler = RE::TESDataHandler::GetSingleton();
+    auto* quest   = handler ? handler->LookupForm<RE::TESQuest>(0x000D62, "SkyrimNet_BakaIntegration.esp") : nullptr;
+    if (!vm || !quest || !spanker || !spankee) {
+        SKSE::log::warn("[SNBaka][RING] dispatch refused (vm {}, quest {}, actors {}/{}).", vm != nullptr, quest != nullptr,
+            spanker != nullptr, spankee != nullptr);
+        return;
+    }
+    auto* policy = vm->GetObjectHandlePolicy();
+    const RE::VMHandle handle = policy->GetHandleForObject(RE::FormType::Quest, quest);
+    if (handle == policy->EmptyHandle()) {
+        SKSE::log::warn("[SNBaka][RING] dispatch refused: no VM handle for the quest.");
+        return;
+    }
+    auto* args = RE::MakeFunctionArguments(static_cast<RE::Actor*>(spanker), static_cast<RE::Actor*>(spankee));
+    RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+    vm->DispatchMethodCall(handle, RE::BSFixedString("SkyrimNet_BakaIntegration"), RE::BSFixedString("_SexSpank_Execute"), args, cb);
+    delete args;
+    SKSE::log::info("[SNBaka][RING] _SexSpank_Execute dispatched: '{}' spanks '{}' (S418).",
+        spanker->GetDisplayFullName(), spankee->GetDisplayFullName());
+}
+
+static std::string JsonEscape(const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += c; }
+        else if (c == '\'') o += '`';
+        else if (static_cast<unsigned char>(c) >= 0x20) o += c;
+    }
+    return o;
+}
+
+bool DeDPanelClient::ShowSpankRing(const std::string& json) noexcept {
+    SKSE::log::info("[SNBaka][RING] open requested: '{}' (S418).", json);
+    if (s_ringOpen.load()) {
+        SKSE::log::info("[SNBaka][RING] already open - ignored.");
+        return false;
+    }
+    std::vector<RE::FormID> ids;
+    std::string names;
+    for (const auto id : ParseIdArray(json, "\"ids\":[")) {
+        auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+        if (!a || ids.size() >= 8) continue;
+        ids.push_back(id);
+        if (!names.empty()) names += ',';
+        names += "\"" + JsonEscape(a->GetDisplayFullName()) + "\"";
+    }
+    const bool you = json.find("\"you\":true") != std::string::npos;
+    if (ids.empty()) {
+        SKSE::log::warn("[SNBaka][RING] no partner resolved - not opened.");
+        return false;
+    }
+    s_ringIds = ids;
+    s_ringYou = you;
+    s_ringOpen = true;
+    const auto script = std::format("window.snbaka_open_ring('{{\"names\":[{}],\"you\":{}}}')", names, you ? "true" : "false");
+    if (!EnsureUI() || !s_ui->OpenView(kModuleId, kRingView, script.c_str(), DeDUI::kOpenFocus)) {
+        s_ringOpen = false;
+        SKSE::log::warn("[SNBaka][RING] OpenView {}.{} failed - no ring (S418).", kModuleId, kRingView);
+        return false;
+    }
+    SKSE::log::info("[SNBaka][RING] opened with {} partner(s), you slice {} (S418).", ids.size(), you);
+    return true;
+}
+
+void DeDPanelClient::SpankRingRelease() noexcept {
+    if (!s_ringOpen.load()) {
+        SKSE::log::info("[SNBaka][RING] key released - ring already closed.");
+        return;
+    }
+    SKSE::log::info("[SNBaka][RING] key released - asking the ring for its pick (S418).");
+    if (!s_ui || !s_ui->InvokeView(kModuleId, kRingView, "window.snbaka_ring_release && window.snbaka_ring_release()")) {
+        SKSE::log::warn("[SNBaka][RING] InvokeView failed - closing the ring without a spank.");
+        s_ringOpen = false;
+        if (s_ui) s_ui->CloseView(kModuleId, kRingView);
+    }
+}
+
+// Game thread (DeDService pick handler). pick: "<index>", "you" or "-1".
+void DeDPanelClient::OnRingPick(const std::string& pick) noexcept {
+    const bool wasOpen = s_ringOpen.exchange(false);
+    if (s_ui) s_ui->CloseView(kModuleId, kRingView);
+    if (!wasOpen) {
+        SKSE::log::info("[SNBaka][RING] late pick '{}' ignored.", pick);
+        return;
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto ids = s_ringIds;
+    if (pick == "you") {
+        // The partner you are looking at spanks you; else a random partner.
+        RE::Actor* by = nullptr;
+        if (auto* c = GetCrosshairActor())
+            if (std::find(ids.begin(), ids.end(), c->GetFormID()) != ids.end()) by = c;
+        if (!by && !ids.empty()) by = RE::TESForm::LookupByID<RE::Actor>(ids[static_cast<std::size_t>(std::rand()) % ids.size()]);
+        SKSE::log::info("[SNBaka][RING] pick 'you' -> spanked by '{}' (S418).", by ? by->GetDisplayFullName() : "(none)");
+        DispatchSexSpank(by, player);
+        return;
+    }
+    const int i = std::atoi(pick.c_str());
+    if (pick.empty() || i < 0 || static_cast<std::size_t>(i) >= ids.size() || (pick[0] < '0' || pick[0] > '9')) {
+        SKSE::log::info("[SNBaka][RING] pick '{}' - cancelled, no spank (S418).", pick);
+        return;
+    }
+    auto* who = RE::TESForm::LookupByID<RE::Actor>(ids[static_cast<std::size_t>(i)]);
+    SKSE::log::info("[SNBaka][RING] pick {} -> '{}' (S418).", i, who ? who->GetDisplayFullName() : "(gone)");
+    DispatchSexSpank(player, who);
+}
+
 void DeDPanelClient::ShowSexSpankMenu(const std::string& json) noexcept {
     if (!IsAvailable()) {
         SKSE::log::error("ShowSexSpankMenu: UI unavailable.");
@@ -638,10 +779,31 @@ void DeDPanelClient::ShowSexSpankMenu(const std::string& json) noexcept {
     s_usingCppSexActors = false;
     s_sexActorCount     = 0;
     s_sexActorIds.fill(0);
+    s_sexCaster         = 0;
+
+    // S418: Papyrus sends the actors' form ids with the names. With them the pick runs _SexSpank_Execute
+    // directly on these actors (the old SendEvent -> _pendingSex* route never reached Papyrus in a 3-person scene).
+    {
+        const auto ids = ParseIdArray(json, "\"ids\":[");
+        for (std::size_t i = 0; i < ids.size() && i < s_sexActorIds.size(); ++i) {
+            if (!RE::TESForm::LookupByID<RE::Actor>(ids[i])) break;
+            s_sexActorIds[i] = ids[i];
+            s_sexActorCount  = static_cast<std::uint8_t>(i + 1);
+        }
+        const auto c = ParseIdArray(json, "\"caster\":[");
+        if (!c.empty()) s_sexCaster = c[0];
+        if (s_sexActorCount > 0) {
+            s_usingCppSexActors = true;
+            SKSE::log::info("[SNBaka][SPANK] menu: {} partner id(s) from Papyrus, caster 0x{:08X} - direct route (S418).",
+                s_sexActorCount, s_sexCaster);
+        } else {
+            SKSE::log::info("[SNBaka][SPANK] menu: no partner ids in the json - old route (S418).");
+        }
+    }
 
     // Detect whether Papyrus found any NPCs: names array is non-empty if it
     // contains at least one quoted name, i.e. `"names":["`.
-    const bool papyrusHasActors = json.find("\"names\":[\"") != std::string::npos;
+    const bool papyrusHasActors = s_sexActorCount > 0 || json.find("\"names\":[\"") != std::string::npos;
     SKSE::log::info("ShowSexSpankMenu: papyrusHasActors={}", papyrusHasActors);
 
     std::string effectiveJson = json;
@@ -804,6 +966,7 @@ void DeDPanelClient::OnJSChoice(const char* value) noexcept {
     const bool                      useCpp  = s_usingCppSexActors;
     const std::array<RE::FormID, 3> actIds  = s_sexActorIds;
     const std::uint8_t              actCnt  = s_sexActorCount;
+    const RE::FormID                sCaster = s_sexCaster;
     const RE::FormID                iCaster = s_interactCaster;
     const RE::FormID                iTarget = s_interactTarget;
     const RE::FormID                eAgg    = s_encAggressor;
@@ -817,7 +980,7 @@ void DeDPanelClient::OnJSChoice(const char* value) noexcept {
     SKSE::log::info("OnJSChoice: mode={} choice={} useCpp={} spec='{}'",
         strArg, choice, useCpp, spec);
 
-    RunGameTask([numArg, strArg, mode, choice, useCpp, actIds, actCnt, iCaster, iTarget, eAgg, eVic, dCaster, dVictim, mCaster, mTarget, spec]() {
+    RunGameTask([numArg, strArg, mode, choice, useCpp, actIds, actCnt, sCaster, iCaster, iTarget, eAgg, eVic, dCaster, dVictim, mCaster, mTarget, spec]() {
         auto* vm      = RE::BSScript::Internal::VirtualMachine::GetSingleton();
         auto* handler = RE::TESDataHandler::GetSingleton();
         if (!vm || !handler) {
@@ -1013,14 +1176,16 @@ void DeDPanelClient::OnJSChoice(const char* value) noexcept {
                 SKSE::log::info("Task: SexSpank CPP  -  cancelled.");
                 return;
             }
+            SKSE::log::info("[SNBaka][SPANK] menu pick {} - direct dispatch (S418).", choice);
 
             auto* player = RE::PlayerCharacter::GetSingleton();
             RE::Actor* spanker = nullptr;
             RE::Actor* spankee = nullptr;
 
             if (choice <= 2) {
-                // Player spanks scanned NPC[choice]
+                // The caster (the player unless Papyrus named another) spanks NPC[choice]
                 spanker = player;
+                if (sCaster) if (auto* c = RE::TESForm::LookupByID<RE::Actor>(sCaster)) spanker = c;
                 if (choice < actCnt)
                     spankee = RE::TESForm::LookupByID<RE::Actor>(actIds[choice]);
             } else if (choice >= 10 && choice <= 12) {

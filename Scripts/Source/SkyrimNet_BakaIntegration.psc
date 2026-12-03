@@ -570,6 +570,7 @@ Function Setup()
         SkyrimNetApi.UnregisterAction("EnslaveFollower")
     EndIf
     _Log("[SNBaka] Setup: SexLab installed=" + SkyrimNet_BakaSL.Installed())
+    Debug.Trace("[SNBaka] Setup: main script alive; bridges SexLab=" + SkyrimNet_BakaSL.Installed() + " SL-Aroused=" + (Quest.GetQuest("sla_Framework") != None) + " OCum=" + SNBaka_CumDetectionModule.Installed() + " FHU=" + SNBaka_FHUInflationModule.Installed() + " (S420)")
     ; Spank system
     SpankTatFadeRate = SpankHealFactor as Float
     If SpankTatFadeRate < 0.1
@@ -1455,9 +1456,8 @@ Int Function _DaemonArousalTier(Actor ak)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         arousal = OSLArousedNative.GetArousalNoSideEffects(ak) as Int
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            arousal = kNG.GetActorArousal(ak)
+        If Quest.GetQuest("sla_Framework")    ; S420: untyped check, the type lives in the bridge
+            arousal = SNBaka_ArousalBridge.SLArousal(ak)
         EndIf
     EndIf
     If arousal < 0
@@ -1921,9 +1921,8 @@ Int Function _DaemonArousalRawOf(Actor akC)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         Return OSLArousedNative.GetArousalNoSideEffects(akC) as Int
     EndIf
-    slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-    If kNG
-        Return kNG.GetActorArousal(akC)
+    If Quest.GetQuest("sla_Framework")    ; S420
+        Return SNBaka_ArousalBridge.SLArousal(akC)
     EndIf
     Return -1
 EndFunction
@@ -2490,9 +2489,8 @@ Int Function _DaemonArousalRaw(Actor ak)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         arousal = OSLArousedNative.GetArousalNoSideEffects(ak) as Int
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            arousal = kNG.GetActorArousal(ak)
+        If Quest.GetQuest("sla_Framework")    ; S420: untyped check, the type lives in the bridge
+            arousal = SNBaka_ArousalBridge.SLArousal(ak)
         EndIf
     EndIf
     Return arousal
@@ -3030,7 +3028,7 @@ EndFunction
 ; [REV-178c Leg 3] THE REASONING LINE (Baka mirror of the GS _GSComposeDesc
 ; rider): the two-stage consideration answer's CASE sentence composes into
 ; the fire-time cue desc. Desc shape becomes "<S> <phrase> <T> -- <CASE
-; sentence> Those nearby see and react to what they've just witnessed."
+; sentence>" (S434c: the trailing "Those nearby see and react..." closer retired)
 ; (the user's line of record rides verbatim after the CASE; composed shape
 ; is engine-facing text derived from model output + the user's sentence --
 ; register DRAFT at the pen). Narrative path ONLY: the neutral Action lane,
@@ -3087,7 +3085,10 @@ String Function _DaemonComposeDesc(String asMode, Actor akInitiator, Actor akTar
         sHead = StringUtil.Substring(sHead, 0, StringUtil.GetLength(sHead) - 1)
     EndIf
     _Log("[SNBaka] reasoning line appended (case len=" + StringUtil.GetLength(asCase) + ") -- with-CASE desc -- REV-178c Leg 3")
-    Return sHead + " -- " + asCase + " Those nearby see and react to what they've just witnessed."
+    ; [S434c] the generic closer ("Those nearby see and react to what they've
+    ; just witnessed.") is retired, as on the GS side: the cue ends on the reasoning line.
+    Debug.Trace("[SNBaka] with-CASE cue composed without closer -- S434c")
+    Return sHead + " -- " + asCase
 EndFunction
 
 ; ============================================================================
@@ -7381,6 +7382,20 @@ EndFunction
 ; Callers pass a position + intensity selector; we build the OR tag filter (above). OStim ignores
 ; tags and picks its own scene.
 Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor, String position, String intensity, Int aiBackend = -1)
+    Int chi = 0   ; S432: the last gate, for every lane - every actor, not only the first two, is checked (REV-146a)
+    While chi < akActors.Length
+        If _ChildBoundaryRefused(akActors[chi], None, "StartSexScene")
+            Return -1
+        EndIf
+        chi += 1
+    EndWhile
+    Int bi = 0   ; S431: the last gate, for every lane - no scene with Estrus brood in it
+    While bi < akActors.Length
+        If _BroodRefused(akActors[bi], "StartSexScene")
+            Return -1
+        EndIf
+        bi += 1
+    EndWhile
     Int backend = _ResolveSexBackend(aiBackend)
     Int tid = -1
     ; S349 (DeD Downed D-A53): an aggressive scene on a downed / too-hurt-to-fight enemy (never the player or a
@@ -12493,6 +12508,34 @@ EndFunction
 ;   1 = Investigate    2 = Inspect (play the anim through, no QTE, then re-down + reset timer)
 ;   3 = Stand Back     (exit the window: stagger -> stand up -> regain control)
 ;  <0 = cancel (victim stays downed; window keeps running)
+; S436 (docs/specs/ded-dom-handoff-spec.md v0.2, A): why a downed person can't be handed to Diary of Mine ("" = they can).
+; DOM is looked up by file and form id only - no DOM type here. DeDDowned.dll checks again before it lets go.
+String Function _DOMRefusal(Actor akVictim)
+    If !akVictim || akVictim == PlayerRef || akVictim.IsDead()
+        Return "dead or the player"
+    EndIf
+    If akVictim.IsPlayerTeammate() || akVictim.IsEssential() || akVictim.GetActorBase().IsProtected()
+        Return "a follower, essential or protected"
+    EndIf
+    If akVictim.IsChild() || !akVictim.HasKeyword(Game.GetForm(0x00013794) as Keyword)
+        Return "a child or not a person"
+    EndIf
+    Int[] ids = new Int[4]
+    ids[0] = 0x1598FF   ; DOMBeingCaptured
+    ids[1] = 0x58FC50   ; DOMActorFaction
+    ids[2] = 0x56C505   ; DOMPlayerSlaveFaction
+    ids[3] = 0x8FBDBA   ; DOMActorExcludedFaction
+    Int i = 0
+    While i < 4
+        Faction f = Game.GetFormFromFile(ids[i], "DiaryOfMine.esm") as Faction
+        If f && akVictim.IsInFaction(f)
+            Return "already DOM's or excluded in DOM"
+        EndIf
+        i += 1
+    EndWhile
+    Return ""
+EndFunction
+
 Function _DispatchDownedAction(Int choice, Actor akCaster, Actor akVictim)
     _Log("[SNBaka] _DispatchDownedAction: choice=" + choice + " caster=" + akCaster + " victim=" + akVictim)
     If !akCaster || !akVictim
@@ -12653,6 +12696,27 @@ Function _DispatchDownedAction(Int choice, Actor akCaster, Actor akVictim)
         Return
     ElseIf choice == 7
         Untie_Execute(akCaster, akVictim)
+        Return
+    ElseIf choice == 14
+        ; S436: "Enslave [DOM]" - the player's pick only. DeD Defeat (DeDDowned.dll) lets go and hands them to Diary of Mine;
+        ; Baka's own ground state goes as for Execute. Nothing of DOM's is stored or followed up here.
+        If akCaster != PlayerRef || !_DDActive()
+            Debug.Trace("[SNBaka][DOWNED] Enslave [DOM] refused: not the player's pick or DeD Defeat inactive -- S436")
+            Return
+        EndIf
+        String why = _DOMRefusal(akVictim)
+        If why == "" && (IsInSexAnimation(akCaster) || IsInSexAnimation(akVictim))
+            why = "a scene is running"
+        EndIf
+        If why != ""
+            Debug.Trace("[SNBaka][DOWNED] Enslave [DOM] refused for " + akVictim.GetDisplayName() + ": " + why + " -- S436")
+            Debug.Notification(akVictim.GetDisplayName() + " can't be taken.")   ; draft (register 131)
+            Return
+        EndIf
+        StorageUtil.SetIntValue(akVictim, "SNBaka.OnGround", 0)
+        StorageUtil.SetIntValue(akVictim, "SNBaka.Locked", 0)
+        akVictim.SendModEvent("DeD_DOMEnslave", "player", 0.0)
+        Debug.Trace("[SNBaka][DOWNED] Enslave [DOM]: " + akVictim.GetDisplayName() + " handed to DeD Defeat for Diary of Mine -- S436")
         Return
     ElseIf choice == 8
         ; REV-74 rider 1 — "Apply Tattoo" button on the downed menu. Unconditional affordance
@@ -13085,10 +13149,33 @@ String Function _CreatureNoAnimKey(Actor akCreature)
     Return ""
 EndFunction
 
+; S431 (user: "Fix it now"): Estrus Unified's brood (hatchlings, the young, pets) is never a creature for Baka's
+; scenes, at any age, wild or following. Its stages are named "Baby Chaurus" etc., so the race / name match above took
+; them in, and a pet on the passive stance is no teammate. Estrus marks its brood in StorageUtil; the base name catches
+; a hatchling Estrus has not marked yet. Grown chaurus followers get their own lane with DeD Brood (ded-brood-spec 6.2).
+; No Estrus type is named here (S420). The trace is always on (hard rule 8).
+Bool Function _BroodRefused(Actor ak, String asSite)
+    If !ak || ak == PlayerRef
+        Return False
+    EndIf
+    Bool brood = StorageUtil.GetIntValue(ak, "ECU.offspring.registered", 0) == 1 || StorageUtil.GetIntValue(ak, "ECU.companion.registered", 0) == 1
+    If !brood
+        ActorBase ab = ak.GetLeveledActorBase()
+        brood = ab && StringUtil.Find(ab.GetName(), "Hatchling") >= 0
+    EndIf
+    If brood
+        Debug.Trace("[SNBaka] brood REFUSED [" + asSite + "]: " + ak.GetDisplayName() + " is Estrus brood or a hatchling - no creature scene -- S431")
+    EndIf
+    Return brood
+EndFunction
+
 ; Unified struggle eligibility key: the real anim key when one exists; the NoAnim
 ; placeholder when the creature is scene-only AND animless struggle is allowed for
 ; this victim (NPC victims only, enforced by every caller via abAllowNoAnim).
 String Function _CreatureStruggleKey(Actor akCreature, Bool abAllowNoAnim)
+    If _BroodRefused(akCreature, "CreatureStruggleKey")   ; S431
+        Return ""
+    EndIf
     String k = _CreatureAnimKey(akCreature)
     If k == "" && abAllowNoAnim
         Return _CreatureNoAnimKey(akCreature)
@@ -13171,7 +13258,9 @@ Actor[] Function _FindGroupCompanions(Actor akAnchor, Actor akVictim)
             If a && a != akAnchor && a != akVictim && a != slots[0] && !a.IsDead() && _CreatureAnimKey(a) == animKey
                 ; !_HasLiveCombatTarget: same rule the ANCHOR gets ("don't pull it out of a real
                 ; fight"); a target that's downed/dead doesn't count as a real fight anymore.
-                If IsActorLocked(a)
+                If _BroodRefused(a, "FindGroupCompanions")   ; S431
+                    ; traced there
+                ElseIf IsActorLocked(a)
                     _Log("[SNBaka] _FindGroupCompanions: skipping " + a.GetDisplayName() + " — locked (mid-interaction)")
                 ElseIf _IsDownedAny(a)
                     _Log("[SNBaka] _FindGroupCompanions: skipping " + a.GetDisplayName() + " — downed")
@@ -13232,6 +13321,9 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim)
     EndIf
     ; REV-146a Task 2: child boundary - creature lane.
     If _ChildBoundaryRefused(akCreature, akVictim, "DoCreatureEscalation")
+        Return
+    EndIf
+    If _BroodRefused(akVictim, "DoCreatureEscalation victim")   ; S431: nor is brood ever the target
         Return
     EndIf
     ; REV-144 4.2: central player-target policy consulted ALONGSIDE the creature-specific
@@ -15475,7 +15567,7 @@ Function _GetSexSceneNPCs(Actor akCaster, Actor[] result)
             Actor[] threadActors = OThread.GetActors(threadID)
             Int slot = 0
             Int t = 0
-            While t < threadActors.Length && slot < 3
+            While t < threadActors.Length && slot < result.Length
                 Actor candidate = threadActors[t]
                 If candidate && candidate != PlayerRef && candidate != akCaster && !candidate.IsDead()
                     result[slot] = candidate
@@ -15496,7 +15588,7 @@ Function _GetSexSceneNPCs(Actor akCaster, Actor[] result)
     If slActors
         Int sSlot = 0
         Int s = 0
-        While s < slActors.Length && sSlot < 3
+        While s < slActors.Length && sSlot < result.Length
             Actor sCand = slActors[s]
             If sCand && sCand != PlayerRef && sCand != akCaster && !sCand.IsDead()
                 result[sSlot] = sCand
@@ -15530,7 +15622,7 @@ Function _GetSexSceneNPCs(Actor akCaster, Actor[] result)
     Int slot  = 0
     Int total = c.GetNumRefs(62)
     Int i     = 0
-    While i < total && slot < 3
+    While i < total && slot < result.Length
         Actor candidate = c.GetNthRef(i, 62) as Actor
         If candidate && candidate != PlayerRef && !candidate.IsDead()
             Bool inScene = False
@@ -15672,10 +15764,25 @@ Function SexSpank_ShowMenu(Actor akCaster)
             json += "\"" + sceneNPCs[2].GetDisplayName() + "\""
         EndIf
         If playerInScene
-            json += "],\"playerInScene\":true}"
+            json += "],\"playerInScene\":true"
         Else
-            json += "],\"playerInScene\":false}"
+            json += "],\"playerInScene\":false"
         EndIf
+        ; S418: the actors' ids (same order as the names) and the caster: the DLL runs _SexSpank_Execute on them
+        ; directly. The old route (SendEvent -> _pendingSex*) never reached Papyrus in a three-person scene.
+        String ids = ""
+        Int k = 0
+        While k < 3
+            If sceneNPCs[k]
+                If ids != ""
+                    ids += ","
+                EndIf
+                ids += sceneNPCs[k].GetFormID()
+            EndIf
+            k += 1
+        EndWhile
+        json += ",\"ids\":[" + ids + "],\"caster\":[" + akCaster.GetFormID() + "]}"
+        Debug.Trace("[SNBaka][SPANK] spank menu: " + npcCount + " partner(s), ids [" + ids + "] (S418)")
         SNBakaUI.ShowSexSpankMenu(json)
         _PushModeStates()   ; REV-147 Feature B: initial button state at panel open
         Return  ; result arrives via OnSNBakaMenuChoice
@@ -16257,6 +16364,43 @@ Event OnDeDCompanionSpoils(String asEventName, String asStrArg, Float afNumArg, 
     EndIf
 EndEvent
 
+; S432 "Tie up" as a victor's outcome. A companion: the existing tie (TieUp_Execute). The player: the tying itself plays
+; here; the bonds, the pose and the way out are DeDDowned.dll's, which sets DeDService's restraint "baka_tie" when it hears
+; that this is done. SNBaka.Tied lets Baka's Untie work on the player (it ends with the restraint, OnDeDRestraintChanged).
+Bool Function _DDTieUp(Actor akVictor, Actor akTarget)
+    If _ChildBoundaryRefused(akVictor, akTarget, "DeDTieUp") || _IsCreatureActor(akVictor) || akVictor.IsDead()
+        Debug.Trace("[SNBaka][DOWNED] tie refused: " + akVictor.GetDisplayName() + " on " + akTarget.GetDisplayName() + " -- S432")
+        Return False
+    EndIf
+    If akTarget != PlayerRef
+        TieUp_Execute(akVictor, akTarget)
+        Return StorageUtil.GetIntValue(akTarget, "SNBaka.Tied", 0) == 1
+    EndIf
+    ; the watchers stand 380-470 units off: walk over first, 5 s at most
+    akVictor.SheatheWeapon()
+    Int w = 0
+    If akVictor.GetDistance(akTarget) > 160.0
+        akVictor.PathToReference(akTarget, 1.0)
+        While w < 10 && akVictor.GetDistance(akTarget) > 160.0 && !akVictor.IsDead()
+            Utility.Wait(0.5)
+            w += 1
+        EndWhile
+    Else
+        Utility.Wait(0.8)
+    EndIf
+    Debug.SendAnimationEvent(akVictor, "Babo_Kneel")
+    Utility.Wait(2.0)
+    Debug.SendAnimationEvent(akVictor, "IdleForceDefaultState")
+    If akVictor.IsDead() || !DeDService.IsDowned(akTarget)
+        Debug.Trace("[SNBaka][DOWNED] tie broken off: the victor is dead or you are up -- S432")
+        Return False
+    EndIf
+    StorageUtil.SetIntValue(akTarget, "SNBaka.Tied", 1)
+    SkyrimNetApi.RegisterEvent("baka_tied", akVictor.GetDisplayName() + " binds the beaten " + akTarget.GetDisplayName() + " hand and foot.", akVictor, akTarget)
+    Debug.Trace("[SNBaka][DOWNED] tie done: " + akVictor.GetDisplayName() + " bound " + akTarget.GetDisplayName() + " -- S432")
+    Return True
+EndFunction
+
 Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form akSender)
     Actor target = akSender as Actor
     Actor v = None
@@ -16288,6 +16432,10 @@ Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form a
         Debug.Trace("[SNBaka][DOWNED] forced makeup applied=" + ok + " -- S351")
         doneWhat = StorageUtil.GetStringValue(target, "SNBaka.ST.LastForced", "")
         If !ok
+            doneOk = "0"
+        EndIf
+    ElseIf asStrArg == "tie"    ; S432
+        If !_DDTieUp(v, target)
             doneOk = "0"
         EndIf
     ElseIf asStrArg == "sell"    ; S371 (slavery hand-offs spec 7.2)
@@ -16370,6 +16518,14 @@ EndEvent
 
 ; S363 (DeD Downed flow): the victors' aggressive scene on the downed victim (the S347 turn, now shared)
 Function _DeDEncounterScene(Actor[] akActors, Actor akTarget, String asNames)
+    Int ci = 0   ; S432
+    While ci < akActors.Length
+        If _ChildBoundaryRefused(akActors[ci], akTarget, "DeDEncounterScene")
+            Debug.Trace("[SNBaka][DOWNED] encounter scene: child boundary - no scene -- S432")
+            Return
+        EndIf
+        ci += 1
+    EndWhile
     Int tid = _StartSexScene(akActors, akTarget, akActors[1], "", "aggressive")
     Debug.Trace("[SNBaka][DOWNED] encounter turn: " + asNames + " with " + akTarget.GetDisplayName() + " -> scene " + tid + " -- S347 / S363")
     If tid >= 0
@@ -16439,8 +16595,16 @@ EndFunction
 Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames, Float afEscape = -1.0)
     Actor victor = akActors[1]
     Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + victor.GetDisplayName() + " grapples " + akTarget.GetDisplayName() + " -- S363")
-    If _ChildBoundaryRefused(victor, akTarget, "DeDEncounterStruggle") || !LockBoth(victor, akTarget)
-        Debug.Trace("[SNBaka][DOWNED] encounter struggle: refused / no lock - straight to the scene -- S363")
+    Int ci = 0   ; S432: a child boundary refusal ends the turn here - it used to share the "no lock" way to the scene
+    While ci < akActors.Length
+        If _ChildBoundaryRefused(akActors[ci], akTarget, "DeDEncounterStruggle")
+            Debug.Trace("[SNBaka][DOWNED] encounter struggle: child boundary - no struggle and no scene -- S432")
+            Return
+        EndIf
+        ci += 1
+    EndWhile
+    If !LockBoth(victor, akTarget)
+        Debug.Trace("[SNBaka][DOWNED] encounter struggle: no lock - straight to the scene -- S363")
         akTarget.SendModEvent("DeD_DownedStruggle", "direct")
         _DeDEncounterScene(akActors, akTarget, asNames)
         Return
@@ -16546,9 +16710,8 @@ String Function GetDedArousal(Actor akActor) Global
         arousal = OSLArousedNative.GetArousalNoSideEffects(akActor) as Int
         fw = "reborn"
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            arousal = kNG.GetActorArousal(akActor)
+        If Quest.GetQuest("sla_Framework")    ; S420
+            arousal = SNBaka_ArousalBridge.SLArousal(akActor)
             fw = "sl_aroused_ng"
         EndIf
     EndIf
@@ -16842,7 +17005,20 @@ EndFunction
 ; Only during a sex scene the player is in: one scene partner is spanked at once (the same
 ; _SexSpank_Execute the spank menu's pick runs, cooldown included); with more than one partner
 ; the spank menu opens ("Spank who?"). Outside a scene: nothing (trace only).
+; S418: the spank key in a scene. Tap: the next partner in turn (the order restarts when the partners change).
+; Hold (0.35 s): the spank ring - move the mouse toward a name and release the key, or click a name; "You" = a
+; partner spanks you. The DeD power keeps the full "Spank who?" menu. aiKey <= 0: tap only.
+Bool _spankKeyBusy = False
+
 Function SpankKeyPressed()
+    SpankKeyDown(-1)
+EndFunction
+
+Function SpankKeyDown(Int aiKey)
+    If _spankKeyBusy
+        Debug.Trace("[SNBaka][RING] Spank key: a press is still being handled - ignored (S418)")
+        Return
+    EndIf
     If !IsInSexAnimation(PlayerRef)
         Debug.Trace("[SNBaka] Spank key: not in a sex scene - ignored")
         Return
@@ -16852,27 +17028,76 @@ Function SpankKeyPressed()
         Debug.Trace("[SNBaka] Spank key: on cooldown")
         Return
     EndIf
-    Actor[] sceneNPCs = new Actor[3]
+    Actor[] sceneNPCs = new Actor[8]
     _GetSexSceneNPCs(PlayerRef, sceneNPCs)
     Int n = 0
-    Actor only = None
-    Int i = 0
-    While i < 3
-        If sceneNPCs[i]
-            n += 1
-            only = sceneNPCs[i]
+    While n < 8 && sceneNPCs[n]
+        n += 1
+    EndWhile
+    If n == 0
+        Debug.Trace("[SNBaka] Spank key: no scene partner found")
+        Return
+    EndIf
+    _spankKeyBusy = True
+    Bool hold = False
+    If aiKey > 0
+        Utility.Wait(0.35)
+        hold = Input.IsKeyPressed(aiKey)
+    EndIf
+    Debug.Trace("[SNBaka][RING] Spank key: " + n + " partner(s), hold " + hold + " (S418)")
+    If hold
+        String ids = ""
+        Int i = 0
+        While i < n
+            If i > 0
+                ids += ","
+            EndIf
+            ids += sceneNPCs[i].GetFormID()
+            i += 1
+        EndWhile
+        If SNBakaUI.ShowSpankRing("{\"ids\":[" + ids + "],\"you\":true}")
+            ; Poll the key. If it reads up at once, the game is not seeing keys while the ring has focus: the ring
+            ; then waits for its own key-up, a click or Escape.
+            Utility.WaitMenuMode(0.1)
+            If !Input.IsKeyPressed(aiKey) && SNBakaUI.IsSpankRingOpen()
+                Debug.Trace("[SNBaka][RING] key reads up right after the ring opened - the ring handles the release (S418)")
+            Else
+                Float waited = 0.1
+                While SNBakaUI.IsSpankRingOpen() && Input.IsKeyPressed(aiKey) && waited < 10.0
+                    Utility.WaitMenuMode(0.05)
+                    waited += 0.05
+                EndWhile
+                If SNBakaUI.IsSpankRingOpen()
+                    Debug.Trace("[SNBaka][RING] key released after " + waited + " s - committing (S418)")
+                    SNBakaUI.SpankRingRelease()
+                EndIf
+            EndIf
+        Else
+            Debug.Trace("[SNBaka][RING] the ring did not open - spanking the next partner instead (S418)")
+            hold = False
         EndIf
+    EndIf
+    If !hold
+        _SpankNextPartner(sceneNPCs, n)
+    EndIf
+    _spankKeyBusy = False
+EndFunction
+
+Function _SpankNextPartner(Actor[] akNPCs, Int aiCount)
+    String sig = ""
+    Int i = 0
+    While i < aiCount
+        sig += akNPCs[i].GetFormID() + ";"
         i += 1
     EndWhile
-    If n == 1
-        Debug.Trace("[SNBaka] Spank key: spanking " + only.GetDisplayName())
-        _SexSpank_Execute(PlayerRef, only)
-    ElseIf n > 1
-        Debug.Trace("[SNBaka] Spank key: " + n + " partners - opening the spank menu")
-        SexSpank_ShowMenu(PlayerRef)
-    Else
-        Debug.Trace("[SNBaka] Spank key: no scene partner found")
+    Int idx = 0
+    If StorageUtil.GetStringValue(None, "DeD.Spank.TurnSig", "") == sig
+        idx = StorageUtil.GetIntValue(None, "DeD.Spank.TurnIdx", 0) % aiCount
     EndIf
+    StorageUtil.SetStringValue(None, "DeD.Spank.TurnSig", sig)
+    StorageUtil.SetIntValue(None, "DeD.Spank.TurnIdx", idx + 1)
+    Debug.Trace("[SNBaka][RING] Spank key tap: partner " + (idx + 1) + " of " + aiCount + ", " + akNPCs[idx].GetDisplayName() + " (S418)")
+    _SexSpank_Execute(PlayerRef, akNPCs[idx])
 EndFunction
 
 ; ==================================================================================================================

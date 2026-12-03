@@ -35,6 +35,12 @@ public:
     static void CancelMenu() noexcept;
     static void ShowInteractMenu(RE::Actor* caster, RE::Actor* target) noexcept;
     static void ShowSexSpankMenu(const std::string& json) noexcept;
+    // S418: the spank ring (hold the spank key in a scene). json: {"names":["A","B"],"ids":[id,id],"you":true}.
+    // False = not opened. The pick runs _SexSpank_Execute directly on the actors captured here.
+    static bool ShowSpankRing(const std::string& json) noexcept;
+    // S418: the spank key was released - the ring commits the slice under the cursor (or cancels in the middle).
+    static void SpankRingRelease() noexcept;
+    static bool IsSpankRingOpen() noexcept { return s_ringOpen.load(); }
 
     // Multi-step SexLab encounter setup (Roles -> Intensity -> Flavor -> Type).
     // The player's picks come back as a "role;intensity;flavor;type" spec string
@@ -112,6 +118,13 @@ private:
     static inline bool                      s_usingCppSexActors = false;
     static inline std::array<RE::FormID, 3> s_sexActorIds       = {};
     static inline std::uint8_t              s_sexActorCount     = 0;
+    // S418: the menu's caster (who spanks for picks 0-2); 0 = the player.
+    static inline RE::FormID                s_sexCaster         = 0;
+    // S418: the spank ring's partners, captured at open.
+    static inline std::vector<RE::FormID>   s_ringIds;
+    static inline bool                      s_ringYou  = false;
+    static inline std::atomic<bool>         s_ringOpen = false;
+    static void OnRingPick(const std::string& pick) noexcept;
 
     // Interact actors captured at menu-open, dispatched back when the player
     // picks an action.  Held as FormIDs so they survive the open-menu gap and

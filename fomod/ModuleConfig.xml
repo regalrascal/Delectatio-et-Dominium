@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.6.4)</moduleName>
+	<moduleName>Delectatio et Dominium (0.6.5)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -195,6 +195,7 @@ Unchecking this removes the tattoo actions, the tattoo menu section and its sett
 								<file source="SKSE/Plugins/DeDDowned_RestraintKeywords.json" destination="SKSE/Plugins/DeDDowned_RestraintKeywords.json"/>
 								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.ded-downed" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.ded-downed"/>
 								<file source="Magelight/DeD/modules/downed.json" destination="Magelight/DeD/modules/downed.json"/>
+								<folder source="Magelight/DeD/views/downed" destination="Magelight/DeD/views/downed"/>
 							</files>
 							<typeDescriptor>
 								<type name="Recommended"/>

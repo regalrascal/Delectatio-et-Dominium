@@ -18,7 +18,6 @@ response:
   type: "direct_narration"
   content: |
     {{ event_data }}
-    What the cue described is the whole of what happened.
 
 # [REV-179 2026-11-04 -- RENDER-SEAM] The yaml-side closing sentence retired: the cue composer owns the closer (fires it at compose time); yaml content ends at the event_data pull (rulings of record, 178d dogfood).
 audience: "nearby_npcs"

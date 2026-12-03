@@ -174,6 +174,8 @@ Int _dedOpenKeyOID = -1
 Int _dedSpankKeyOID = -1
 Int _dedOpenUnbindOID = -1   ; S331: "Unbind" rows under each DeD key (user ask, REV-196 test)
 Int _dedSpankUnbindOID = -1
+Int _dedPoseRingKeyOID = -1      ; S438: the Pose ring key (GS Poses installed only)
+Int _dedPoseRingUnbindOID = -1
 Int _lapSitOID = -1
 Int _playerTargetOID = -1
 Int _femaleOnlyOID = -1
@@ -735,7 +737,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.4"   ; S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.6.5"   ; S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -779,7 +781,7 @@ Event OnKeyDown(Int keyCode)
     ElseIf keyCode == StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1)
         Debug.Trace("[SNBaka] Spank key pressed")
         If Main
-            Main.SpankKeyPressed()
+            Main.SpankKeyDown(keyCode)   ; S418: tap = next partner, hold = the spank ring
         EndIf
     EndIf
 EndEvent
@@ -1203,6 +1205,13 @@ Event OnPageReset(String page)
         _dedOpenUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Open"))
         _dedSpankKeyOID = AddKeyMapOption("Spank (in a scene)", StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1), OPTION_FLAG_WITH_UNMAP)
         _dedSpankUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Spank"))
+        ; S438: the Pose ring key - read by SNAnimGS_UI.dll itself (no Papyrus key handler), so only offered with GS Poses.
+        _dedPoseRingKeyOID = -1
+        _dedPoseRingUnbindOID = -1
+        If Game.GetModByName("SkyrimNet_AnimationsGS.esp") != 255
+            _dedPoseRingKeyOID = AddKeyMapOption("Pose ring", StorageUtil.GetIntValue(None, "DeD.Key.PoseRing", -1), OPTION_FLAG_WITH_UNMAP)
+            _dedPoseRingUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.PoseRing"))
+        EndIf
         AddEmptyOption()
       If Main
         AddHeaderOption("Framework")
@@ -1727,6 +1736,14 @@ Event OnOptionSelect(Int option)
         ShowMessage("The self-test starts 2 seconds after you close the menu. Stand somewhere safe; it takes about a minute and ends with a summary box.", False)
         Return
     EndIf
+    If option == _dedPoseRingUnbindOID && _dedPoseRingUnbindOID != -1   ; S438
+        StorageUtil.SetIntValue(None, "DeD.Key.PoseRing", -1)
+        SetKeyMapOptionValue(_dedPoseRingKeyOID, -1)
+        SetOptionFlags(option, OPTION_FLAG_DISABLED)
+        SendModEvent("SNAnimGS_RingConfig")
+        Debug.Trace("[DeD_MCM] Pose ring key unbound -- S438")
+        Return
+    EndIf
     If option == _dedOpenUnbindOID || option == _dedSpankUnbindOID   ; S331
         String uKey = "DeD.Key.Open"
         Int uOID = _dedOpenKeyOID
@@ -2097,6 +2114,14 @@ EndEvent
 ; SNAcheron.GetUpKey StorageUtil key the bridge's own MCM used (identical defaults/handling;
 ; the bridge quest reads it every tick, so no nudge is needed for a keybind).
 Event OnOptionKeyMapChange(Int option, Int keyCode, String conflictControl, String conflictName)
+    If option == _dedPoseRingKeyOID && _dedPoseRingKeyOID != -1   ; S438: the GS DLL reads the key on this event
+        StorageUtil.SetIntValue(None, "DeD.Key.PoseRing", keyCode)
+        SetKeyMapOptionValue(option, keyCode)
+        SetOptionFlags(_dedPoseRingUnbindOID, _UnbindFlag("DeD.Key.PoseRing"))
+        SendModEvent("SNAnimGS_RingConfig")
+        Debug.Trace("[DeD_MCM] Pose ring key set to " + keyCode + " -- S438")
+        Return
+    EndIf
     If option == _dedOpenKeyOID || option == _dedSpankKeyOID
         ; S319: -1 = unmapped (OPTION_FLAG_WITH_UNMAP); re-register at once.
         If option == _dedOpenKeyOID
@@ -2411,6 +2436,7 @@ Event OnOptionMenuAccept(Int option, Int index)
             index = 0
         EndIf
         StorageUtil.SetIntValue(None, "GSAnim.GenderPolicy", index)
+        SendModEvent("SNAnimGS_RingConfig")   ; S438: the pose ring greys by the policy
         SetMenuOptionValue(_gsGenderPolicyOID, _gsGenderPolicyName(index))
         Debug.Notification("GS Poses: pose gender policy set - " + _gsGenderPolicyName(index))
     ; [REV-178 L3] the twelve selection writes (Method + the Subject/Target
@@ -3196,7 +3222,10 @@ Event OnOptionHighlight(Int option)
     ElseIf option == _dedSpankKeyOID
         SetInfoText("During a sex scene: spanks your partner (or asks who, with more than one partner). Unbound by default.")
         Return
-    ElseIf option == _dedOpenUnbindOID || option == _dedSpankUnbindOID   ; S331 placeholder text
+    ElseIf option == _dedPoseRingKeyOID && _dedPoseRingKeyOID != -1   ; S438
+        SetInfoText("Opens the pose ring: pick who, then what kind, then which one. Press the key again to confirm the slice under the cursor; the centre or Escape goes back. Unbound by default.")
+        Return
+    ElseIf option == _dedOpenUnbindOID || option == _dedSpankUnbindOID || option == _dedPoseRingUnbindOID   ; S331 placeholder text
         SetInfoText("Clears the key above, so nothing is bound to it.")
         Return
     EndIf
@@ -3858,6 +3887,7 @@ Bool Function _PanelApply(String k, String v)
                 i = 0
             EndIf
             StorageUtil.SetIntValue(None, "GSAnim.GenderPolicy", i)
+            SendModEvent("SNAnimGS_RingConfig")   ; S438
         ElseIf k == "gs.narrem"
             StorageUtil.SetIntValue(None, "GSAnim.PoseNarrEmergent", b as Int)
         ElseIf k == "gs.narrpl"

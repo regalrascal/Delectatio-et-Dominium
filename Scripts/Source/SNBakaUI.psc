@@ -64,6 +64,13 @@ Function ShowMidCombatMenu(Actor akCaster, Actor akTarget) Global Native
 ;  -1       = cancel
 Function ShowSexSpankMenu(String json) Global Native
 
+; S418: the spank ring (hold the spank key in a scene). json: {"ids":[formId,...],"you":true}; up to 8 partners.
+; False = not opened. The pick runs _SexSpank_Execute directly; nothing comes back to Papyrus.
+Bool Function ShowSpankRing(String asJson) Global Native
+; S418: the spank key went up - the ring commits the slice under the cursor, or cancels in the middle.
+Function SpankRingRelease() Global Native
+Bool Function IsSpankRingOpen() Global Native
+
 ; Ground truth for who just hit akTarget, cached natively at the exact moment TESHitEvent fired.
 ; GetCombatTarget() is reliable enough for a follower victim (real AI targeting) but not necessarily
 ; for the player, so OnCreatureHitFollower uses this instead when the victim is the player.

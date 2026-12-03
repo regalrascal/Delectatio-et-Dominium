@@ -1,0 +1,37 @@
+{# DeD Downed (S432, "Tie up" with a way out): the player lies bound after a lost fight, and one of the victors has noticed
+   something. Context from DeDDowned.dll: victorId, playerId (FormIDs), playerName, location (text), free (false: caught
+   working at the knots; true: the player has got loose), loose (how far the knots are, percent), use (whether "use" is
+   allowed). Read by question id: action, all probabilities kept; DeDDowned.dll rolls them. A failed or late answer uses
+   its fixed odds. LLM-facing; DRAFT at the user's pen. S443: the loose choice is grab / fight (was let_go). #}
+{% set victor = formid_to_uuid(victorId) %}
+
+[ state victor ]
+    ### {{ decnpc(victor).name }}
+    {{ render_character_profile("short_inline", victor) }}
+[ end state ]
+
+[ state bound ]
+    {{ decnpc(victor).name }}'s side has beaten {{ playerName }}{% if location != "" %} at {{ location }}{% endif %} and bound them hand and foot: {{ render_character_profile("short_inline", formid_to_uuid(playerId)) }}
+    {% if free %}{{ decnpc(victor).name }} has just seen that {{ playerName }} has slipped the knots. {{ playerName }} is still beaten and unarmed on the ground.{% else %}{{ decnpc(victor).name }} has just caught {{ playerName }} working at the knots.{% endif %}
+[ end state ]
+
+{% if free %}
+[ question action choice ]
+    What does {{ decnpc(victor).name }} do, true to their character in `victor` and to anything the two of them said?
+    [ criteria ]
+    grab: goes over and binds them again
+    fight: lets them get up, and the fight begins again
+    [ end criteria ]
+[ end question ]
+{% else %}
+[ question action choice ]
+    What does {{ decnpc(victor).name }} do, true to their character in `victor` and to anything the two of them said?
+    [ criteria ]
+    taunt: mocks them for trying
+    tighten: pulls the knots tight again
+    {% if use %}use: takes them sexually, bound as they are
+    {% endif %}leave: shrugs and lets them struggle
+    loosen: has pity or no more use for them, and cuts them loose
+    [ end criteria ]
+[ end question ]
+{% endif %}

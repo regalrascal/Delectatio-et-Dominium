@@ -161,24 +161,23 @@ Function HandleSceneStartSL(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Gl
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
     EndIf
-    SexLabFramework sl = SkyrimNet_BakaSL._SL()
-    If !sl
+    If !SkyrimNet_BakaSL.Installed()
         akHost._Log("[SNBaka] FHU entry-capture: SexLab accessor None -- no capture for thread " + aiThreadID)
         Return
     EndIf
-    sslThreadController tc = sl.GetController(aiThreadID)
-    If !tc
+    Actor[] acts = SkyrimNet_BakaSL.SLThreadPositions(aiThreadID)    ; S420: SexLab's types live in the bridge
+    If !acts
         akHost._Log("[SNBaka] FHU entry-capture: no controller for thread " + aiThreadID + " -- no capture")
         Return
     EndIf
-    Bool bAggressive = tc.IsAggressive
+    Actor victim = SkyrimNet_BakaSL.AggressiveVictim(aiThreadID)
     Int i = 0
-    While i < tc.Positions.Length
-        Actor a = tc.Positions[i]
+    While i < acts.Length
+        Actor a = acts[i]
         If a
             Int tier = akHost._DaemonArousalTier(a)
             Int ctx = 1
-            If bAggressive && a == tc.VictimRef
+            If victim && a == victim
                 ctx = 2
             EndIf
             String sCtx = "consensual"
@@ -200,17 +199,13 @@ Function HandleSceneEndSL(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Glob
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
     EndIf
-    SexLabFramework sl = SkyrimNet_BakaSL._SL()
-    If !sl
-        Return
-    EndIf
-    sslThreadController tc = sl.GetController(aiThreadID)
-    If !tc
+    Actor[] acts = SkyrimNet_BakaSL.SLThreadPositions(aiThreadID)    ; S420
+    If !acts
         Return
     EndIf
     Int i = 0
-    While i < tc.Positions.Length
-        Actor a = tc.Positions[i]
+    While i < acts.Length
+        Actor a = acts[i]
         If a
             ; S365 leg 3: kept 60 s after the end (_EntryValid) -- the inflate cue lands up to a poll later.
             StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), _FHUNow())
@@ -248,11 +243,7 @@ Function PollLevels(SkyrimNet_BakaIntegration akHost, Bool abSeedPass = False) G
     If !fhq
         Return
     EndIf
-    sr_inflateQuest srq = fhq as sr_inflateQuest
-    Bool digestOn = False
-    If srq && srq.sr_OnEventAbsorbSpermOral
-        digestOn = srq.sr_OnEventAbsorbSpermOral.GetValue() == 1.0
-    EndIf
+    Bool digestOn = SNBaka_FHUBridge.OralDigestOn()    ; S420: FHU's types live in the bridge
     Float sinceAbsorb = _FHUNow() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.AbsorbRT", -9999.0)
     Bool absorbWin = sinceAbsorb >= 0.0 && sinceAbsorb < 30.0
     _AdvanceFHUClock(abSeedPass)    ; S365 leg 3 (F10)
@@ -559,9 +550,8 @@ EndFunction
 Float Function _FHUMaxInflation() Global
     ; S365 leg 1 (F9): the user's own FHU max inflation (sr_inflateConfig.maxInflation, stub-declared); 6.0 =
     ; FHU's default (maxInflationDefault) when the quest / config is unreadable.
-    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
-    If srq && srq.config
-        Float m = srq.config.maxInflation
+    If Installed()
+        Float m = SNBaka_FHUBridge.MaxInflation()
         If m > 0.0
             Return m
         EndIf
@@ -762,8 +752,7 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
         Debug.Trace("[SNBaka] OStim climax: DeD's OStim drive is OFF (panel setting) -- skip (S365 leg 3)")
         Return
     EndIf
-    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
-    If !srq
+    If !SNBaka_FHUBridge.Ready()
         Return
     EndIf
     Actor cummer = akSender as Actor
@@ -786,9 +775,9 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
         Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " finished outside (" + ext + " in " + asSceneID + ") -- no fill (S365 leg 3 pull-out guard)")
         Return
     EndIf
-    Bool bCreature = srq.ActorTypeNPC && !cummer.HasKeyword(srq.ActorTypeNPC)
+    Bool bCreature = SNBaka_FHUBridge.IsCreature(cummer)
     Bool bSchlong = bCreature || _HasSchlong(cummer)
-    If !bSchlong && !srq.IsFFCumAllowed()
+    If !bSchlong && !SNBaka_FHUBridge.FFCumAllowed()
         Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " has no schlong and FHU's female-female cum is off -- no fill (S365 leg 3)")
         Return
     EndIf
@@ -800,18 +789,18 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
     If iOralIndex == -1
         iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "deepthroat")
     EndIf
-    Int iPool = 0
+    Int iPool = 0    ; FHU's pool bits: 1 vaginal, 2 anal, 4 oral
     Int iCummedIndex = -1
     If iVagIndex != -1
-        iPool = Math.LogicalOr(iPool, srq.VAGINAL)
+        iPool = Math.LogicalOr(iPool, 1)
         iCummedIndex = OMetadata.GetActionTarget(asSceneID, iVagIndex)
     EndIf
     If iAnalIndex != -1
-        iPool = Math.LogicalOr(iPool, srq.ANAL)
+        iPool = Math.LogicalOr(iPool, 2)
         iCummedIndex = OMetadata.GetActionTarget(asSceneID, iAnalIndex)
     EndIf
     If iOralIndex != -1
-        iPool = Math.LogicalOr(iPool, srq.ORAL)
+        iPool = Math.LogicalOr(iPool, 4)
         iCummedIndex = OMetadata.GetActionActor(asSceneID, iOralIndex)
     EndIf
     If iCummedIndex < 0 || iCummedIndex >= actors.Length || iPool == 0
@@ -824,24 +813,16 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
     EndIf
     ; receiver gate (FHU's female / male enabled settings; schlong via faction or HasSchlong, never AppearsFemale)
     Bool rSchlong = _HasSchlong(cummed)
-    Int iGender = srq.sexlab.GetGender(cummed)
-    Bool bEligible = False
-    If !rSchlong || iGender == 1
-        bEligible = srq.config.femaleEnabled
-    Else
-        bEligible = srq.config.maleEnabled
-    EndIf
-    If !bEligible
+    Int iGender = SkyrimNet_BakaSL.Gender(cummed)
+    If !SNBaka_FHUBridge.ReceiverEnabled(!rSchlong || iGender == 1)
         Debug.Trace("[SNBaka] OStim climax: receiver " + cummed.GetDisplayName() + " fails the gender/config gate (schlong=" + rSchlong + ", gender=" + iGender + ") -- skip")
         Return
     EndIf
-    Actor[] cumSource = New Actor[1]
-    cumSource[0] = cummer
-    Float amt = srq.GetCumAmountForActor(cummed, cumSource)
+    Float amt = SNBaka_FHUBridge.CumAmount(cummed, cummer)
     If amt <= 0.0 && bSchlong && !bCreature
         ; a futa SexLab counts as female: FHU's formula skips her source unless FF cum is on -- use FHU's own human
         ; formula (race cum amount x cum multiplier, sr_inflateQuest.GetCumAmountForActor L870).
-        amt = StorageUtil.GetFloatValue(cummer.GetLeveledActorBase().GetRace(), "sr.inflater.race.cum.amount", 0.75) * srq.cumMult
+        amt = StorageUtil.GetFloatValue(cummer.GetLeveledActorBase().GetRace(), "sr.inflater.race.cum.amount", 0.75) * SNBaka_FHUBridge.CumMult()
         Debug.Trace("[SNBaka] OStim climax: futa source " + cummer.GetDisplayName() + " -- FHU human formula amount " + amt + " (S365 leg 3)")
     EndIf
     If amt <= 0.0
@@ -855,23 +836,20 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
     EndIf
     ; F5: the player's FHU cum effects (FHU's SexLab path: modMod(30) + the fhu.playerInflated callback)
     String cb = ""
-    If cummed == Game.GetPlayer() && srq.sr_CumEffectsEnabled && srq.sr_CumEffectsEnabled.GetValueInt() > 0
-        If srq.dialogue
-            srq.dialogue.modMod(30)
-        EndIf
+    If cummed == Game.GetPlayer() && SNBaka_FHUBridge.BeginPlayerEffects()
         StorageUtil.SetFormValue(None, "SNBaka.FHU.PendCummer", cummer)
         StorageUtil.SetIntValue(None, "SNBaka.FHU.PendPool", iPool)
         cb = "DeD_FHUPlayerInflated"
     EndIf
     Debug.Trace("[SNBaka] OStim climax: lane engaged for " + cummed.GetDisplayName() + " by " + cummer.GetDisplayName() + " (scene " + asSceneID + ", pool " + iPool + ", amount " + amt + ")")
-    Int iThread = srq.QueueActor(cummed, True, iPool, amt, 3.0, cb)
+    Int iThread = SNBaka_FHUBridge.QueueFill(cummed, iPool, amt, cb)
     If iThread < 0
         Debug.Trace("[SNBaka] OStim climax: inflation slots full, skipping " + cummed.GetDisplayName())
     Else
         StorageUtil.SetFloatValue(None, "SNBaka.FHU.OStimFills", StorageUtil.GetFloatValue(None, "SNBaka.FHU.OStimFills", 0.0) + 1.0)
         _RecordInjector(cummed, cummer, iPool)    ; F4
     EndIf
-    srq.InflateQueued()
+    SNBaka_FHUBridge.RunQueue()
     PollLevels(akHost)
 EndFunction
 
@@ -978,17 +956,14 @@ Function HandleOStimThreadEnd(SkyrimNet_BakaIntegration akHost, Int aiThreadID) 
     If n <= 0
         Return
     EndIf
-    sr_inflateQuest srq = None
-    If Installed()
-        srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
-    EndIf
+    Bool bFHU = Installed() && SNBaka_FHUBridge.Ready()
     Float now = _FHUNow()
     Int i = 0
     While i < n
         Actor a = StorageUtil.FormListGet(None, k, i) as Actor
         If a
-            If srq && StorageUtil.GetFloatValue(a, "sr.inflater.oraloverflow", 0.0) > 0.0
-                srq.HandleOralOverflow(a)
+            If bFHU && StorageUtil.GetFloatValue(a, "sr.inflater.oraloverflow", 0.0) > 0.0
+                SNBaka_FHUBridge.OralOverflow(a)
                 Debug.Trace("[SNBaka] FHU OStim thread end: oral overflow resolved for " + a.GetDisplayName() + " (S365 leg 3)")
             EndIf
             StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), now)
@@ -1008,18 +983,10 @@ Function HandleFHUPlayerInflated(SkyrimNet_BakaIntegration akHost, Form akActor,
     Int pool = StorageUtil.GetIntValue(None, "SNBaka.FHU.PendPool", 0)
     StorageUtil.UnsetFormValue(None, "SNBaka.FHU.PendCummer")
     StorageUtil.UnsetIntValue(None, "SNBaka.FHU.PendPool")
-    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
-    If !src || !srq || pool == 0
+    If !src || pool == 0 || !Installed() || !SNBaka_FHUBridge.Ready()
         Return
     EndIf
-    If srq.ActorTypeNPC && src.HasKeyword(srq.ActorTypeNPC)
-        srq.ApplyCumEffect(src.GetLeveledActorBase().GetRace(), pool, afVag, afAn, afOr)
-    Else
-        Int idx = srq.GetCreatureRaceint(src)
-        If idx >= 0 && srq.sr_CreatureRaceList
-            srq.ApplyCreatureCumEffect(srq.sr_CreatureRaceList.GetAt(idx) as Race, pool, afVag, afAn, afOr)
-        EndIf
-    EndIf
+    SNBaka_FHUBridge.PlayerEffects(src, pool, afVag, afAn, afOr)
     Debug.Trace("[SNBaka] FHU OStim: player cum effects applied for source " + src.GetDisplayName() + " pool " + pool + " (S365 leg 3)")
 EndFunction
 
@@ -1076,9 +1043,11 @@ Int Function _FillSize(Int aiOrifice, Float afFill, Float afCurOrifice, Float af
 EndFunction
 
 Float Function _FHUOralMax() Global
-    sr_inflateQuest srq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as sr_inflateQuest
-    If srq && srq.config && srq.config.OralmaxInflation > 0.0
-        Return srq.config.OralmaxInflation
+    If Installed()
+        Float m = SNBaka_FHUBridge.OralMax()
+        If m > 0.0
+            Return m
+        EndIf
     EndIf
     Return 2.0
 EndFunction

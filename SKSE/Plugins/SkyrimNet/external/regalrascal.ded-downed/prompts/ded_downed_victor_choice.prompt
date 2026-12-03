@@ -11,6 +11,7 @@
     {% endif %}{% if offer.tattoo %}- tattoo: marks their skin with a tattoo as a trophy or a humiliation
     {% endif %}{% if offer.makeup %}- makeup: paints their face to mock and humiliate them
     {% endif %}{% if offer.execute %}- execute: kills them where they lie
+    {% endif %}{% if offer.tie %}- tie: binds them hand and foot and leaves them tied up
     {% endif %}- leave: {% if again %}has had enough and leaves them{% else %}leaves them where they lie{% endif %}
 [ end system ]
 
@@ -21,7 +22,7 @@
 
     Beaten and helpless nearby{% if location != "" %} at {{ location }}{% endif %}:
     {% for t in targets %}
-    - {{ t.key }}: {{ t.name }}{% if t.player %} (the player){% endif %}
+    - {{ t.key }}: {{ t.name }}{% if t.player %} (the player){% endif %}{% if t.bound %}, bound hand and foot{% endif %}
     {% endfor %}
     {% if again %}
     {{ decnpc(victor).name }} has already: {{ done }}.

@@ -1,5 +1,53 @@
 # Changelog
 
+## v0.6.5 — Strings Attached
+
+Ropes that matter in DeD Defeat (struggle free, or face more turns and a sale), new rings for spanking and posing, a hand-off to
+Diary of Mine, and optional mods that no longer take whole scripts down with them when they are missing.
+**Upgrading:** run the installer again and choose **Replace**. No new installer options; nothing to redo in a save.
+
+- **Missing optional mods no longer break whole scripts.** Without SexLab, an arousal mod, OCum or Fill Her Up, parts of Cum v2, Fill
+  Her Up v2 and Baka Interactions could stop working altogether. Each optional mod is now handled in a small script of its own, so only
+  that mod's features go missing. If you saw "Decorator 'get_ded_encounter_role' not found" without an arousal mod installed, please try
+  again and send `Papyrus.0.log` if it is still there.
+- **Spanking in scenes with more than two people** (Baka Interactions): the spank key now works in any scene.
+  - **Tap** spanks the next partner in turn.
+  - **Hold** opens a ring of everyone's names around the screen centre: move toward a name and let go, or click it. "You" has
+    someone spank you. The middle, Escape or a click outside cancels.
+  - The "Spank who?" menu from the DeD power picks people again (it did nothing before in some scenes).
+- **The pose ring** (GS Poses): a new key in the DeD MCM (Keys, **Pose ring**, unbound by default; **Unbind** clears it). Press it
+  to pick who (the person under your crosshair first, you, or someone nearby), then the kind of pose, then the pose itself; press the
+  key again to confirm. The centre or Escape goes back. The game pauses while the ring is open. Poses your gender settings would refuse
+  are greyed out.
+- **GS Poses:** the text SkyrimNet gets for a pose now describes what the character does, without framing it as "a pose held for
+  show". A dance reads as a dance, a slump on the ground can read as exhaustion. The stop lines are shorter and fit the kind of pose.
+- **DeD Defeat - Tie up with a way out:**
+  - **"Tie up"** (What victors may do, default Rarely) is a real outcome now: the victor binds the person hand and foot.
+  - Tied yourself, you cannot move or fight. **Tap your strafe keys in turn** (A and D by default, or the left stick) to work the
+    knots loose: the two keys show on screen and light up in the rhythm, with a bar for how loose the knots are. A victor who
+    catches you at it may taunt you, pull the knots tight again, or take you again.
+  - **Bound means more to come.** When the victors are through with you and you are still tied, they take extra turns with you
+    and your companions: one each, at least three and at most six in all, from the usual outcomes.
+  - **A sale starts with ropes.** A victor who means to sell you ("Sell into slavery") or take a companion as a slave ties them up
+    first and says so. The encounter goes on meanwhile, and you have **Time before a sale** (default 2 minutes) to get loose: the
+    time left shows on screen under the knots. Get loose in time and the sale is off; otherwise you, or your companion, are taken.
+  - **Left bound:** after their last turn, if you are still tied and nobody sold you, everything fades after **Left bound**
+    (default 3 minutes) unless you get loose first.
+  - **Loose while a victor is near:** they may tie you again, once; otherwise the fight starts again. The knots give by themselves
+    after **Longest time bound** (default 4 game hours).
+  - **Never** turns it off completely and frees anyone tied at once. **"Tying up is spoken"** (Spoken lines) switches the victor's
+    lines.
+- **No children in encounters.** DeD Defeat and Baka Interactions never pick a child as a victor, target or scene partner, at any step.
+- **Estrus brood** (Baka Interactions): Estrus Chaurus brood and hatchlings are never put into Baka's scenes, struggles or escalations.
+  For now this includes grown pets too, until DeD's own Estrus support arrives.
+- **Diary of Mine** (optional, new): with DOM installed and DeD Defeat on, the downed menu offers **"Enslave [DOM]"** for a beaten
+  enemy. DeD lets go of them and hands them to DOM's own capture, so what happens next is DOM's: usually a slave copy of the person,
+  managed in DOM. Not offered for followers, essential or protected people, or anyone DOM already owns. If DOM cannot take them, they
+  stay down. DeD also keeps out of DOM's way: it lets go of anyone DOM's own "Abduct" takes, does not catch DOM's killing blows, and leaves
+  DOM's slaves out of its defeats (never downed by DeD, never a victor). **This was built without DOM in our test game. Please report how it goes** (DeD's
+  `DeDDowned.log` and DOM's own logs).
+- **The Downed test** (DeD MCM) no longer counts time the game stood paused, so a pause mid-test does not fail a step.
+
 ## v0.6.4 — Keeping Time
 
 A fix release for 0.6.3. **Upgrading:** run the installer again and choose **Replace**, not Merge. Baka's actions now install with

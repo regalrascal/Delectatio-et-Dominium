@@ -25,7 +25,7 @@ namespace
     // Old page DOWNED_ACTIONS (ids 0-11 = _DispatchDownedAction's own range; the other tabs ride +100).
     constexpr Act kDown[] = { {4,"Help Up",false},{12,"Talk",false},{3,"Stand Back",false},{1,"Investigate",false},{2,"Inspect",false},{0,"Choke Down",false},
         {6,"Tie Up",false},{7,"Untie",false},{10,"Strip",false},{11,"Allow to dress",false},{8,"Apply Tattoo",false},{13,"Force Makeup",false},{9,"Remove Tattoos",false},
-        {5,"Execute",false} };
+        {14,"Enslave [DOM]",false},{5,"Execute",false} };   // S436: 14 = Enslave [DOM] (Diary of Mine + DeD Defeat only)
     // Old page MIDCOMBAT_ACTIONS.
     constexpr Act kGrapple[] = { {0,"Subdue",true},{1,"Choke Behind",true} };
 
@@ -80,6 +80,13 @@ namespace
         return a ? a->GetDisplayFullName() : std::string{};
     }
 
+    // S436: Diary of Mine loaded (by file name only - no DOM type anywhere in Baka)
+    bool DomLoaded()
+    {
+        auto* dh = RE::TESDataHandler::GetSingleton();
+        return dh && (dh->LookupLoadedModByName("DiaryOfMine.esm") || dh->LookupLoadedLightModByName("DiaryOfMine.esm"));
+    }
+
     template <std::size_t N>
     void Items(std::string& out, const Act (&list)[N], int offset, bool dimAll, bool slaveTats)
     {
@@ -89,6 +96,8 @@ namespace
             const auto* dd = DeDDowned::RequestApi1();
             const bool ddActive = dd && dd->apiVersion >= DeDDowned::kApiVersion1 && dd->IsModuleActive && dd->IsModuleActive();
             if (&list[0] == &kDown[0] && a.id == 12 && !ddActive) continue;
+            // S436: "Enslave [DOM]" needs Diary of Mine and DeD Defeat (DeDDowned.dll makes the hand-off) - rule 16
+            if (&list[0] == &kDown[0] && a.id == 14 && !(ddActive && DomLoaded())) continue;
             const int id = a.id + offset;
             if (out.back() != '[') out += ',';
             out += std::format("{{\"id\":\"{}\",\"label\":{}", id, Q(a.label));

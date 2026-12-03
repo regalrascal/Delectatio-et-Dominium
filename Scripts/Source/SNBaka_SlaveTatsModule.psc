@@ -367,9 +367,8 @@ String Function _ArousalClause(Actor akTarget) Global
     If SKSE.GetPluginVersion("OSLAroused") > 0
         arousal = OSLArousedNative.GetArousalNoSideEffects(akTarget)
     Else
-        slaFrameworkScr sla = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If sla
-            arousal = sla.GetActorArousal(akTarget) as Float
+        If Quest.GetQuest("sla_Framework")    ; S420: untyped check, the type lives in the bridge
+            arousal = SNBaka_ArousalBridge.SLArousal(akTarget) as Float
         EndIf
     EndIf
     If arousal < 0.0

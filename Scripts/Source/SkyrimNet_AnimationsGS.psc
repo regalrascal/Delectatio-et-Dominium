@@ -585,7 +585,7 @@ Function _Setup()
     RegisterForModEvent("SNAnimGS_PoseSelected", "OnPoseSelected")
     RegisterForModEvent("SNAnimGS_StopPose",     "OnStopPose")
     _InitDaemonPools()   ; Phase 4: muse seeds + T1 cues + T3 vibe weights + T2 action names
-    Debug.Trace("[SNAnimGS] Setup complete. power granted=" + (OpenSelectorSpell != None))
+    Debug.Trace("[SNAnimGS] Setup complete. power granted=" + (OpenSelectorSpell != None) + "; SL-Aroused quest=" + (Quest.GetQuest("sla_Framework") != None) + " (S420)")
 EndFunction
 
 ; Female-only is enforced in _PoseVibe (the exec no-ops on male NPCs) and stated in each action's
@@ -638,6 +638,26 @@ Function PanelSession(Actor akTarget)
     EndIf
 EndFunction
 
+; S438: the pose ring's pick (SNAnimGS_UI.dll, view "ring"). akTarget = the actor picked on step 1 (None =
+; the player); asPose = the grid's pick string "GS<n>|desc|category". Captures the target the way
+; OpenSelector / PanelSession do, then runs the grid's own pick path (every check and cue unchanged).
+Function RingPick(Actor akTarget, String asPose)
+    _EnsurePools()
+    _PendingNpcTarget = akTarget
+    If _PendingNpcTarget == PlayerRef
+        _PendingNpcTarget = None
+    EndIf
+    String tName = "player"
+    If _PendingNpcTarget
+        tName = _PendingNpcTarget.GetDisplayName()
+    EndIf
+    Debug.Trace("[SNAnimGS] pose ring pick: '" + asPose + "' for " + tName + " -- S438")
+    If StorageUtil.FormListCount(None, "GSAnim.Posing") == 0
+        RegisterForSingleUpdate(15.0)   ; the same daemon self-heal kick as OpenSelector
+    EndIf
+    OnPoseSelected("SNAnimGS_PoseSelected", asPose, 0.0, None)
+EndFunction
+
 ; ── DLL fires this when the player clicks a pose. asPose = "GS123|desc|category" ("" = cancel) ──
 ; Phase 2: a crosshair NPC captured at cast time poses THE NPC (validated in order
 ; not-player -> not-dead -> female -> _IsBusyElsewhere, refusal notifications, and it
@@ -664,7 +684,7 @@ Event OnPoseSelected(String asEventName, String asPose, Float afNum, Form akSend
         Else
             ; Phase 4 rider: name the pose in the stop wording (GSAnim.Vibe, stored at pose
             ; time; _StopActorPose clears it, so read it BEFORE the stop).
-            String sVibe = StorageUtil.GetStringValue(akStop, "GSAnim.Vibe", "")
+            String sVibe = StorageUtil.GetStringValue(akStop, "GSAnim.Cat", "")   ; [S434] category, not label
 _StopActorPose(akStop, "player-stop")
             Debug.Notification(akStop.GetDisplayName() + " stops posing.")
             ; [REV-174g Leg 4.1] FACT-CUE FLOOR: the general pose cue fires
@@ -672,14 +692,14 @@ _StopActorPose(akStop, "player-stop")
             ; composed desc; the gated pair cue below is unchanged.
             SkyrimNetApi.RegisterEvent("gsanim_pose_general", \
                 PlayerRef.GetDisplayName() + " gestures for " + akStop.GetDisplayName() \
-                + " to stop posing; " + akStop.GetDisplayName() + _StopWording(sVibe), \
+                + " to stop; " + akStop.GetDisplayName() + _StopWording(sVibe), \
                 akStop, None)
             ; REV-159 5.3: the stop gesture is a player-initiated pose event --
             ; gated by the player route toggle (DEFAULT ON), same as _PoseDirect.
             If StorageUtil.GetIntValue(None, "GSAnim.PoseNarrPlayer", 1) == 1
                 SkyrimNetApi.RegisterEvent("gsanim_pose_player", \
                     PlayerRef.GetDisplayName() + " gestures for " + akStop.GetDisplayName() \
-                    + " to stop posing; " + akStop.GetDisplayName() + _StopWording(sVibe), \
+                    + " to stop; " + akStop.GetDisplayName() + _StopWording(sVibe), \
                     akStop, None)
             Else
                 Debug.Trace("[SNAnimGS] gsanim_pose_player cue GATED-OFF (route 3 player stop, " + akStop.GetDisplayName() + ") -- REV-174f Leg 3")
@@ -857,13 +877,18 @@ _StopActorPose(akStop, "player-stop")
     _sCurrentPose     = sEv
     _sCurrentPoseDesc = sDesc
     Debug.SendAnimationEvent(PlayerRef, sEv)
-    String what = "a deliberate pose"
+    ; [S434] the player's own pick composes from the same per-pose solo row as
+    ; every NPC path ("<Player> <solo row>.") -- the "strikes a pose - <grid
+    ; desc>, holding it for show." frame is retired (it read every clip as a
+    ; staged pose). A clip without a row degrades to "is <grid desc>" with the
+    ; standing GAP sentinel inside _GSGeneralDesc.
+    String what = "moves"
     If sDesc != ""
-        what = "a pose - " + sDesc
+        what = "is " + sDesc
     EndIf
-    SkyrimNetApi.RegisterEvent("gsanim_player_pose", \
-        PlayerRef.GetDisplayName() + " strikes " + what + ", holding it for show.", \
-        PlayerRef, None)
+    String sPlayerCue = _GSGeneralDesc(PlayerRef, None, sEv, what)
+    Debug.Trace("[SNAnimGS] player self-pose cue (" + sEv + "): " + sPlayerCue + " -- S434")
+    SkyrimNetApi.RegisterEvent("gsanim_player_pose", sPlayerCue, PlayerRef, None)
 EndEvent
 
 ; DLL fires this when the player presses a movement key (WASD / jump) while posing — drop the
@@ -1894,9 +1919,8 @@ Int Function _GSArousalRawOf(Actor akC)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         Return OSLArousedNative.GetArousalNoSideEffects(akC) as Int
     EndIf
-    slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-    If kNG
-        Return kNG.GetActorArousal(akC)
+    If Quest.GetQuest("sla_Framework")    ; S420: untyped check, the type lives in the bridge
+        Return SNBaka_ArousalBridge.SLArousal(akC)
     EndIf
     Return -1
 EndFunction
@@ -2441,7 +2465,10 @@ String Function _GSComposeDesc(Actor ak, Actor akTarget, String sPoseId, String 
         sHead = StringUtil.Substring(sHead, 0, StringUtil.GetLength(sHead) - 1)
     EndIf
     Debug.Trace("[SNAnimGS] reasoning line appended (case len=" + StringUtil.GetLength(asCase) + ") -- with-CASE desc -- REV-178c Leg 3")
-    Return sHead + " -- " + asCase + " Those nearby see and react to what they've just witnessed."
+    ; [S434] the generic closer ("Those nearby see and react to what they've
+    ; just witnessed.") is retired: the cue ends on the reasoning line.
+    Debug.Trace("[SNAnimGS] with-CASE cue composed without closer -- S434")
+    Return sHead + " -- " + asCase
 EndFunction
 
 ; ============================================================================
@@ -2770,6 +2797,37 @@ String Function _GSPoseDescriptor(String sPoseId)
         Return "stood with their arms crossed and their temper worn plain toward"
     ElseIf sPoseId == "GS639"
         Return "waited in a small, shy huddle of themselves beside"
+    ; --- [S434] explicit + situational (the rows the grid lacked) ---
+    ElseIf sPoseId == "GS53"
+        Return "made a frank, unmistakable gesture for sex at"
+    ElseIf sPoseId == "GS54"
+        Return "rolled their hips in a slow riding motion, making it plain they wanted to ride"
+    ElseIf sPoseId == "GS167"
+        Return "mimed working a hand and mouth along an invisible length, offering both to"
+    ElseIf sPoseId == "GS168"
+        Return "mimed taking something deep into their mouth, a lewd offer aimed at"
+    ElseIf sPoseId == "GS290"
+        Return "climbed up onto the furniture and lounged across it before"
+    ElseIf sPoseId == "GS291"
+        Return "sat up on the furniture with their legs dangling, at ease in front of"
+    ElseIf sPoseId == "GS292"
+        Return "stretched out along the furniture, propped on an elbow, facing"
+    ElseIf sPoseId == "GS293"
+        Return "perched on the edge of the furniture, in no hurry to get down, beside"
+    ElseIf sPoseId == "GS294"
+        Return "lay back across the furniture, arms loose above their head, before"
+    ElseIf sPoseId == "GS298"
+        Return "knelt up on the furniture, hands resting on their thighs, facing"
+    ElseIf sPoseId == "GS299"
+        Return "settled on all fours along the furniture, back arched, before"
+    ElseIf sPoseId == "GS348"
+        Return "braced against the wall and ran one leg straight up it in a full split stretch before"
+    ElseIf sPoseId == "GS349"
+        Return "pressed a bent knee to the wall and leaned into the stretch beside"
+    ElseIf sPoseId == "GS677"
+        Return "slid their back down the wall into a deep squat and held it, legs burning, before"
+    ElseIf sPoseId == "GS704"
+        Return "crouched in the shallows and rinsed themselves off with handfuls of water in front of"
     EndIf
     Return ""
 EndFunction
@@ -2821,7 +2879,7 @@ String Function _GSPoseDescriptorSolo(String sPoseId)
     ElseIf sPoseId == "GS84"
         Return "cupped their own chest and carried the tease like an offering, free for the taking"
     ElseIf sPoseId == "GS189"
-        Return "gathered and tied their hair with slow, deliberate provocation - a show before the show"
+        Return "gathered and tied up their hair with slow, deliberate provocation, in no hurry to finish"
     ElseIf sPoseId == "GS198"
         Return "held a slow sway, eyes forward, letting the sight of them settle over the room"
     ; --- selftouch ---
@@ -2863,7 +2921,7 @@ String Function _GSPoseDescriptorSolo(String sPoseId)
     ElseIf sPoseId == "GS88"
         Return "dropped hands to knees and presented themselves plainly, offering without words"
     ElseIf sPoseId == "GS99"
-        Return "bent low with a slow, brazen wiggle, putting on the whole show"
+        Return "bent low with a slow, brazen wiggle, holding nothing back"
     ElseIf sPoseId == "GS118"
         Return "bent over with their eyes fixed forward, giving the view freely"
     ElseIf sPoseId == "GS130"
@@ -3068,7 +3126,7 @@ String Function _GSPoseDescriptorSolo(String sPoseId)
     ElseIf sPoseId == "GS51"
         Return "danced in their cuffs like a prisoner performing for whoever held the leash, making the best of it"
     ElseIf sPoseId == "GS700"
-        Return "knelt bound with their hands laced behind their head, holding the pose they were left in"
+        Return "knelt bound with their hands laced behind their head, staying exactly where they were put"
     ElseIf sPoseId == "GS705"
         Return "raised their hands high in open surrender, giving it up"
     ElseIf sPoseId == "GS707"
@@ -3107,6 +3165,37 @@ String Function _GSPoseDescriptorSolo(String sPoseId)
         Return "stood with their arms crossed and their temper worn plain"
     ElseIf sPoseId == "GS639"
         Return "waited in a small, shy huddle of themselves"
+    ; --- [S434] explicit + situational (the rows the grid lacked) ---
+    ElseIf sPoseId == "GS53"
+        Return "made a frank, unmistakable gesture for sex, the meaning plain to anyone looking"
+    ElseIf sPoseId == "GS54"
+        Return "rolled their hips in a slow riding motion, miming exactly how they would ride someone"
+    ElseIf sPoseId == "GS167"
+        Return "mimed working a hand and mouth along an invisible length, an open offer of either"
+    ElseIf sPoseId == "GS168"
+        Return "mimed taking something deep into their mouth, a lewd and unmistakable offer"
+    ElseIf sPoseId == "GS290"
+        Return "climbed up onto the furniture and lounged across it"
+    ElseIf sPoseId == "GS291"
+        Return "sat up on the furniture with their legs dangling, making themselves at home"
+    ElseIf sPoseId == "GS292"
+        Return "stretched out along the furniture, propped on an elbow"
+    ElseIf sPoseId == "GS293"
+        Return "perched on the edge of the furniture, in no hurry to get down"
+    ElseIf sPoseId == "GS294"
+        Return "lay back across the furniture, arms loose above their head"
+    ElseIf sPoseId == "GS298"
+        Return "knelt up on the furniture, hands resting on their thighs"
+    ElseIf sPoseId == "GS299"
+        Return "settled on all fours along the furniture, back arched"
+    ElseIf sPoseId == "GS348"
+        Return "braced against the wall and ran one leg straight up it in a full split stretch"
+    ElseIf sPoseId == "GS349"
+        Return "pressed a bent knee to the wall and leaned into the stretch"
+    ElseIf sPoseId == "GS677"
+        Return "slid their back down the wall into a deep squat and held it, legs burning"
+    ElseIf sPoseId == "GS704"
+        Return "crouched in the shallows and rinsed themselves off with handfuls of water"
     EndIf
     Return ""
 EndFunction
@@ -3304,6 +3393,7 @@ Bool Function _PoseVibe(Actor ak, String vibe, String label, String sForceEvent 
     StorageUtil.SetIntValue(ak,    "GSAnim.LockAI",  lockAI as Int)
     StorageUtil.FormListAdd(None,  "GSAnim.Posing", ak, False)
     StorageUtil.SetStringValue(ak,  "GSAnim.Vibe",   label)   ; Phase 4 rider: named-pose stop wording
+    StorageUtil.SetStringValue(ak,  "GSAnim.Cat",    vibe)    ; [S434] stop-wording category
     StorageUtil.SetFloatValue(None, "GSAnim.LastPoseFire", Utility.GetCurrentRealTime())  ; observability only since REV-137f (silence-floor reader retired)
     ; REV-159 5.3: the per-route pose-narration gate (DEFAULT ON -- the cue fires
     ; exactly as before unless the user turns a route's toggle off on the GS
@@ -3436,6 +3526,7 @@ Function _PoseDirect(Actor ak, String ev, String desc, String cat)
     StorageUtil.SetIntValue(ak,    "GSAnim.LockAI",  0)
     StorageUtil.FormListAdd(None,  "GSAnim.Posing", ak, False)
     StorageUtil.SetStringValue(ak,  "GSAnim.Vibe",   sWhat)   ; [REV-180 A2] the verb-phrase pick label (stop-frame feed; was the raw grid desc fragment)
+    StorageUtil.SetStringValue(ak,  "GSAnim.Cat",    cat)     ; [S434] stop-wording category
     StorageUtil.SetFloatValue(None, "GSAnim.LastPoseFire", Utility.GetCurrentRealTime())  ; observability only since REV-137f (silence-floor reader retired)
     RegisterForSingleUpdate(3.0)
     ; [REV-180 C1 spec 3.5, user-ruled] the player-initiated lane routes
@@ -3506,6 +3597,7 @@ Bool Function _StopActorPose(Actor ak, String asReason = "other")
     _PacifyGS(ak, False)
     StorageUtil.SetStringValue(ak, "GSAnim.Pose", "")
     StorageUtil.SetStringValue(ak, "GSAnim.Vibe", "")   ; Phase 4 rider: consumed by whichever stop path ran
+    StorageUtil.SetStringValue(ak, "GSAnim.Cat", "")    ; [S434]
     Return True
 EndFunction
 
@@ -3975,9 +4067,11 @@ Int Function _gsArousalInt(Actor ak)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         Return OSLArousedNative.GetArousalNoSideEffects(ak) as Int
     EndIf
-    slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-    If kNG
-        Return kNG.GetActorArousal(ak)
+    If Quest.GetQuest("sla_Framework")    ; S420
+        Int iSL = SNBaka_ArousalBridge.SLArousal(ak)
+        If iSL > 0
+            Return iSL
+        EndIf
     EndIf
     Return 0
 EndFunction
@@ -4774,14 +4868,13 @@ String Function _MusePackContext(Actor ak, Int anPool, Actor akAudience = None, 
             sArous = "low (arousal " + (fArous as Int) + ")"
         EndIf
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            Int iArous = kNG.GetActorArousal(ak)
+        If Quest.GetQuest("sla_Framework")    ; S420
+            Int iArous = SNBaka_ArousalBridge.SLArousal(ak)
             If iArous >= 75
                 sArous = "high (arousal " + iArous + ")"
             ElseIf iArous > 25
                 sArous = "stirring (arousal " + iArous + ")"
-            Else
+            ElseIf iArous >= 0
                 sArous = "low (arousal " + iArous + ")"
             EndIf
         EndIf
@@ -5141,7 +5234,7 @@ String Function _MuseFireLabel(String sPose)
     ElseIf sPose == "PoseDance"
         Return "breaks into a dance - light on the feet, playful, carefree, or triumphant"
     ElseIf sPose == "PoseDanceSexy"
-        Return "dances slow and dirty - a sultry, enticing performance"
+        Return "dances slow and dirty - sultry, hips rolling, enticing"
     ElseIf sPose == "PoseHandOnChin"
         Return "turns a thought over, chin in hand"
     ElseIf sPose == "PoseHandOnFace"
@@ -6015,11 +6108,35 @@ EndFunction
 ; label is now a PRESENT-TENSE verb phrase (_MuseFireLabel / the _PoseDirect
 ; pick label), so the stop composes from it directly: "<Actor> no longer
 ; <label>." — grammatical for every row of the one table by construction.
-String Function _StopWording(String sVibe)
-    If sVibe != ""
-        Return " no longer " + sVibe + "."
+String Function _StopWording(String sCat)
+    ; [S434] per-category stop lines keyed on GSAnim.Cat (the grid category /
+    ; vibe id stored at fire time). The old "no longer <label>." frame echoed
+    ; the long fire label and fell back to "no longer holds the pose."
+    Debug.Trace("[SNAnimGS] stop wording for cat '" + sCat + "' -- S434")
+    If sCat == "seduce"
+        Return " lets the seduction drop."
+    ElseIf sCat == "selftouch"
+        Return " takes their hands off themselves."
+    ElseIf sCat == "present"
+        Return " straightens back up."
+    ElseIf sCat == "dance" || sCat == "dance_sexy"
+        Return " stops dancing."
+    ElseIf sCat == "explicit"
+        Return " drops the suggestion."
+    ElseIf sCat == "ground_sexy" || sCat == "ground_idle"
+        Return " gets back up off the ground."
+    ElseIf sCat == "workout"
+        Return " stops exercising and catches their breath."
+    ElseIf sCat == "stretch"
+        Return " eases out of the stretch."
+    ElseIf sCat == "submission"
+        Return " comes up out of their surrender."
+    ElseIf sCat == "plead"
+        Return " stops begging."
+    ElseIf sCat == "idle"
+        Return " moves on."
     EndIf
-    Return " no longer holds the pose."
+    Return " stops what they were doing."
 EndFunction
 
 ; LLM ends the pose. Behavior note: the stop itself stays unconditional (as before Phase 4 —
@@ -6030,7 +6147,7 @@ Function StopPosing_Execute(Actor akInitiator)
         Return
     EndIf
     Bool bWas = StorageUtil.FormListHas(None, "GSAnim.Posing", akInitiator)
-    String sVibe = StorageUtil.GetStringValue(akInitiator, "GSAnim.Vibe", "")
+    String sVibe = StorageUtil.GetStringValue(akInitiator, "GSAnim.Cat", "")   ; [S434] category, not label
     ; REV-169 leg 5: a DEFERRED stop (R-2(a) 10s hold) must not register the
     ; "relaxes out of" event either -- the actor is still posing. The stop-event
     ; wording now fires only on a real stop.
@@ -6060,7 +6177,7 @@ Function CommandStopPose_Execute(Actor akInitiator, Actor akTarget)
         Return
     EndIf
     Bool bWas = StorageUtil.FormListHas(None, "GSAnim.Posing", akTarget)
-    String sVibe = StorageUtil.GetStringValue(akTarget, "GSAnim.Vibe", "")
+    String sVibe = StorageUtil.GetStringValue(akTarget, "GSAnim.Cat", "")   ; [S434] category, not label
     ; REV-169 leg 5: same R-2(a) defer gating as StopPosing_Execute.
     Bool bStopped = _StopActorPose(akTarget, "llm-command")
     ; [REV-174f Leg 3] conversation-LLM directed stop = route-2 (emergent) class

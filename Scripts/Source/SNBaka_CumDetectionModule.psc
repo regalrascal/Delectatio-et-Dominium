@@ -836,20 +836,7 @@ EndFunction
 ; akTarget if a Cum keyword effect is present, "" otherwise. Priority V > A > O
 ; mirrors sslActorLibrary.ApplyCumFX's own dispatch priority.
 String Function _SLKeywordLocation(Actor akTarget) Global
-    SexLabFramework sl = SkyrimNet_BakaSL._SL()
-    If !sl || !sl.Config || !akTarget
-        Return ""
-    EndIf
-    If sl.Config.CumVaginalKeyword && akTarget.HasMagicEffectWithKeyword(sl.Config.CumVaginalKeyword)
-        Return "vagina"
-    EndIf
-    If sl.Config.CumAnalKeyword && akTarget.HasMagicEffectWithKeyword(sl.Config.CumAnalKeyword)
-        Return "rectum"
-    EndIf
-    If sl.Config.CumOralKeyword && akTarget.HasMagicEffectWithKeyword(sl.Config.CumOralKeyword)
-        Return "mouth"
-    EndIf
-    Return ""
+    Return SkyrimNet_BakaSL.CumKeywordLocation(akTarget)    ; S420: SexLab's types live in the bridge
 EndFunction
 
 ; ---- REV-122: CUM APPLIANCE AUTHORITY (visual drive + maintenance) ----
@@ -876,8 +863,7 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
     ; ---- OCum lane: OCum-source scenes (and any OCum re-drive) ----
     If asSource == "ocum"
         If Installed()
-            OCumMaleScript male = _OCumMale()
-            If male
+            If _OCumMale()
                 ; OCumMaleScript.psc L303-345 (GPL -- cited, not copied): the
                 ; generic entry; Area is a String argument dispatched to
                 ; per-area overlay application (CumOntoArea L523-536).
@@ -891,7 +877,7 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
                     ocumArea = asLocation
                 EndIf
                 _MarkOCumDrive(akTarget, ocumArea)    ; S365 R2
-                male.ApplyCum(akTarget, akTarget, ocumArea, 1, 1.0, "", 0)
+                SNBaka_OCumBridge.ApplyCum(akTarget, ocumArea)
                 _DrawMissingOCum(akTarget, ocumArea)    ; S413
                 Return
             EndIf
@@ -901,8 +887,7 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
     EndIf
     ; ---- SLACS lane: SL/P+ scenes (the SL overlay appliance) ----
     If SkyrimNet_BakaSL.Installed()
-        SexLabFramework sl = SkyrimNet_BakaSL._SL()
-        If sl && sl.ActorLib
+        If SkyrimNet_BakaSL.HasActorLib()
             ; sslActorLibrary PPLUS L805/L834: AddCum(Actor, Vaginal, Oral,
             ; Anal) -- bool flags per area, spells persist-until-dispelled.
             ; REV-133c: throat resolves to the ORAL decal (the SLACS
@@ -921,12 +906,9 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
                 ; wearer (stack case), drop them first -- SLACS becomes the sole
                 ; visual authority for SL scenes (REV-133c matrix).
                 If Installed() && _ExtraSource() != 1    ; S365 G4: OCum extras share the body with SexLab's decal
-                    OCumScript main = _OCumMain()
-                    If main
-                        main.CleanCumTexturesFromActor(akTarget)
-                    EndIf
+                    SNBaka_OCumBridge.Clean(akTarget)
                 EndIf
-                sl.ActorLib.AddCum(akTarget, flagVag, flagOral, flagAnal)
+                SkyrimNet_BakaSL.AddCum(akTarget, flagVag, flagOral, flagAnal)
             ElseIf (asLocation == "chest" || asLocation == "hands" || asLocation == "feet") && _SLACSPresent()
                 ; S365 leg 2: SLACS draws breast / hand / foot overlays.
                 _SLACSAddCum(akTarget, False, False, False, asLocation == "chest", asLocation == "hands", asLocation == "feet")
@@ -939,14 +921,13 @@ Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Glo
     EndIf
     ; ---- SL absent: OCum fallback appliance (documented degradation) ----
     If Installed()
-        OCumMaleScript male = _OCumMale()
-        If male
+        If _OCumMale()
             String ocumArea = _OCumArea(asLocation)    ; S365 R9
             If ocumArea == ""
                 ocumArea = asLocation
             EndIf
             _MarkOCumDrive(akTarget, ocumArea)    ; S365 R2
-            male.ApplyCum(akTarget, akTarget, ocumArea, 1, 1.0, "", 0)
+            SNBaka_OCumBridge.ApplyCum(akTarget, ocumArea)
             _DrawMissingOCum(akTarget, ocumArea)    ; S413
         EndIf
     EndIf
@@ -983,23 +964,14 @@ Function _ClearCumVisual(Actor akTarget) Global
     StorageUtil.StringListClear(akTarget, "DeD_Cum_STApplied")
     StorageUtil.UnsetIntValue(akTarget, "DeD_Cum_OCumDrawn")
     If Installed()
-        OCumScript main = _OCumMain()
-        If main
-            main.CleanCumTexturesFromActor(akTarget)    ; OCumScript.psc (cited)
-        EndIf
+        SNBaka_OCumBridge.Clean(akTarget)
     EndIf
-    If SkyrimNet_BakaSL.Installed()
-        SexLabFramework sl = SkyrimNet_BakaSL._SL()
-        If sl && sl.ActorLib
-            sl.ActorLib.ClearCum(akTarget)
-        EndIf
-    EndIf
+    SkyrimNet_BakaSL.ClearCum(akTarget)    ; no-op without SexLab
 EndFunction
 
-; Runtime quest resolvers -- QUST EDIDs byte-confirmed in OCum.esp; no
-; hardcoded formIDs (Quest.GetQuest is the EDID path).
-OCumScript Function _OCumMain() Global
-    Return Quest.GetQuest("OCumQuest") as OCumScript
+; OCum's main quest script answers (S420: OCum's types live in SNBaka_OCumBridge).
+Bool Function _OCumMain() Global
+    Return Installed() && SNBaka_OCumBridge.MainReady()
 EndFunction
 
 ; REV-133c Task 2.3, leg 2: BATH-COMPLETION CLEAR (SLACS-2's DnB_CleanActorDirt,
@@ -1013,8 +985,8 @@ Function HandleBathClean(SkyrimNet_BakaIntegration akHost, Form akBathing) Globa
     HandleBathWash(akHost, akBathing, "Dirt and Blood")
 EndFunction
 
-OCumMaleScript Function _OCumMale() Global
-    Return Quest.GetQuest("OCumMaleQuest") as OCumMaleScript
+Bool Function _OCumMale() Global
+    Return Installed() && SNBaka_OCumBridge.MaleReady()
 EndFunction
 
 ; Ambient timer handler: sdb_cum_ambient_due, the standard 4-slot ModEvent shape -- numArg 1 = failsafe
@@ -1737,17 +1709,7 @@ Function _HoldOCumDecal(Actor a) Global
     If DeDService.GetStateString(a, "cum.last_source", "") != "ocum" && StorageUtil.GetIntValue(a, "DeD_Cum_OCumDrawn", 0) != 1    ; S365 R7
         Return
     EndIf
-    Spell sp = None
-    OCumMaleScript male = _OCumMale()
-    If male
-        sp = male.OCumSpell
-    EndIf
-    If !sp
-        OCumScript main = _OCumMain()
-        If main
-            sp = main.OCumSpell
-        EndIf
-    EndIf
+    Spell sp = SNBaka_OCumBridge.CumSpell()
     If !sp
         Return
     EndIf
@@ -1766,12 +1728,10 @@ Function _DrawMissingOCum(Actor a, String asArea) Global
     If !a || (area != "vagina" && area != "rectum")
         Return
     EndIf
-    OCumScript main = _OCumMain()
-    OCumMaleScript male = _OCumMale()
-    If !main || !male || main.enableVagAnOverlays
+    If !_OCumMain() || !_OCumMale() || SNBaka_OCumBridge.DrawsVagAnal()
         Return    ; OCum drew it itself
     EndIf
-    If main.disableCumDecal || StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) != 1
+    If SNBaka_OCumBridge.DecalsDisabled() || StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) != 1
         Debug.Trace("[SNBaka] cum decal: none for " + a.GetDisplayName() + " at " + area + " -- OCum is set not to draw it and DeD does not override (S413)")
         Return
     EndIf
@@ -1780,7 +1740,7 @@ Function _DrawMissingOCum(Actor a, String asArea) Global
         tex = "Anal" + Utility.RandomInt(1, 4)
     EndIf
     StorageUtil.SetIntValue(a, "DeD_Cum_OCumDrawn", 1)
-    Int slot = male.CumOntoArea(a, tex, "Body")
+    Int slot = SNBaka_OCumBridge.DrawBody(a, tex)
     Debug.Trace("[SNBaka] cum decal: drew " + tex + " on " + a.GetDisplayName() + " (body overlay " + slot + ", -1 = no free one), OCum is set not to (S413)")
     _HoldOCumDecal(a)
 EndFunction
@@ -1855,8 +1815,7 @@ Bool Function _HasSchlong(Actor a) Global
         EndIf
     EndIf
     If SkyrimNet_BakaSL.Installed() && SkyrimNet_BakaSL._PplusDetected() == 1
-        SexLabFramework sl = SkyrimNet_BakaSL._SL()
-        If sl && sl.GetGender(a) == 0
+        If SkyrimNet_BakaSL.Gender(a) == 0
             Return True
         EndIf
     EndIf
@@ -1947,10 +1906,9 @@ EndFunction
 Function _ApplyExtraDecal(Actor akTarget, String asLocation) Global
     Int src = _ExtraSource()
     If src == 1
-        OCumMaleScript male = _OCumMale()
-        If male
+        If _OCumMale()
             _MarkOCumDrive(akTarget, asLocation)    ; our drive, not a climax (R2)
-            male.ApplyCum(akTarget, akTarget, asLocation, 1, 1.0, "", 0)
+            SNBaka_OCumBridge.ApplyCum(akTarget, asLocation)
             Debug.Trace("[SNBaka] cum extra decal: " + asLocation + " on " + akTarget.GetDisplayName() + " via OCum (S365 G4)")
             Return
         EndIf

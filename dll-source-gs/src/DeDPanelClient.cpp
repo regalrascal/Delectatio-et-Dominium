@@ -3,7 +3,10 @@
 #include <SKSE/SKSE.h>
 #include "DeDPanelClient.h"
 #include "DeDUI_API.h"   // DeDService UI host contract (dll-source-ded/include)
+#include <algorithm>
 #include <atomic>
+#include <functional>
+#include <string_view>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -64,15 +67,24 @@ static void SendNamedModEvent(const char* name, const std::string& strArg) {
     source->SendEvent(&ev);
 }
 
+static constexpr const char* kRingView = "ring";   // S438: the pose ring
+static void EnsureRingSink();                      // S438, defined with the ring below
+
 // Game thread (DeDService delivers picks via Magelight PostGameTask).
-static void OnUIPick(const char*, const char*, const char*, const char* payload, void*) {
+static void OnUIPick(const char*, const char* view, const char*, const char* payload, void*) {
     t_inUICallback = true;
-    DeDPanelClient::OnJSChoice(payload ? payload : "");
+    if (view && std::string_view(view) == kRingView) DeDPanelClient::OnRingPick(payload ? payload : "");
+    else DeDPanelClient::OnJSChoice(payload ? payload : "");
     t_inUICallback = false;
 }
 
 // Game thread. The player left the grid without a pick (Escape / toggle key / refusal / load failure).
-static void OnUIClosed(const char*, const char*, DeDUI::CloseReason reason, void*) {
+static void OnUIClosed(const char*, const char* view, DeDUI::CloseReason reason, void*) {
+    if (view && std::string_view(view) == kRingView) {
+        SKSE::log::info("[SNAnimGS][RING] ring closed by the host (reason {}) - no pose (S438).", static_cast<int>(reason));
+        DeDPanelClient::OnRingClosed();
+        return;
+    }
     SKSE::log::info("[SNAnimGS][UI] grid closed without a pick (reason {}) - cancel.", static_cast<int>(reason));
     t_inUICallback = true;
     DeDPanelClient::CancelMenu();
@@ -283,6 +295,8 @@ static bool PanelReady() noexcept {
 // panel can route to GS (rail, last place, GS-only installs) before that ever happens, so set it on every load.
 void DeDPanelClient::PanelInit() noexcept {
     if (!PanelReady()) SKSE::log::warn("[SNAnimGS][PANEL] game loaded: the combined panel is not available - GS handler not set.");
+    EnsureRingSink();     // S438
+    ReadRingConfig();     // S438: the Pose ring key + the gender policy of this save
 }
 
 void DeDPanelClient::RequestAPI() noexcept {
@@ -363,4 +377,219 @@ void DeDPanelClient::StopPoseFromMovement() noexcept {
     if (!s_watchMovement.exchange(false)) return;   // fire once
     SKSE::log::info("[SNAnimGS] player moved -> stopping pose");
     SKSE::GetTaskInterface()->AddTask([]() { SendNamedModEvent(kStopModEvent, ""); });
+}
+
+// ============================================================================
+// S438: THE POSE RING. The Pose ring key opens view "ring" on step 1 (who: the crosshair actor first, You, then
+// the people nearby, at most 8); the key again (or a click) confirms the slice under the cursor: who -> what kind
+// -> which one. The page holds the steps; the DLL sends everything at open and gets one pick back, which goes to
+// the controller's RingPick(target, "GS<n>|desc|category") - the grid's own pick path from there on.
+// ============================================================================
+static constexpr const char*  kRingConfigEvent = "SNAnimGS_RingConfig";
+static constexpr float        kRingRadius      = 2048.0f;   // about 30 m, the panel's picker range
+static constexpr std::size_t  kRingMax         = 8;         // slices on step 1, You included
+static std::atomic<std::int32_t> s_ringKey{ -1 };
+static std::atomic<std::int32_t> s_genderPolicy{ 0 };
+static std::atomic<bool>         s_ringOpen{ false };
+static std::vector<RE::FormID>   s_ringIds;                 // per step-1 slice; 0 = the player
+
+class IntCall final : public RE::BSScript::IStackCallbackFunctor {
+public:
+    explicit IntCall(std::int32_t a_def, std::function<void(std::int32_t)> a_fn) : def(a_def), fn(std::move(a_fn)) {}
+    void operator()(RE::BSScript::Variable a_result) override { fn(a_result.IsInt() ? a_result.GetSInt() : def); }
+    void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
+private:
+    std::int32_t def;
+    std::function<void(std::int32_t)> fn;
+};
+
+static void ReadStorageInt(const char* key, std::int32_t def, std::function<void(std::int32_t)> fn) {
+    auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+    if (!vm) return;
+    auto* args = RE::MakeFunctionArguments(static_cast<RE::TESForm*>(nullptr), RE::BSFixedString(key), static_cast<std::int32_t>(def));
+    RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb(new IntCall(def, std::move(fn)));
+    vm->DispatchStaticCall(RE::BSFixedString("StorageUtil"), RE::BSFixedString("GetIntValue"), args, cb);
+    delete args;
+}
+
+void DeDPanelClient::ReadRingConfig() noexcept {
+    ReadStorageInt("DeD.Key.PoseRing", -1, [](std::int32_t v) {
+        const auto was = s_ringKey.exchange(v);
+        SKSE::log::info("[SNAnimGS][RING] Pose ring key = {} (was {}) (S438).", v, was);
+    });
+    ReadStorageInt("GSAnim.GenderPolicy", 0, [](std::int32_t v) {
+        s_genderPolicy = (v < 0 || v > 2) ? 0 : v;
+        SKSE::log::info("[SNAnimGS][RING] gender policy = {} (S438).", s_genderPolicy.load());
+    });
+}
+
+// The MCM sends SNAnimGS_RingConfig when the key or the gender policy changes.
+struct RingConfigSink final : RE::BSTEventSink<SKSE::ModCallbackEvent> {
+    RE::BSEventNotifyControl ProcessEvent(const SKSE::ModCallbackEvent* a_event, RE::BSTEventSource<SKSE::ModCallbackEvent>*) override {
+        if (a_event && a_event->eventName == kRingConfigEvent) {
+            SKSE::GetTaskInterface()->AddTask([]() { DeDPanelClient::ReadRingConfig(); });
+        }
+        return RE::BSEventNotifyControl::kContinue;
+    }
+};
+static RingConfigSink s_ringSink;
+static std::atomic<bool> s_ringSinkSet{ false };
+
+static void EnsureRingSink() {
+    if (s_ringSinkSet.exchange(true)) return;
+    if (auto* src = SKSE::GetModCallbackEventSource()) src->AddEventSink(&s_ringSink);
+}
+
+// The same gate as the controller's _GenderAdmits / _VibeMaleOK (category id == vibe name): the categories this
+// actor may NOT be posed in. The player is never gender-gated (the player path has no gate).
+static bool MaleOK(const std::string& cat) {
+    return cat == "stretch" || cat == "workout" || cat == "dance" || cat == "ground_idle" || cat == "plead";
+}
+static nlohmann::json DenyFor(RE::Actor* a) {
+    auto out = nlohmann::json::array();
+    if (!a) return out;
+    const auto pol = s_genderPolicy.load();
+    if (pol == 2) return out;
+    auto* base = a->GetActorBase();
+    const int sex = base ? static_cast<int>(base->GetSex()) : -1;
+    if (sex == 1) return out;   // female
+    for (const auto& c : s_cats) {
+        if (!(pol == 1 && sex == 0 && MaleOK(c.id))) out.push_back(c.id);
+    }
+    return out;
+}
+
+static bool RingCandidate(RE::Actor* a) {
+    return a && !a->IsPlayerRef() && !a->IsDisabled() && !a->IsDeleted() && a->Is3DLoaded() && !a->IsDead()
+        && !a->IsChild() && !a->IsInCombat() && a->HasKeywordString("ActorTypeNPC");
+}
+
+static bool OpenRing() {
+    auto* ui = RE::UI::GetSingleton();
+    if (!ui || ui->GameIsPaused() || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) || ui->IsMenuOpen(RE::Console::MENU_NAME)
+        || s_open.load() || s_showing) {
+        SKSE::log::info("[SNAnimGS][RING] key pressed - not now (a menu is open) (S438).");
+        return false;
+    }
+    if (!EnsureUI()) {
+        SKSE::log::warn("[SNAnimGS][RING] key pressed - UI unavailable (S438).");
+        return false;
+    }
+    LoadPoses();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || s_cats.empty()) return false;
+
+    // Step 1: the crosshair actor first (the top slice), then You, then the nearest others.
+    std::vector<RE::Actor*> who;
+    auto* aimed = CrosshairActor();
+    if (!RingCandidate(aimed)) aimed = nullptr;
+    if (aimed) who.push_back(aimed);
+    who.push_back(nullptr);   // You
+    std::vector<std::pair<float, RE::Actor*>> nearby;
+    if (auto* pl = RE::ProcessLists::GetSingleton()) {
+        const auto origin = player->GetPosition();
+        for (auto& h : pl->highActorHandles) {
+            auto  ptr = h.get();
+            auto* a   = ptr.get();
+            if (!RingCandidate(a) || a == aimed) continue;
+            const float d = a->GetPosition().GetDistance(origin);
+            if (d <= kRingRadius) nearby.emplace_back(d, a);
+        }
+    }
+    std::sort(nearby.begin(), nearby.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    for (const auto& [d, a] : nearby) { if (who.size() >= kRingMax) break; who.push_back(a); }
+
+    using nlohmann::json;
+    json targets = json::array(), cats = json::array();
+    std::vector<RE::FormID> ids;
+    for (auto* a : who) {
+        ids.push_back(a ? a->GetFormID() : 0);
+        if (a) targets.push_back({ { "label", a->GetDisplayFullName() }, { "deny", DenyFor(a) } });
+        else   targets.push_back({ { "label", "You" }, { "you", true }, { "deny", json::array() } });
+    }
+    for (const auto& c : s_cats) {
+        json poses = json::array();
+        for (const auto& p : c.poses) {
+            const auto e = p.value("e", std::string{});
+            const auto d = p.value("d", std::string{});
+            if (e.empty()) continue;
+            poses.push_back({ { "label", d.empty() ? e : d }, { "pick", e + (d.empty() ? "" : "|" + d) + "|" + c.id } });
+        }
+        cats.push_back({ { "id", c.id }, { "label", c.name }, { "poses", poses } });
+    }
+    const auto script = "window.gsring_open(" + utf8safe::Dump(json{ { "targets", targets }, { "cats", cats } }) + ")";
+    s_ringIds  = ids;
+    s_ringOpen = true;
+    if (!s_ui->OpenView(kModuleId, kRingView, script.c_str(), DeDUI::kOpenFocus | DeDUI::kOpenPause)) {
+        s_ringOpen = false;
+        SKSE::log::warn("[SNAnimGS][RING] OpenView {}.{} failed (descriptor older than S438, or the cursor is held) (S438).", kModuleId, kRingView);
+        return false;
+    }
+    SKSE::log::info("[SNAnimGS][RING] opened: {} on step 1 (aimed: {}), policy {} (S438).",
+        who.size(), aimed ? aimed->GetDisplayFullName() : "none", s_genderPolicy.load());
+    return true;
+}
+
+bool DeDPanelClient::HandleRingKey(std::uint32_t code) noexcept {
+    const auto key = s_ringKey.load();
+    if (key <= 0 || code != static_cast<std::uint32_t>(key)) return false;
+    if (s_ringOpen.load()) {
+        SKSE::log::info("[SNAnimGS][RING] key pressed - confirm the slice under the cursor (S438).");
+        if (!s_ui || !s_ui->InvokeView(kModuleId, kRingView, "window.gsring_press && window.gsring_press()")) {
+            SKSE::log::warn("[SNAnimGS][RING] InvokeView failed - closing the ring (S438).");
+            s_ringOpen = false;
+            if (s_ui) s_ui->CloseView(kModuleId, kRingView);
+        }
+        return true;
+    }
+    return OpenRing();
+}
+
+bool DeDPanelClient::IsRingOpen() noexcept { return s_ringOpen.load(); }
+
+void DeDPanelClient::OnRingClosed() noexcept { s_ringOpen = false; }
+
+// Ask the controller to play the pick on the chosen target (None = the player).
+static void DispatchRingPick(RE::Actor* tgt, const std::string& pose) {
+    auto* vm      = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+    auto* handler = RE::TESDataHandler::GetSingleton();
+    auto* quest   = handler ? handler->LookupForm<RE::TESQuest>(0x000D61, "SkyrimNet_AnimationsGS.esp") : nullptr;
+    if (!vm || !quest) { SKSE::log::error("[SNAnimGS][RING] pick: VM or controller quest unavailable (S438)."); return; }
+    auto* policy = vm->GetObjectHandlePolicy();
+    const RE::VMHandle handle = policy->GetHandleForObject(RE::FormType::Quest, quest);
+    if (handle == policy->EmptyHandle()) { SKSE::log::error("[SNAnimGS][RING] pick: VM handle invalid (S438)."); return; }
+    auto* args = RE::MakeFunctionArguments(static_cast<RE::Actor*>(tgt), RE::BSFixedString(pose.c_str()));
+    RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+    vm->DispatchMethodCall(handle, RE::BSFixedString("SkyrimNet_AnimationsGS"), RE::BSFixedString("RingPick"), args, cb);
+    delete args;
+}
+
+// Game thread (DeDService pick handler).
+void DeDPanelClient::OnRingPick(const std::string& pick) noexcept {
+    const bool wasOpen = s_ringOpen.exchange(false);
+    if (s_ui) s_ui->CloseView(kModuleId, kRingView);
+    if (!wasOpen) {
+        SKSE::log::info("[SNAnimGS][RING] late pick '{}' ignored (S438).", pick);
+        return;
+    }
+    const auto bar = pick.find('|');
+    if (bar == std::string::npos || bar == 0 || pick[0] < '0' || pick[0] > '9') {
+        SKSE::log::info("[SNAnimGS][RING] pick '{}' - cancelled, no pose (S438).", pick);
+        return;
+    }
+    const auto i = static_cast<std::size_t>(std::atoi(pick.substr(0, bar).c_str()));
+    if (i >= s_ringIds.size()) {
+        SKSE::log::warn("[SNAnimGS][RING] pick '{}' - no such slice (S438).", pick);
+        return;
+    }
+    const auto id   = s_ringIds[i];
+    auto*      tgt  = id ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+    const auto pose = pick.substr(bar + 1);
+    if (id && !tgt) {
+        SKSE::log::warn("[SNAnimGS][RING] pick '{}' - the actor is gone (S438).", pick);
+        return;
+    }
+    s_watchMovement = (id == 0);   // the player's own pose ends when they move
+    SKSE::log::info("[SNAnimGS][RING] pick '{}' -> {} (S438).", pose, tgt ? tgt->GetDisplayFullName() : "the player");
+    DispatchRingPick(tgt, pose);
 }

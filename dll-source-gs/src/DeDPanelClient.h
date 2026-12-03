@@ -32,4 +32,17 @@ namespace DeDPanelClient {
     // are designed to hold in place. Cleared once stopped or when the grid reopens.
     bool IsWatchingMovement() noexcept;
     void StopPoseFromMovement() noexcept;
+
+    // ---- S438: the pose ring (view "ring") ----
+    // The Pose ring key (DeD MCM "Keys", StorageUtil DeD.Key.PoseRing; DX scan code, mouse = 256 + button) and the
+    // gender policy (GSAnim.GenderPolicy) are read from Papyrus at every game load and again when the MCM sends the
+    // "SNAnimGS_RingConfig" mod event. The input sink asks HandleRingKey for every button press.
+    void ReadRingConfig() noexcept;
+    // True = the press was the Pose ring key and was used (the sink consumes it).
+    bool HandleRingKey(std::uint32_t code) noexcept;
+    bool IsRingOpen() noexcept;
+    // Page pick (window.gsring_chose): "<target index>|GS<n>|desc|category" or "-1".
+    void OnRingPick(const std::string& pick) noexcept;
+    // The ring left UI mode without a pick (host close).
+    void OnRingClosed() noexcept;
 }
