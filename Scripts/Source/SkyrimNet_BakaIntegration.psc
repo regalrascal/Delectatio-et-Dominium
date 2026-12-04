@@ -570,15 +570,13 @@ Function Setup()
         SkyrimNetApi.UnregisterAction("EnslaveFollower")
     EndIf
     _Log("[SNBaka] Setup: SexLab installed=" + SkyrimNet_BakaSL.Installed())
+    Debug.Trace("[SNBaka] Setup: main script alive; bridges SexLab=" + SkyrimNet_BakaSL.Installed() + " SL-Aroused=" + (Quest.GetQuest("sla_Framework") != None) + " OCum=" + SNBaka_CumDetectionModule.Installed() + " FHU=" + SNBaka_FHUInflationModule.Installed() + " (S420)")
     ; Spank system
     SpankTatFadeRate = SpankHealFactor as Float
     If SpankTatFadeRate < 0.1
         SpankTatFadeRate = 0.1
     EndIf
-    If _lastSpankFadeTime <= 0.0
-        _lastSpankFadeTime = Utility.GetCurrentGameTime()
-    EndIf
-    RegisterForSingleUpdateGameTime(SpankTatFadeRate)
+    RegisterForSingleUpdateGameTime(0.5)    ; S417: was SpankTatFadeRate, so each load put the first pass 2 hours off
     If fSpankCooldownSex <= 0.0 || fSpankCooldownSex > 5.0
         fSpankCooldownSex = 1.0
     EndIf
@@ -1458,9 +1456,8 @@ Int Function _DaemonArousalTier(Actor ak)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         arousal = OSLArousedNative.GetArousalNoSideEffects(ak) as Int
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            arousal = kNG.GetActorArousal(ak)
+        If Quest.GetQuest("sla_Framework")    ; S420: untyped check, the type lives in the bridge
+            arousal = SNBaka_ArousalBridge.SLArousal(ak)
         EndIf
     EndIf
     If arousal < 0
@@ -1924,9 +1921,8 @@ Int Function _DaemonArousalRawOf(Actor akC)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         Return OSLArousedNative.GetArousalNoSideEffects(akC) as Int
     EndIf
-    slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-    If kNG
-        Return kNG.GetActorArousal(akC)
+    If Quest.GetQuest("sla_Framework")    ; S420
+        Return SNBaka_ArousalBridge.SLArousal(akC)
     EndIf
     Return -1
 EndFunction
@@ -2493,9 +2489,8 @@ Int Function _DaemonArousalRaw(Actor ak)
     If SKSE.GetPluginVersion("OSLAroused") > 0
         arousal = OSLArousedNative.GetArousalNoSideEffects(ak) as Int
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            arousal = kNG.GetActorArousal(ak)
+        If Quest.GetQuest("sla_Framework")    ; S420: untyped check, the type lives in the bridge
+            arousal = SNBaka_ArousalBridge.SLArousal(ak)
         EndIf
     EndIf
     Return arousal
@@ -2666,7 +2661,14 @@ String Function _StrReplace(String asIn, String asFind, String asWith)
     String s = asIn
     Int iPos = StringUtil.Find(s, asFind)
     While iPos != -1
-        s = StringUtil.Substring(s, 0, iPos) + asWith + StringUtil.Substring(s, iPos + StringUtil.GetLength(asFind))
+        ; S407: Substring(s, 0, 0) is the WHOLE string (length 0 = to the end), so no head part at position 0.
+        String sHead = ""
+        If iPos > 0
+            sHead = StringUtil.Substring(s, 0, iPos)
+        Else
+            Debug.Trace("[SNBaka] _StrReplace: match at position 0 (S407)")
+        EndIf
+        s = sHead + asWith + StringUtil.Substring(s, iPos + StringUtil.GetLength(asFind))
         iPos = StringUtil.Find(s, asFind, iPos + StringUtil.GetLength(asWith))
     EndWhile
     Return s
@@ -3026,7 +3028,7 @@ EndFunction
 ; [REV-178c Leg 3] THE REASONING LINE (Baka mirror of the GS _GSComposeDesc
 ; rider): the two-stage consideration answer's CASE sentence composes into
 ; the fire-time cue desc. Desc shape becomes "<S> <phrase> <T> -- <CASE
-; sentence> Those nearby see and react to what they've just witnessed."
+; sentence>" (S434c: the trailing "Those nearby see and react..." closer retired)
 ; (the user's line of record rides verbatim after the CASE; composed shape
 ; is engine-facing text derived from model output + the user's sentence --
 ; register DRAFT at the pen). Narrative path ONLY: the neutral Action lane,
@@ -3083,7 +3085,10 @@ String Function _DaemonComposeDesc(String asMode, Actor akInitiator, Actor akTar
         sHead = StringUtil.Substring(sHead, 0, StringUtil.GetLength(sHead) - 1)
     EndIf
     _Log("[SNBaka] reasoning line appended (case len=" + StringUtil.GetLength(asCase) + ") -- with-CASE desc -- REV-178c Leg 3")
-    Return sHead + " -- " + asCase + " Those nearby see and react to what they've just witnessed."
+    ; [S434c] the generic closer ("Those nearby see and react to what they've
+    ; just witnessed.") is retired, as on the GS side: the cue ends on the reasoning line.
+    Debug.Trace("[SNBaka] with-CASE cue composed without closer -- S434c")
+    Return sHead + " -- " + asCase
 EndFunction
 
 ; ============================================================================
@@ -5891,8 +5896,9 @@ Function _ApplySexTears(Actor akVictim)
         heat = SpankTatIntensity
         StorageUtil.SetIntValue(akVictim, "SkyrimNetSDB.TearHeat", heat)
     EndIf
+    StorageUtil.SetFloatValue(akVictim, "DeD.Spank.TearT", Utility.GetCurrentGameTime())    ; S417
     UpdateFaceMarks(akVictim, heat)
-    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akVictim, True)
+    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akVictim, False)
     _Log("[SNBaka] _ApplySexTears: SlaveTats tear overlay (heat=" + heat + ") on " + akVictim.GetDisplayName())
     ; NOTE: facial expressions during sex are left to SexLab's own per-stage expression system —
     ; we don't fight it.  Only the tear OVERLAY (above) is ours during sex.
@@ -7385,6 +7391,20 @@ EndFunction
 ; Callers pass a position + intensity selector; we build the OR tag filter (above). OStim ignores
 ; tags and picks its own scene.
 Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor, String position, String intensity, Int aiBackend = -1)
+    Int chi = 0   ; S432: the last gate, for every lane - every actor, not only the first two, is checked (REV-146a)
+    While chi < akActors.Length
+        If _ChildBoundaryRefused(akActors[chi], None, "StartSexScene")
+            Return -1
+        EndIf
+        chi += 1
+    EndWhile
+    Int bi = 0   ; S431: the last gate, for every lane - no scene with Estrus brood in it
+    While bi < akActors.Length
+        If _BroodRefused(akActors[bi], "StartSexScene")
+            Return -1
+        EndIf
+        bi += 1
+    EndWhile
     Int backend = _ResolveSexBackend(aiBackend)
     Int tid = -1
     ; S349 (DeD Downed D-A53): an aggressive scene on a downed / too-hurt-to-fight enemy (never the player or a
@@ -12497,6 +12517,34 @@ EndFunction
 ;   1 = Investigate    2 = Inspect (play the anim through, no QTE, then re-down + reset timer)
 ;   3 = Stand Back     (exit the window: stagger -> stand up -> regain control)
 ;  <0 = cancel (victim stays downed; window keeps running)
+; S436 (docs/specs/ded-dom-handoff-spec.md v0.2, A): why a downed person can't be handed to Diary of Mine ("" = they can).
+; DOM is looked up by file and form id only - no DOM type here. DeDDowned.dll checks again before it lets go.
+String Function _DOMRefusal(Actor akVictim)
+    If !akVictim || akVictim == PlayerRef || akVictim.IsDead()
+        Return "dead or the player"
+    EndIf
+    If akVictim.IsPlayerTeammate() || akVictim.IsEssential() || akVictim.GetActorBase().IsProtected()
+        Return "a follower, essential or protected"
+    EndIf
+    If akVictim.IsChild() || !akVictim.HasKeyword(Game.GetForm(0x00013794) as Keyword)
+        Return "a child or not a person"
+    EndIf
+    Int[] ids = new Int[4]
+    ids[0] = 0x1598FF   ; DOMBeingCaptured
+    ids[1] = 0x58FC50   ; DOMActorFaction
+    ids[2] = 0x56C505   ; DOMPlayerSlaveFaction
+    ids[3] = 0x8FBDBA   ; DOMActorExcludedFaction
+    Int i = 0
+    While i < 4
+        Faction f = Game.GetFormFromFile(ids[i], "DiaryOfMine.esm") as Faction
+        If f && akVictim.IsInFaction(f)
+            Return "already DOM's or excluded in DOM"
+        EndIf
+        i += 1
+    EndWhile
+    Return ""
+EndFunction
+
 Function _DispatchDownedAction(Int choice, Actor akCaster, Actor akVictim)
     _Log("[SNBaka] _DispatchDownedAction: choice=" + choice + " caster=" + akCaster + " victim=" + akVictim)
     If !akCaster || !akVictim
@@ -12657,6 +12705,27 @@ Function _DispatchDownedAction(Int choice, Actor akCaster, Actor akVictim)
         Return
     ElseIf choice == 7
         Untie_Execute(akCaster, akVictim)
+        Return
+    ElseIf choice == 14
+        ; S436: "Enslave [DOM]" - the player's pick only. DeD Defeat (DeDDowned.dll) lets go and hands them to Diary of Mine;
+        ; Baka's own ground state goes as for Execute. Nothing of DOM's is stored or followed up here.
+        If akCaster != PlayerRef || !_DDActive()
+            Debug.Trace("[SNBaka][DOWNED] Enslave [DOM] refused: not the player's pick or DeD Defeat inactive -- S436")
+            Return
+        EndIf
+        String why = _DOMRefusal(akVictim)
+        If why == "" && (IsInSexAnimation(akCaster) || IsInSexAnimation(akVictim))
+            why = "a scene is running"
+        EndIf
+        If why != ""
+            Debug.Trace("[SNBaka][DOWNED] Enslave [DOM] refused for " + akVictim.GetDisplayName() + ": " + why + " -- S436")
+            Debug.Notification(akVictim.GetDisplayName() + " can't be taken.")   ; draft (register 131)
+            Return
+        EndIf
+        StorageUtil.SetIntValue(akVictim, "SNBaka.OnGround", 0)
+        StorageUtil.SetIntValue(akVictim, "SNBaka.Locked", 0)
+        akVictim.SendModEvent("DeD_DOMEnslave", "player", 0.0)
+        Debug.Trace("[SNBaka][DOWNED] Enslave [DOM]: " + akVictim.GetDisplayName() + " handed to DeD Defeat for Diary of Mine -- S436")
         Return
     ElseIf choice == 8
         ; REV-74 rider 1 — "Apply Tattoo" button on the downed menu. Unconditional affordance
@@ -13089,10 +13158,33 @@ String Function _CreatureNoAnimKey(Actor akCreature)
     Return ""
 EndFunction
 
+; S431 (user: "Fix it now"): Estrus Unified's brood (hatchlings, the young, pets) is never a creature for Baka's
+; scenes, at any age, wild or following. Its stages are named "Baby Chaurus" etc., so the race / name match above took
+; them in, and a pet on the passive stance is no teammate. Estrus marks its brood in StorageUtil; the base name catches
+; a hatchling Estrus has not marked yet. Grown chaurus followers get their own lane with DeD Brood (ded-brood-spec 6.2).
+; No Estrus type is named here (S420). The trace is always on (hard rule 8).
+Bool Function _BroodRefused(Actor ak, String asSite)
+    If !ak || ak == PlayerRef
+        Return False
+    EndIf
+    Bool brood = StorageUtil.GetIntValue(ak, "ECU.offspring.registered", 0) == 1 || StorageUtil.GetIntValue(ak, "ECU.companion.registered", 0) == 1
+    If !brood
+        ActorBase ab = ak.GetLeveledActorBase()
+        brood = ab && StringUtil.Find(ab.GetName(), "Hatchling") >= 0
+    EndIf
+    If brood
+        Debug.Trace("[SNBaka] brood REFUSED [" + asSite + "]: " + ak.GetDisplayName() + " is Estrus brood or a hatchling - no creature scene -- S431")
+    EndIf
+    Return brood
+EndFunction
+
 ; Unified struggle eligibility key: the real anim key when one exists; the NoAnim
 ; placeholder when the creature is scene-only AND animless struggle is allowed for
 ; this victim (NPC victims only, enforced by every caller via abAllowNoAnim).
 String Function _CreatureStruggleKey(Actor akCreature, Bool abAllowNoAnim)
+    If _BroodRefused(akCreature, "CreatureStruggleKey")   ; S431
+        Return ""
+    EndIf
     String k = _CreatureAnimKey(akCreature)
     If k == "" && abAllowNoAnim
         Return _CreatureNoAnimKey(akCreature)
@@ -13175,7 +13267,9 @@ Actor[] Function _FindGroupCompanions(Actor akAnchor, Actor akVictim)
             If a && a != akAnchor && a != akVictim && a != slots[0] && !a.IsDead() && _CreatureAnimKey(a) == animKey
                 ; !_HasLiveCombatTarget: same rule the ANCHOR gets ("don't pull it out of a real
                 ; fight"); a target that's downed/dead doesn't count as a real fight anymore.
-                If IsActorLocked(a)
+                If _BroodRefused(a, "FindGroupCompanions")   ; S431
+                    ; traced there
+                ElseIf IsActorLocked(a)
                     _Log("[SNBaka] _FindGroupCompanions: skipping " + a.GetDisplayName() + " — locked (mid-interaction)")
                 ElseIf _IsDownedAny(a)
                     _Log("[SNBaka] _FindGroupCompanions: skipping " + a.GetDisplayName() + " — downed")
@@ -13236,6 +13330,9 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim)
     EndIf
     ; REV-146a Task 2: child boundary - creature lane.
     If _ChildBoundaryRefused(akCreature, akVictim, "DoCreatureEscalation")
+        Return
+    EndIf
+    If _BroodRefused(akVictim, "DoCreatureEscalation victim")   ; S431: nor is brood ever the target
         Return
     EndIf
     ; REV-144 4.2: central player-target policy consulted ALONGSIDE the creature-specific
@@ -14566,6 +14663,7 @@ Function _RegisterModEvents()
         ; S365 leg 3 (FHU OStim parity): entry capture at thread start, FHU's oral overflow at thread end.
         RegisterForModEvent("ostim_thread_start", "OnOStimThreadStartFHU")
         RegisterForModEvent("ostim_thread_end", "OnOStimThreadEndFHU")
+        RegisterForModEvent("SNBaka_FHUCueLater", "OnFHUCueLater")   ; S408: the fill cue after OStimNet's climax line
     EndIf
     _Log("[SNBaka] _RegisterModEvents: REV-65 detection triggers armed (OCum x2 [5-arg + 6-arg npc_scene], SL HookStageEnd [2-arg], FHU start [0-arg]) + REV-117 cum-v2 (P+ ApplyCumFX [3-arg], ambient due [4-slot]) + REV-149 FHU entry-capture (AnimationStart/End [2-arg]) + REV-155 OStim climax (ostim_actor_orgasm [4-slot, presence-gated])")
     ; REV-116 instrumentation (report-only; PROJECT_STATE 125 open item): the
@@ -14703,8 +14801,14 @@ Function _RegisterDecorators()
     Int rc = SkyrimNetApi.RegisterDecorator("get_baka_state",              "SkyrimNet_BakaIntegration", "GetBakaState")
     Debug.Trace("[SNBaka] decorator register: get_baka_state rc=" + rc)
     ; S374 (DeD Downed spec 27): a DeD party defeat's roster - the downed-action group is hidden from its actors
-    rc = SkyrimNetApi.RegisterDecorator("get_ded_encounter_role",      "SkyrimNet_BakaIntegration", "GetDeDEncounterRole")
-    Debug.Trace("[SNBaka] decorator register: get_ded_encounter_role rc=" + rc + " -- S374")
+    ; S409: DeDService.dll registers it at data load (before any game, no esp needed, no empty first answer); this stays
+    ; only for a SkyrimNet too old for that. Registering it here as well could put the slower Papyrus one in its place.
+    If DeDService.IsRoleDecoratorNative()
+        Debug.Trace("[SNBaka] decorator get_ded_encounter_role: registered by DeDService.dll -- S409")
+    Else
+        rc = SkyrimNetApi.RegisterDecorator("get_ded_encounter_role",      "SkyrimNet_BakaIntegration", "GetDeDEncounterRole")
+        Debug.Trace("[SNBaka] decorator register: get_ded_encounter_role rc=" + rc + " -- S374")
+    EndIf
     rc = SkyrimNetApi.RegisterDecorator("get_ded_encounter_member",    "SkyrimNet_BakaIntegration", "GetDeDEncounterMember")
     Debug.Trace("[SNBaka] decorator register: get_ded_encounter_member rc=" + rc + " -- S374")
     rc = SkyrimNetApi.RegisterDecorator("is_in_baka_animation",        "SkyrimNet_BakaIntegration", "IsInBakaAnimation")
@@ -14768,35 +14872,7 @@ Event OnUpdateGameTime()
         _FHUStartPoll()
     EndIf
     _STAmbientStart()   ; REV-159 (dogfood 2.2): the decoupled ST ambient cadence re-asserts from the heartbeat too (self-heal posture)
-    Float currentTime = Utility.GetCurrentGameTime()
-    If _lastSpankFadeTime <= 0.0
-        _lastSpankFadeTime = currentTime
-    EndIf
-    ; Only do the (slow) spank-tattoo fade pass when SpankTatFadeRate hours have actually elapsed. The
-    ; registration above runs on the faster heartbeat below, so listeners self-heal within ~seconds of a
-    ; load instead of waiting a full fade interval (GetCurrentGameTime is in DAYS; rate is in HOURS).
-    If (currentTime - _lastSpankFadeTime) >= (SpankTatFadeRate / 24.0)
-        _lastSpankFadeTime = currentTime
-        Int fi = 0
-        Int fcount = StorageUtil.FormListCount(Self, "SkyrimNetSDB.SpankedActors")
-        While fi < fcount
-            Actor fa = StorageUtil.FormListGet(Self, "SkyrimNetSDB.SpankedActors", fi) as Actor
-            If fa
-                FadeActorTats(fa)
-                Int remainHeat = StorageUtil.GetIntValue(fa, "SkyrimNetSDB.SpankHeat", 0)
-                Int remainTear = StorageUtil.GetIntValue(fa, "SkyrimNetSDB.TearHeat",  0)
-                If remainHeat <= 0 && remainTear <= 0
-                    StorageUtil.FormListRemoveAt(Self, "SkyrimNetSDB.SpankedActors", fi)
-                    fcount -= 1
-                Else
-                    fi += 1
-                EndIf
-            Else
-                StorageUtil.FormListRemoveAt(Self, "SkyrimNetSDB.SpankedActors", fi)
-                fcount -= 1
-            EndIf
-        EndWhile
-    EndIf
+    _SpankFadePass()    ; S417: every heartbeat; each actor has their own clock
     ; Heartbeat slowed 5x (audit finding: this was one of two perpetual self-renewing update chains,
     ; re-running 6 RegisterForModEvent calls every ~18s real-time forever). OnPlayerLoadGame/Setup
     ; cover the normal re-registration cases; this is only the belt-and-suspenders fallback.
@@ -14811,7 +14887,7 @@ Function ApplyFadeSettings()
         SpankTatFadeRate = 0.1
     EndIf
     UnregisterForUpdateGameTime()
-    RegisterForSingleUpdateGameTime(SpankTatFadeRate)
+    RegisterForSingleUpdateGameTime(0.5)    ; S417
 EndFunction
 
 ; ---- Main spank dispatch ----
@@ -15075,47 +15151,223 @@ Function ApplyBreastReaction(Actor akTarget)
 EndFunction
 
 ; ---- Tattoo system ----
+; S417: spank marks fade per actor on in-game time. Kinds: "Ass", "Breast", "Old" (a mark the retired SlaveTats hook left).
+; Keys (actor, "DeD.Spank.<kind>."): H hours left at T, T game time (days), P hours at full strength, S / N / C the
+; tattoo shown (section, name, color), A the strength shown (-1 = adding it failed, the next pass tries again).
+; SkyrimNetSDB.SpankHeat stays the number others read (the bio decorator and others).
+Float Function _SpankHoursPer()
+    Int per = SpankTatIntensity
+    If per < 1
+        per = 1
+    EndIf
+    Return (SpankHealFactor as Float) / per
+EndFunction
+
+Float Function _SpankHoursLeft(Actor a, String asKind)
+    Float h = StorageUtil.GetFloatValue(a, "DeD.Spank." + asKind + ".H", 0.0)
+    Float gone = (Utility.GetCurrentGameTime() - StorageUtil.GetFloatValue(a, "DeD.Spank." + asKind + ".T", 0.0)) * 24.0
+    If gone > 0.0
+        h -= gone
+    EndIf
+    If h < 0.0
+        h = 0.0
+    EndIf
+    Return h
+EndFunction
+
+Function _SpankSetHours(Actor a, String asKind, Float afHours)
+    StorageUtil.SetFloatValue(a, "DeD.Spank." + asKind + ".H", afHours)
+    StorageUtil.SetFloatValue(a, "DeD.Spank." + asKind + ".T", Utility.GetCurrentGameTime())
+EndFunction
+
+; One more spank: its share of a stage up to four stages, then an eighth of a stage each, up to six stages of time.
+Float Function _SpankAddHours(Actor a, String asKind)
+    Float per = _SpankHoursPer()
+    Float full = SpankHealFactor * 4.0
+    Float h = _SpankHoursLeft(a, asKind)
+    Float room = full - h
+    If room >= per
+        h += per
+    ElseIf room > 0.0
+        h = full + (1.0 - room / per) * SpankHealFactor * 0.125
+    Else
+        h += SpankHealFactor * 0.125
+    EndIf
+    If h > full * 1.5
+        h = full * 1.5
+    EndIf
+    _SpankSetHours(a, asKind, h)
+    Return h
+EndFunction
+
+Int Function _SpankHeatFromHours(Float afHours)
+    If afHours <= 0.0
+        Return 0
+    EndIf
+    Int heat = Math.Ceiling(afHours / _SpankHoursPer() - 0.05)
+    If heat > SpankTatIntensity * 4
+        heat = SpankTatIntensity * 4
+    EndIf
+    Return heat
+EndFunction
+
+Function _SpankForget(Actor a, String asKind)
+    String k = "DeD.Spank." + asKind + "."
+    StorageUtil.UnsetFloatValue(a, k + "H")
+    StorageUtil.UnsetFloatValue(a, k + "T")
+    StorageUtil.UnsetFloatValue(a, k + "P")
+    StorageUtil.UnsetFloatValue(a, k + "A")
+    StorageUtil.UnsetStringValue(a, k + "S")
+    StorageUtil.UnsetStringValue(a, k + "N")
+    StorageUtil.UnsetIntValue(a, k + "C")
+EndFunction
+
+; Shows the mark at a strength: SlaveTats has no "change alpha", so the mark comes off and goes on again in one sync.
+; abFresh False = a fade pass: a mark that is no longer worn was taken off by someone else and is not brought back.
+Function _SpankShow(Actor a, String asKind, String asSection, String asName, Int aiColor, Float afAlpha, Bool abFresh)
+    String k = "DeD.Spank." + asKind + "."
+    String oldName = StorageUtil.GetStringValue(a, k + "N", "")
+    String oldSec = StorageUtil.GetStringValue(a, k + "S", "")
+    Float oldA = StorageUtil.GetFloatValue(a, k + "A", 0.0)
+    If oldName == asName && oldSec == asSection && oldA >= 0.0 && Math.abs(oldA - afAlpha) < 0.02
+        Return
+    EndIf
+    If oldName != "" && (oldName != asName || oldSec != asSection)
+        SlaveTats.simple_remove_tattoo(a, oldSec, oldName, False, True)
+    EndIf
+    Bool worn = SlaveTats.simple_remove_tattoo(a, asSection, asName, False, True)
+    If !worn && !abFresh && oldA >= 0.0
+        Debug.Trace("[SNBaka] spank fade: " + asName + " is no longer on " + a.GetDisplayName() + ", dropped (S417)")
+        _SpankForget(a, asKind)
+        Return
+    EndIf
+    If asKind != "Old" && StorageUtil.GetStringValue(a, "DeD.Spank.Old.N", "") == asName && StorageUtil.GetStringValue(a, "DeD.Spank.Old.S", "") == asSection
+        _SpankForget(a, "Old")    ; the same tattoo: this kind owns it now
+    EndIf
+    Bool ok = SlaveTats.simple_add_tattoo(a, asSection, asName, aiColor, True, True, afAlpha)
+    StorageUtil.SetStringValue(a, k + "S", asSection)
+    StorageUtil.SetStringValue(a, k + "N", asName)
+    StorageUtil.SetIntValue(a, k + "C", aiColor)
+    If ok
+        StorageUtil.SetFloatValue(a, k + "A", afAlpha)
+    Else
+        StorageUtil.SetFloatValue(a, k + "A", -1.0)
+    EndIf
+    Debug.Trace("[SNBaka] spank mark: " + asName + " on " + a.GetDisplayName() + " at " + ((afAlpha * 100.0) as Int) + "%, " + _SpankHoursLeft(a, asKind) + " h left, shown=" + ok + " (S417)")
+EndFunction
+
+; Takes a mark off for good. The invisible re-add blanks the overlay on SlaveTats builds that leave the texture behind;
+; it is removed again, because a tattoo left on at 0% blocks the next one of the same name.
+Function _SpankTakeOff(Actor a, String asSection, String asName)
+    If SlaveTats.simple_remove_tattoo(a, asSection, asName, True, True)
+        SlaveTats.simple_add_tattoo(a, asSection, asName, 0, True, True, 0.0)
+        SlaveTats.simple_remove_tattoo(a, asSection, asName, True, True)
+    EndIf
+EndFunction
+
+; Marks made before S417 move over to the new keys.
+Function _SpankMigrate(Actor a)
+    Int stage = StorageUtil.GetIntValue(a, "SkyrimNetSDB.AssTatStage", 0)
+    Int heat = StorageUtil.GetIntValue(a, "SkyrimNetSDB.SpankHeat", 0)
+    If stage > 0 || (heat > 0 && !StorageUtil.HasFloatValue(a, "DeD.Spank.Ass.T"))
+        Float h = heat * _SpankHoursPer()
+        _SpankSetHours(a, "Ass", h)
+        If stage > 0
+            If h <= 0.0
+                h = SpankHealFactor as Float
+                _SpankSetHours(a, "Ass", h)
+            EndIf
+            StorageUtil.SetFloatValue(a, "DeD.Spank.Ass.P", h)
+            StorageUtil.SetFloatValue(a, "DeD.Spank.Ass.A", 1.0)
+            StorageUtil.SetStringValue(a, "DeD.Spank.Ass.S", "SkyrimNet Spank")
+            StorageUtil.SetStringValue(a, "DeD.Spank.Ass.N", GetAssTatNameForStage(stage))
+        EndIf
+        StorageUtil.UnsetIntValue(a, "SkyrimNetSDB.AssTatStage")
+        Debug.Trace("[SNBaka] spank fade: " + a.GetDisplayName() + " moved to the new clock, stage " + stage + ", " + h + " h (S417)")
+    EndIf
+    If StorageUtil.GetIntValue(a, "SkyrimNetSDB.HasBreastTat", 0) > 0
+        Float b = SpankHealFactor * 2.0
+        _SpankSetHours(a, "Breast", b)
+        StorageUtil.SetFloatValue(a, "DeD.Spank.Breast.P", b)
+        StorageUtil.SetFloatValue(a, "DeD.Spank.Breast.A", 1.0)
+        StorageUtil.SetStringValue(a, "DeD.Spank.Breast.S", "SkyrimNet Spank")
+        StorageUtil.SetStringValue(a, "DeD.Spank.Breast.N", "spank_breasts")
+        StorageUtil.UnsetIntValue(a, "SkyrimNetSDB.HasBreastTat")
+    EndIf
+EndFunction
+
+; The SlaveTats module's retired spank hook (D-T2) left marks nothing ever removed (its applied list, mode "spank").
+; They join the fade at full time. Tattoos applied any other way are not touched.
+Function _SpankAdoptOld(Actor a)
+    If !a || StorageUtil.StringListCount(a, "SNBaka.ST.Applied") <= 0 || _SexOf(a) != 1
+        Return
+    EndIf
+    Int i = StorageUtil.StringListCount(a, "SNBaka.ST.Applied")
+    While i > 0
+        i -= 1
+        String[] p = StringUtil.Split(StorageUtil.StringListGet(a, "SNBaka.ST.Applied", i), "|")
+        If p.Length >= 4 && p[3] == "spank"
+            If p[0] == StorageUtil.GetStringValue(a, "DeD.Spank.Ass.S", "") && p[1] == StorageUtil.GetStringValue(a, "DeD.Spank.Ass.N", "")
+                StorageUtil.StringListRemoveAt(a, "SNBaka.ST.Applied", i)
+            ElseIf StorageUtil.GetStringValue(a, "DeD.Spank.Old.N", "") == ""
+                Float full = SpankHealFactor * 4.0
+                _SpankSetHours(a, "Old", full)
+                StorageUtil.SetFloatValue(a, "DeD.Spank.Old.P", full)
+                StorageUtil.SetFloatValue(a, "DeD.Spank.Old.A", 1.0)
+                StorageUtil.SetStringValue(a, "DeD.Spank.Old.S", p[0])
+                StorageUtil.SetStringValue(a, "DeD.Spank.Old.N", p[1])
+                StorageUtil.SetIntValue(a, "DeD.Spank.Old.C", p[2] as Int)
+                StorageUtil.StringListRemoveAt(a, "SNBaka.ST.Applied", i)
+                StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", a, False)
+                Debug.Trace("[SNBaka] spank fade: old hook mark '" + p[1] + "' (" + p[0] + ") on " + a.GetDisplayName() + " now fades over " + full + " h (S417)")
+            EndIf
+        EndIf
+    EndWhile
+EndFunction
+
 Function ApplySpankMark(Actor akTarget)
     If !akTarget || _SexOf(akTarget) != 1
         Return
     EndIf
-    Int maxHeat = SpankTatIntensity * 4
-    Int heat    = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.SpankHeat", 0) + 1
-    If heat > maxHeat
-        heat = maxHeat
-    EndIf
+    _SpankMigrate(akTarget)
+    _SpankAdoptOld(akTarget)
+    Float h = _SpankAddHours(akTarget, "Ass")
+    Int heat = _SpankHeatFromHours(h)
     StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.SpankHeat", heat)
-    Int oldStage = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.AssTatStage", 0)
-    Int newStage = GetHeatStage(heat, SpankTatIntensity)
-    If newStage != oldStage
-        If oldStage > 0
-            SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", GetAssTatNameForStage(oldStage), True, False)
-        EndIf
-        SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", GetAssTatNameForStage(newStage), 0, True, True, 1.0)
-        StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.AssTatStage", newStage)
+    Int stage = GetHeatStage(heat, SpankTatIntensity)
+    String worn = StorageUtil.GetStringValue(akTarget, "DeD.Spank.Ass.N", "")
+    If stage > 0
+        StorageUtil.SetFloatValue(akTarget, "DeD.Spank.Ass.P", h)
+        _SpankShow(akTarget, "Ass", "SkyrimNet Spank", GetAssTatNameForStage(stage), 0, 1.0, True)
+    ElseIf worn != ""
+        _SpankShow(akTarget, "Ass", "SkyrimNet Spank", worn, 0, _SpankAlpha(akTarget, "Ass", h), True)
     EndIf
-    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akTarget, True)
-    ; Tattoo T1 (D-T2): spank marks are Baka's own (the heat marks above); the tattoo module's
-    ; spank slot set is retired.
-    Debug.Trace("[SNBaka.ST] hook retired (D-T2): spank marks are Baka's own, no tattoo-module spank set")
+    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akTarget, False)
+    Debug.Trace("[SNBaka] spank: " + akTarget.GetDisplayName() + " heat " + heat + ", stage " + stage + ", " + h + " h to fade (S417)")
+EndFunction
+
+Float Function _SpankAlpha(Actor a, String asKind, Float afHours)
+    Float peak = StorageUtil.GetFloatValue(a, "DeD.Spank." + asKind + ".P", 0.0)
+    If peak <= 0.0 || afHours >= peak
+        Return 1.0
+    EndIf
+    Return afHours / peak
 EndFunction
 
 Function ApplyBreastMark(Actor akTarget)
-    ; [REV-184 D5 -- BREAST PAIRING AUDIT/ENFORCEMENT VERDICT] The location
-    ; pairing is ALREADY enforced by construction: breast spanks draw
-    ; "SkyrimNet Spank"/"spank_breasts" (OUR shipped set) right here, NEVER
-    ; the user's SNBaka.ST.SpankSet* pick -- so a user set lacking a breast
-    ; variant cannot break the pairing (the pick only rides alongside via
-    ; OnSpankHeat). Our set carries the breast variant (skyrimnet_spank.json:
-    ; spank_breasts entry, verified census S262/receipt this rev). No code
-    ; change needed; this stamp is the enforcement receipt.
+    ; REV-184 D5: breast spanks always draw "SkyrimNet Spank" / "spank_breasts", never a user-picked set.
     If !akTarget || _SexOf(akTarget) != 1
         Return
     EndIf
-    StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.HasBreastTat", 1)
-    SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", "spank_breasts", True, False)
-    SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", "spank_breasts", 0, True, True, 1.0)
-    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akTarget, True)
+    _SpankMigrate(akTarget)
+    Float h = _SpankAddHours(akTarget, "Breast")
+    If h < SpankHealFactor as Float    ; S417: the first slap already shows, so it lasts one stage
+        h = SpankHealFactor as Float
+        _SpankSetHours(akTarget, "Breast", h)
+    EndIf
+    StorageUtil.SetFloatValue(akTarget, "DeD.Spank.Breast.P", h)
+    _SpankShow(akTarget, "Breast", "SkyrimNet Spank", "spank_breasts", 0, 1.0, True)
+    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akTarget, False)
 EndFunction
 
 Function ApplyFaceMarks(Actor akTarget)
@@ -15128,8 +15380,9 @@ Function ApplyFaceMarks(Actor akTarget)
         tearHeat = maxTear
     EndIf
     StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.TearHeat", tearHeat)
+    StorageUtil.SetFloatValue(akTarget, "DeD.Spank.TearT", Utility.GetCurrentGameTime())    ; S417
     UpdateFaceMarks(akTarget, tearHeat)
-    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akTarget, True)
+    StorageUtil.FormListAdd(Self, "SkyrimNetSDB.SpankedActors", akTarget, False)
 EndFunction
 
 Function UpdateFaceMarks(Actor akTarget, Int tearHeat)
@@ -15148,6 +15401,7 @@ Function UpdateFaceMarks(Actor akTarget, Int tearHeat)
         SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", "tears1", 0, True, True, 1.0)
     Else
         SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", "tears1", 0, True, True, 0.0)
+        SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", "tears1", True, True)    ; S417: free the slot
     EndIf
 EndFunction
 
@@ -15167,47 +15421,95 @@ Function FadeActorTats(Actor akTarget)
     If !akTarget || _SexOf(akTarget) != 1
         Return
     EndIf
-    Int tearHeat    = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.TearHeat", 0)
-    Int newTearHeat = tearHeat - SpankTatIntensity
-    If newTearHeat < 0
-        newTearHeat = 0
-    EndIf
-    If newTearHeat != tearHeat
-        StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.TearHeat", newTearHeat)
-        UpdateFaceMarks(akTarget, newTearHeat)
-    EndIf
-    Int heat = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.SpankHeat", 0)
-    If heat <= 0
-        Int hasBreast = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.HasBreastTat", 0)
-        If hasBreast > 0 && newTearHeat <= 0
-            SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", "spank_breasts", True, False)
-            SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", "spank_breasts", 0, True, True, 0.0)
-            StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.HasBreastTat", 0)
+    _SpankMigrate(akTarget)
+    _FadeTears(akTarget)
+    _FadeSpankKind(akTarget, "Ass")
+    _FadeSpankKind(akTarget, "Breast")
+    _FadeSpankKind(akTarget, "Old")
+    StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.SpankHeat", _SpankHeatFromHours(_SpankHoursLeft(akTarget, "Ass")))
+EndFunction
+
+; S417: the skin is only touched while the actor is loaded (SlaveTats needs the body); the hours run on regardless.
+Function _FadeSpankKind(Actor a, String asKind)
+    String k = "DeD.Spank." + asKind + "."
+    Float h = _SpankHoursLeft(a, asKind)
+    String nm = StorageUtil.GetStringValue(a, k + "N", "")
+    If nm == ""
+        If h <= 0.0
+            _SpankForget(a, asKind)
         EndIf
         Return
     EndIf
-    Int newHeat  = heat - SpankTatIntensity
-    If newHeat < 0
-        newHeat = 0
+    If !a.Is3DLoaded()
+        Return
     EndIf
-    StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.SpankHeat", newHeat)
-    Int oldStage = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.AssTatStage", 0)
-    Int newStage = GetHeatStage(newHeat, SpankTatIntensity)
-    If newStage != oldStage && oldStage > 0
-        If newStage > 0
-            SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", GetAssTatNameForStage(oldStage), True, False)
-            SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", GetAssTatNameForStage(newStage), 0, True, True, 1.0)
-        Else
-            SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", GetAssTatNameForStage(oldStage), True, False)
-            SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", GetAssTatNameForStage(oldStage), 0, True, True, 0.0)
+    String sec = StorageUtil.GetStringValue(a, k + "S", "")
+    If h <= 0.0
+        _SpankTakeOff(a, sec, nm)
+        _SpankForget(a, asKind)
+        Debug.Trace("[SNBaka] spank fade: " + nm + " gone from " + a.GetDisplayName() + " (S417)")
+    Else
+        _SpankShow(a, asKind, sec, nm, StorageUtil.GetIntValue(a, k + "C", 0), _SpankAlpha(a, asKind, h), False)
+    EndIf
+EndFunction
+
+; Tears keep their pace (one step per Hours Per Stage), counted per actor from the last time they cried.
+Function _FadeTears(Actor a)
+    Int heat = StorageUtil.GetIntValue(a, "SkyrimNetSDB.TearHeat", 0)
+    If heat <= 0
+        Return
+    EndIf
+    Float now = Utility.GetCurrentGameTime()
+    Float since = StorageUtil.GetFloatValue(a, "DeD.Spank.TearT", 0.0)
+    If since <= 0.0 || since > now
+        StorageUtil.SetFloatValue(a, "DeD.Spank.TearT", now)
+        Return
+    EndIf
+    Float stepDays = SpankHealFactor / 24.0
+    Int steps = Math.Floor((now - since) / stepDays)
+    If steps <= 0 || !a.Is3DLoaded()
+        Return
+    EndIf
+    heat -= steps * SpankTatIntensity
+    If heat < 0
+        heat = 0
+    EndIf
+    StorageUtil.SetIntValue(a, "SkyrimNetSDB.TearHeat", heat)
+    StorageUtil.SetFloatValue(a, "DeD.Spank.TearT", since + steps * stepDays)
+    UpdateFaceMarks(a, heat)
+    Debug.Trace("[SNBaka] tear fade: " + a.GetDisplayName() + " down " + steps + " step(s), tear heat " + heat + " (S417)")
+EndFunction
+
+Bool Function _SpankFadeDone(Actor a)
+    If StorageUtil.GetIntValue(a, "SkyrimNetSDB.TearHeat", 0) > 0 || StorageUtil.GetIntValue(a, "SkyrimNetSDB.SpankHeat", 0) > 0
+        Return False
+    EndIf
+    Return StorageUtil.GetStringValue(a, "DeD.Spank.Ass.N", "") == "" && StorageUtil.GetStringValue(a, "DeD.Spank.Breast.N", "") == "" && StorageUtil.GetStringValue(a, "DeD.Spank.Old.N", "") == ""
+EndFunction
+
+Function _SpankFadePass()
+    ; marks of the retired hook on whoever is around
+    _SpankAdoptOld(PlayerRef)
+    Actor[] loaded = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
+    Int i = 0
+    While i < loaded.Length
+        _SpankAdoptOld(loaded[i])
+        i += 1
+    EndWhile
+    i = StorageUtil.FormListCount(Self, "SkyrimNetSDB.SpankedActors")
+    Int n = i
+    While i > 0
+        i -= 1
+        Actor a = StorageUtil.FormListGet(Self, "SkyrimNetSDB.SpankedActors", i) as Actor
+        If a
+            FadeActorTats(a)
         EndIf
-        StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.AssTatStage", newStage)
-    EndIf
-    Int hasBreast = StorageUtil.GetIntValue(akTarget, "SkyrimNetSDB.HasBreastTat", 0)
-    If hasBreast > 0 && newHeat <= 0
-        SlaveTats.simple_remove_tattoo(akTarget, "SkyrimNet Spank", "spank_breasts", True, False)
-        SlaveTats.simple_add_tattoo(akTarget, "SkyrimNet Spank", "spank_breasts", 0, True, True, 0.0)
-        StorageUtil.SetIntValue(akTarget, "SkyrimNetSDB.HasBreastTat", 0)
+        If !a || _SexOf(a) != 1 || _SpankFadeDone(a)
+            StorageUtil.FormListRemoveAt(Self, "SkyrimNetSDB.SpankedActors", i)
+        EndIf
+    EndWhile
+    If n > 0
+        Debug.Trace("[SNBaka] spank fade pass: " + n + " actor(s), " + StorageUtil.FormListCount(Self, "SkyrimNetSDB.SpankedActors") + " still marked (S417)")
     EndIf
 EndFunction
 
@@ -15274,7 +15576,7 @@ Function _GetSexSceneNPCs(Actor akCaster, Actor[] result)
             Actor[] threadActors = OThread.GetActors(threadID)
             Int slot = 0
             Int t = 0
-            While t < threadActors.Length && slot < 3
+            While t < threadActors.Length && slot < result.Length
                 Actor candidate = threadActors[t]
                 If candidate && candidate != PlayerRef && candidate != akCaster && !candidate.IsDead()
                     result[slot] = candidate
@@ -15295,7 +15597,7 @@ Function _GetSexSceneNPCs(Actor akCaster, Actor[] result)
     If slActors
         Int sSlot = 0
         Int s = 0
-        While s < slActors.Length && sSlot < 3
+        While s < slActors.Length && sSlot < result.Length
             Actor sCand = slActors[s]
             If sCand && sCand != PlayerRef && sCand != akCaster && !sCand.IsDead()
                 result[sSlot] = sCand
@@ -15329,7 +15631,7 @@ Function _GetSexSceneNPCs(Actor akCaster, Actor[] result)
     Int slot  = 0
     Int total = c.GetNumRefs(62)
     Int i     = 0
-    While i < total && slot < 3
+    While i < total && slot < result.Length
         Actor candidate = c.GetNthRef(i, 62) as Actor
         If candidate && candidate != PlayerRef && !candidate.IsDead()
             Bool inScene = False
@@ -15471,10 +15773,25 @@ Function SexSpank_ShowMenu(Actor akCaster)
             json += "\"" + sceneNPCs[2].GetDisplayName() + "\""
         EndIf
         If playerInScene
-            json += "],\"playerInScene\":true}"
+            json += "],\"playerInScene\":true"
         Else
-            json += "],\"playerInScene\":false}"
+            json += "],\"playerInScene\":false"
         EndIf
+        ; S418: the actors' ids (same order as the names) and the caster: the DLL runs _SexSpank_Execute on them
+        ; directly. The old route (SendEvent -> _pendingSex*) never reached Papyrus in a three-person scene.
+        String ids = ""
+        Int k = 0
+        While k < 3
+            If sceneNPCs[k]
+                If ids != ""
+                    ids += ","
+                EndIf
+                ids += sceneNPCs[k].GetFormID()
+            EndIf
+            k += 1
+        EndWhile
+        json += ",\"ids\":[" + ids + "],\"caster\":[" + akCaster.GetFormID() + "]}"
+        Debug.Trace("[SNBaka][SPANK] spank menu: " + npcCount + " partner(s), ids [" + ids + "] (S418)")
         SNBakaUI.ShowSexSpankMenu(json)
         _PushModeStates()   ; REV-147 Feature B: initial button state at panel open
         Return  ; result arrives via OnSNBakaMenuChoice
@@ -16056,6 +16373,43 @@ Event OnDeDCompanionSpoils(String asEventName, String asStrArg, Float afNumArg, 
     EndIf
 EndEvent
 
+; S432 "Tie up" as a victor's outcome. A companion: the existing tie (TieUp_Execute). The player: the tying itself plays
+; here; the bonds, the pose and the way out are DeDDowned.dll's, which sets DeDService's restraint "baka_tie" when it hears
+; that this is done. SNBaka.Tied lets Baka's Untie work on the player (it ends with the restraint, OnDeDRestraintChanged).
+Bool Function _DDTieUp(Actor akVictor, Actor akTarget)
+    If _ChildBoundaryRefused(akVictor, akTarget, "DeDTieUp") || _IsCreatureActor(akVictor) || akVictor.IsDead()
+        Debug.Trace("[SNBaka][DOWNED] tie refused: " + akVictor.GetDisplayName() + " on " + akTarget.GetDisplayName() + " -- S432")
+        Return False
+    EndIf
+    If akTarget != PlayerRef
+        TieUp_Execute(akVictor, akTarget)
+        Return StorageUtil.GetIntValue(akTarget, "SNBaka.Tied", 0) == 1
+    EndIf
+    ; the watchers stand 380-470 units off: walk over first, 5 s at most
+    akVictor.SheatheWeapon()
+    Int w = 0
+    If akVictor.GetDistance(akTarget) > 160.0
+        akVictor.PathToReference(akTarget, 1.0)
+        While w < 10 && akVictor.GetDistance(akTarget) > 160.0 && !akVictor.IsDead()
+            Utility.Wait(0.5)
+            w += 1
+        EndWhile
+    Else
+        Utility.Wait(0.8)
+    EndIf
+    Debug.SendAnimationEvent(akVictor, "Babo_Kneel")
+    Utility.Wait(2.0)
+    Debug.SendAnimationEvent(akVictor, "IdleForceDefaultState")
+    If akVictor.IsDead() || !DeDService.IsDowned(akTarget)
+        Debug.Trace("[SNBaka][DOWNED] tie broken off: the victor is dead or you are up -- S432")
+        Return False
+    EndIf
+    StorageUtil.SetIntValue(akTarget, "SNBaka.Tied", 1)
+    SkyrimNetApi.RegisterEvent("baka_tied", akVictor.GetDisplayName() + " binds the beaten " + akTarget.GetDisplayName() + " hand and foot.", akVictor, akTarget)
+    Debug.Trace("[SNBaka][DOWNED] tie done: " + akVictor.GetDisplayName() + " bound " + akTarget.GetDisplayName() + " -- S432")
+    Return True
+EndFunction
+
 Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form akSender)
     Actor target = akSender as Actor
     Actor v = None
@@ -16087,6 +16441,10 @@ Event OnDeDVictorAct(String asEventName, String asStrArg, Float afNumArg, Form a
         Debug.Trace("[SNBaka][DOWNED] forced makeup applied=" + ok + " -- S351")
         doneWhat = StorageUtil.GetStringValue(target, "SNBaka.ST.LastForced", "")
         If !ok
+            doneOk = "0"
+        EndIf
+    ElseIf asStrArg == "tie"    ; S432
+        If !_DDTieUp(v, target)
             doneOk = "0"
         EndIf
     ElseIf asStrArg == "sell"    ; S371 (slavery hand-offs spec 7.2)
@@ -16169,6 +16527,14 @@ EndEvent
 
 ; S363 (DeD Downed flow): the victors' aggressive scene on the downed victim (the S347 turn, now shared)
 Function _DeDEncounterScene(Actor[] akActors, Actor akTarget, String asNames)
+    Int ci = 0   ; S432
+    While ci < akActors.Length
+        If _ChildBoundaryRefused(akActors[ci], akTarget, "DeDEncounterScene")
+            Debug.Trace("[SNBaka][DOWNED] encounter scene: child boundary - no scene -- S432")
+            Return
+        EndIf
+        ci += 1
+    EndWhile
     Int tid = _StartSexScene(akActors, akTarget, akActors[1], "", "aggressive")
     Debug.Trace("[SNBaka][DOWNED] encounter turn: " + asNames + " with " + akTarget.GetDisplayName() + " -> scene " + tid + " -- S347 / S363")
     If tid >= 0
@@ -16238,8 +16604,16 @@ EndFunction
 Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames, Float afEscape = -1.0)
     Actor victor = akActors[1]
     Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + victor.GetDisplayName() + " grapples " + akTarget.GetDisplayName() + " -- S363")
-    If _ChildBoundaryRefused(victor, akTarget, "DeDEncounterStruggle") || !LockBoth(victor, akTarget)
-        Debug.Trace("[SNBaka][DOWNED] encounter struggle: refused / no lock - straight to the scene -- S363")
+    Int ci = 0   ; S432: a child boundary refusal ends the turn here - it used to share the "no lock" way to the scene
+    While ci < akActors.Length
+        If _ChildBoundaryRefused(akActors[ci], akTarget, "DeDEncounterStruggle")
+            Debug.Trace("[SNBaka][DOWNED] encounter struggle: child boundary - no struggle and no scene -- S432")
+            Return
+        EndIf
+        ci += 1
+    EndWhile
+    If !LockBoth(victor, akTarget)
+        Debug.Trace("[SNBaka][DOWNED] encounter struggle: no lock - straight to the scene -- S363")
         akTarget.SendModEvent("DeD_DownedStruggle", "direct")
         _DeDEncounterScene(akActors, akTarget, asNames)
         Return
@@ -16345,9 +16719,8 @@ String Function GetDedArousal(Actor akActor) Global
         arousal = OSLArousedNative.GetArousalNoSideEffects(akActor) as Int
         fw = "reborn"
     Else
-        slaFrameworkScr kNG = Quest.GetQuest("sla_Framework") as slaFrameworkScr
-        If kNG
-            arousal = kNG.GetActorArousal(akActor)
+        If Quest.GetQuest("sla_Framework")    ; S420
+            arousal = SNBaka_ArousalBridge.SLArousal(akActor)
             fw = "sl_aroused_ng"
         EndIf
     EndIf
@@ -16513,6 +16886,11 @@ Event OnFHUStartSignal()
     SNBaka_FHUInflationModule.HandleFHUStartSignal(Self)
 EndEvent
 
+; S408: PushString(type), PushString(text), PushForm(actor). Module-owned body.
+Event OnFHUCueLater(String asType, String asDesc, Form akForm)
+    SNBaka_FHUInflationModule.HandleFHUCueLater(Self, asType, asDesc, akForm)
+EndEvent
+
 ; S365 leg 1 (F3): sr.inflater.absorb is parameterless (sr_inflateQuest.AbsorptionQueued). Module-owned body.
 Event OnFHUAbsorbSignal()
     SNBaka_FHUInflationModule.HandleFHUAbsorbSignal(Self)
@@ -16636,7 +17014,20 @@ EndFunction
 ; Only during a sex scene the player is in: one scene partner is spanked at once (the same
 ; _SexSpank_Execute the spank menu's pick runs, cooldown included); with more than one partner
 ; the spank menu opens ("Spank who?"). Outside a scene: nothing (trace only).
+; S418: the spank key in a scene. Tap: the next partner in turn (the order restarts when the partners change).
+; Hold (0.35 s): the spank ring - move the mouse toward a name and release the key, or click a name; "You" = a
+; partner spanks you. The DeD power keeps the full "Spank who?" menu. aiKey <= 0: tap only.
+Bool _spankKeyBusy = False
+
 Function SpankKeyPressed()
+    SpankKeyDown(-1)
+EndFunction
+
+Function SpankKeyDown(Int aiKey)
+    If _spankKeyBusy
+        Debug.Trace("[SNBaka][RING] Spank key: a press is still being handled - ignored (S418)")
+        Return
+    EndIf
     If !IsInSexAnimation(PlayerRef)
         Debug.Trace("[SNBaka] Spank key: not in a sex scene - ignored")
         Return
@@ -16646,27 +17037,76 @@ Function SpankKeyPressed()
         Debug.Trace("[SNBaka] Spank key: on cooldown")
         Return
     EndIf
-    Actor[] sceneNPCs = new Actor[3]
+    Actor[] sceneNPCs = new Actor[8]
     _GetSexSceneNPCs(PlayerRef, sceneNPCs)
     Int n = 0
-    Actor only = None
-    Int i = 0
-    While i < 3
-        If sceneNPCs[i]
-            n += 1
-            only = sceneNPCs[i]
+    While n < 8 && sceneNPCs[n]
+        n += 1
+    EndWhile
+    If n == 0
+        Debug.Trace("[SNBaka] Spank key: no scene partner found")
+        Return
+    EndIf
+    _spankKeyBusy = True
+    Bool hold = False
+    If aiKey > 0
+        Utility.Wait(0.35)
+        hold = Input.IsKeyPressed(aiKey)
+    EndIf
+    Debug.Trace("[SNBaka][RING] Spank key: " + n + " partner(s), hold " + hold + " (S418)")
+    If hold
+        String ids = ""
+        Int i = 0
+        While i < n
+            If i > 0
+                ids += ","
+            EndIf
+            ids += sceneNPCs[i].GetFormID()
+            i += 1
+        EndWhile
+        If SNBakaUI.ShowSpankRing("{\"ids\":[" + ids + "],\"you\":true}")
+            ; Poll the key. If it reads up at once, the game is not seeing keys while the ring has focus: the ring
+            ; then waits for its own key-up, a click or Escape.
+            Utility.WaitMenuMode(0.1)
+            If !Input.IsKeyPressed(aiKey) && SNBakaUI.IsSpankRingOpen()
+                Debug.Trace("[SNBaka][RING] key reads up right after the ring opened - the ring handles the release (S418)")
+            Else
+                Float waited = 0.1
+                While SNBakaUI.IsSpankRingOpen() && Input.IsKeyPressed(aiKey) && waited < 10.0
+                    Utility.WaitMenuMode(0.05)
+                    waited += 0.05
+                EndWhile
+                If SNBakaUI.IsSpankRingOpen()
+                    Debug.Trace("[SNBaka][RING] key released after " + waited + " s - committing (S418)")
+                    SNBakaUI.SpankRingRelease()
+                EndIf
+            EndIf
+        Else
+            Debug.Trace("[SNBaka][RING] the ring did not open - spanking the next partner instead (S418)")
+            hold = False
         EndIf
+    EndIf
+    If !hold
+        _SpankNextPartner(sceneNPCs, n)
+    EndIf
+    _spankKeyBusy = False
+EndFunction
+
+Function _SpankNextPartner(Actor[] akNPCs, Int aiCount)
+    String sig = ""
+    Int i = 0
+    While i < aiCount
+        sig += akNPCs[i].GetFormID() + ";"
         i += 1
     EndWhile
-    If n == 1
-        Debug.Trace("[SNBaka] Spank key: spanking " + only.GetDisplayName())
-        _SexSpank_Execute(PlayerRef, only)
-    ElseIf n > 1
-        Debug.Trace("[SNBaka] Spank key: " + n + " partners - opening the spank menu")
-        SexSpank_ShowMenu(PlayerRef)
-    Else
-        Debug.Trace("[SNBaka] Spank key: no scene partner found")
+    Int idx = 0
+    If StorageUtil.GetStringValue(None, "DeD.Spank.TurnSig", "") == sig
+        idx = StorageUtil.GetIntValue(None, "DeD.Spank.TurnIdx", 0) % aiCount
     EndIf
+    StorageUtil.SetStringValue(None, "DeD.Spank.TurnSig", sig)
+    StorageUtil.SetIntValue(None, "DeD.Spank.TurnIdx", idx + 1)
+    Debug.Trace("[SNBaka][RING] Spank key tap: partner " + (idx + 1) + " of " + aiCount + ", " + akNPCs[idx].GetDisplayName() + " (S418)")
+    _SexSpank_Execute(PlayerRef, akNPCs[idx])
 EndFunction
 
 ; ==================================================================================================================

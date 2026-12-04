@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GS Poses Ring</title>
+<!-- S438: the pose ring. The Pose ring key opens it on step 1 (who), then the same key (or a click) confirms the slice
+     under the cursor and moves on: who -> what kind -> which one, and the last pick plays. The centre or Escape goes
+     back one step (closes on step 1). Pick sent: "<target index>|GS<n>|desc|category", or "-1" = cancelled. -->
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body { width: 100vw; height: 100vh; overflow: hidden; background: transparent;
+         font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, serif; }
+  #wrap { position: fixed; inset: 0; opacity: 0; pointer-events: none; transition: opacity .12s ease;
+          background: radial-gradient(circle at 50% 50%, rgba(0,0,0,.35) 0, rgba(0,0,0,0) 60%); }
+  #wrap.visible { opacity: 1; pointer-events: all; }
+  svg { position: absolute; left: 50%; top: 50%; width: 900px; height: 760px; margin: -380px 0 0 -450px; overflow: visible; }
+  .slice { fill: rgba(14,10,5,.86); stroke: rgba(139,105,20,.55); stroke-width: 1.5; cursor: pointer; transition: fill .08s ease; }
+  .slice.on { fill: rgba(92,48,30,.92); stroke: #c4a248; }
+  .slice.dim { fill: rgba(14,10,5,.45); stroke: rgba(139,105,20,.2); cursor: default; }
+  .slice.dim.on { fill: rgba(40,30,20,.6); }
+  .tick { stroke: rgba(196,162,72,.35); stroke-width: 1; }
+  .label { fill: #d6c8a8; font-size: 17px; dominant-baseline: middle; pointer-events: none; letter-spacing: .03em;
+           paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: 3px; }
+  .label.on { fill: #f0deb0; }
+  .label.dim { fill: rgba(214,200,168,.35); }
+  .num { fill: rgba(214,200,168,.75); font-size: 13px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+  .num.on { fill: #f0deb0; }
+  .hub { fill: rgba(8,6,3,.92); stroke: rgba(139,105,20,.45); stroke-width: 1.5; cursor: pointer; }
+  .hub.on { stroke: #c4a248; }
+  .hubhead { fill: rgba(214,200,168,.6); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             letter-spacing: .08em; text-transform: uppercase; }
+  .hubtext { fill: #e8d8b0; font-size: 15px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+  .hubhint { fill: rgba(214,200,168,.5); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="wrap"><svg id="ring" viewBox="-450 -380 900 760"></svg></div>
+<script>
+var R_OUT = 240, R_IN = 120, DEAD = 110, R_LABEL = 262;
+var NS = 'http://www.w3.org/2000/svg';
+// Draft texts (register entry 132): the user pens the wording in game.
+var T_YOU = 'You', T_STEP = ['Who?', 'What kind?', 'Which one?'], T_BACK = 'Back', T_CANCEL = 'Cancel',
+    T_NOTFOR = 'Not for them';
+
+var _d = { targets: [], cats: [] };
+var _stage = 0, _t = -1, _c = -1, _items = [], _hot = -1, _open = false, _sent = false;
+
+function _el(n, a) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); return e; }
+function _pt(r, ang) { return [r * Math.sin(ang), -r * Math.cos(ang)]; }   // 0 = up, clockwise
+
+function _arc(a0, a1) {
+  var o0 = _pt(R_OUT, a0), o1 = _pt(R_OUT, a1), i1 = _pt(R_IN, a1), i0 = _pt(R_IN, a0);
+  var big = (a1 - a0) > Math.PI ? 1 : 0;
+  if (_items.length === 1) {
+    return 'M 0 ' + (-R_OUT) + ' A ' + R_OUT + ' ' + R_OUT + ' 0 1 1 0 ' + R_OUT + ' A ' + R_OUT + ' ' + R_OUT + ' 0 1 1 0 ' + (-R_OUT) +
+           ' M 0 ' + (-R_IN) + ' A ' + R_IN + ' ' + R_IN + ' 0 1 0 0 ' + R_IN + ' A ' + R_IN + ' ' + R_IN + ' 0 1 0 0 ' + (-R_IN) + ' Z';
+  }
+  return 'M ' + o0[0] + ' ' + o0[1] + ' A ' + R_OUT + ' ' + R_OUT + ' 0 ' + big + ' 1 ' + o1[0] + ' ' + o1[1] +
+         ' L ' + i1[0] + ' ' + i1[1] + ' A ' + R_IN + ' ' + R_IN + ' 0 ' + big + ' 0 ' + i0[0] + ' ' + i0[1] + ' Z';
+}
+
+// The items of the current step: {label, dim}
+function _fill() {
+  _items = [];
+  if (_stage === 0) {
+    for (var i = 0; i < _d.targets.length; i++) {
+      var t = _d.targets[i], deny = t.deny || [], all = true;
+      for (var k = 0; k < _d.cats.length; k++) if (deny.indexOf(_d.cats[k].id) < 0 && (_d.cats[k].poses || []).length) { all = false; break; }
+      _items.push({ label: t.you ? T_YOU : t.label, dim: all });
+    }
+  } else if (_stage === 1) {
+    var dn = (_d.targets[_t] && _d.targets[_t].deny) || [];
+    for (var j = 0; j < _d.cats.length; j++)
+      _items.push({ label: _d.cats[j].label, dim: dn.indexOf(_d.cats[j].id) >= 0 || !(_d.cats[j].poses || []).length });
+  } else {
+    var ps = (_d.cats[_c] && _d.cats[_c].poses) || [];
+    for (var p = 0; p < ps.length; p++) _items.push({ label: ps[p].label, dim: false });
+  }
+}
+
+function _build() {
+  _fill();
+  var svg = document.getElementById('ring');
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  var n = _items.length, step = 2 * Math.PI / Math.max(n, 1);
+  var many = n > 10;   // long lists: numbers on the slices, the full label in the centre on hover
+  for (var i = 0; i < n; i++) {
+    var a0 = i * step - step / 2, a1 = a0 + step;
+    var s = _el('path', { d: _arc(a0, a1), 'class': 'slice' + (_items[i].dim ? ' dim' : ''), 'data-i': i });
+    s.setAttribute('fill-rule', 'evenodd');
+    (function (k) { s.addEventListener('click', function (e) { e.stopPropagation(); _setHot(k); _press(); }); })(i);
+    svg.appendChild(s);
+    var mid = i * step, lp = _pt(R_LABEL, mid), sn = Math.sin(mid);
+    var anchor = Math.abs(sn) < 0.15 ? 'middle' : (sn > 0 ? 'start' : 'end');
+    var t = _el('text', { x: lp[0], y: lp[1] + (Math.abs(sn) < 0.15 ? (Math.cos(mid) > 0 ? -8 : 8) : 0),
+                          'class': 'label' + (_items[i].dim ? ' dim' : ''), 'data-i': i, 'text-anchor': anchor });
+    var lab = _items[i].label;
+    if (many && lab.length > 34) lab = lab.slice(0, 32) + '...';
+    t.textContent = lab;
+    svg.appendChild(t);
+    if (many) {
+      var np = _pt((R_OUT + R_IN) / 2, mid);
+      var nt = _el('text', { x: np[0], y: np[1], 'class': 'num', 'data-i': i });
+      nt.textContent = String(i + 1);
+      svg.appendChild(nt);
+    }
+  }
+  var hub = _el('circle', { cx: 0, cy: 0, r: R_IN - 6, 'class': 'hub', id: 'hub' });
+  hub.addEventListener('click', function (e) { e.stopPropagation(); _back(); });
+  svg.appendChild(hub);
+  svg.appendChild(_el('text', { x: 0, y: -42, 'class': 'hubhead', id: 'hubhead' }));
+  svg.appendChild(_el('text', { x: 0, y: 0, 'class': 'hubtext', id: 'hubtext' }));
+  svg.appendChild(_el('text', { x: 0, y: 22, 'class': 'hubtext', id: 'hubtext2' }));
+  svg.appendChild(_el('text', { x: 0, y: 50, 'class': 'hubhint', id: 'hubhint' }));
+  _setHot(-1);
+}
+
+function _crumb() {
+  var c = [];
+  if (_stage >= 1 && _d.targets[_t]) c.push(_d.targets[_t].you ? T_YOU : _d.targets[_t].label);
+  if (_stage >= 2 && _d.cats[_c]) c.push(_d.cats[_c].label);
+  return c.join(' / ');
+}
+
+// Split a long label over two centre lines at a space near the middle.
+function _two(s) {
+  if (s.length <= 22) return [s, ''];
+  var m = Math.floor(s.length / 2), at = -1;
+  for (var k = 0; k < m; k++) { if (s[m + k] === ' ') { at = m + k; break; } if (s[m - k] === ' ') { at = m - k; break; } }
+  if (at < 0) return [s, ''];
+  var b = s.slice(at + 1);
+  if (b.length > 26) b = b.slice(0, 24) + '...';
+  return [s.slice(0, at), b];
+}
+
+function _setHot(i) {
+  _hot = i;
+  var nodes = document.querySelectorAll('#ring [data-i]');
+  for (var k = 0; k < nodes.length; k++) nodes[k].classList.toggle('on', +nodes[k].getAttribute('data-i') === i);
+  var hub = document.getElementById('hub');
+  if (hub) hub.classList.toggle('on', i < 0);
+  var head = document.getElementById('hubhead'), t1 = document.getElementById('hubtext'),
+      t2 = document.getElementById('hubtext2'), hint = document.getElementById('hubhint');
+  if (!head) return;
+  head.textContent = _crumb() || T_STEP[_stage];
+  var main = T_STEP[_stage], sub = '';
+  if (i >= 0 && _items[i]) {
+    var two = _two(_items[i].label);
+    main = two[0]; sub = two[1];
+    hint.textContent = _items[i].dim ? T_NOTFOR : '';
+  } else {
+    hint.textContent = _stage === 0 ? T_CANCEL : T_BACK;
+    if (_crumb()) head.textContent = _crumb();
+  }
+  t1.textContent = main;
+  t2.textContent = sub;
+}
+
+function _aim(x, y) {
+  if (!_open || !_items.length) return;
+  var dx = x - window.innerWidth / 2, dy = y - window.innerHeight / 2;
+  if (Math.sqrt(dx * dx + dy * dy) < DEAD) { if (_hot !== -1) _setHot(-1); return; }
+  var ang = Math.atan2(dx, -dy);
+  if (ang < 0) ang += 2 * Math.PI;
+  var step = 2 * Math.PI / _items.length;
+  var h = Math.floor(((ang + step / 2) % (2 * Math.PI)) / step);
+  if (h !== _hot) _setHot(h);
+}
+
+function _finish(v) {
+  if (_sent) return;
+  _sent = true; _open = false;
+  document.getElementById('wrap').classList.remove('visible');
+  if (typeof window.gsring_chose === 'function') window.gsring_chose(String(v));
+  else console.log('[SNAnimGS] ring =', v, '(gsring_chose unavailable in browser preview)');
+}
+
+function _back() {
+  if (!_open) return;
+  if (_stage === 0) { _finish('-1'); return; }
+  _stage -= 1;
+  _build();
+}
+
+// Confirm the slice under the cursor (the Pose ring key or a click); in the centre = back.
+function _press() {
+  if (!_open) return;
+  if (_hot < 0 || !_items[_hot]) { _back(); return; }
+  if (_items[_hot].dim) return;
+  if (_stage === 0) { _t = _hot; _stage = 1; _build(); return; }
+  if (_stage === 1) { _c = _hot; _stage = 2; _build(); return; }
+  var p = _d.cats[_c].poses[_hot];
+  _finish(_t + '|' + p.pick);
+}
+
+// C++ entry: gsring_open('{"targets":[{"label":"You","you":true,"deny":[]},...],"cats":[{"id":..,"label":..,"poses":[{"label":..,"pick":..}]}]}')
+window.gsring_open = function (json) {
+  var d = {};
+  if (json && typeof json === 'object') d = json;
+  else { try { d = JSON.parse(json); } catch (e) { d = {}; } }
+  _d = { targets: d.targets || [], cats: d.cats || [] };
+  _stage = 0; _t = -1; _c = -1; _sent = false; _open = true;
+  _build();
+  document.getElementById('wrap').classList.add('visible');
+};
+
+// C++ (the Pose ring key was pressed again while the ring is open).
+window.gsring_press = function () { _press(); };
+
+document.addEventListener('mousemove', function (e) { _aim(e.clientX, e.clientY); });
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') { e.preventDefault(); _back(); }
+});
+document.getElementById('wrap').addEventListener('click', function () { _press(); });
+
+// Browser preview (inert inside Skyrim: Magelight installs window.__MAGELIGHT__ before page scripts)
+(function () {
+  if (typeof window.gsring_chose === 'function') return;
+  if (location.href.indexOf('file:///views/') === 0 || typeof window.__MAGELIGHT__ === 'object') return;
+  var cats = [], names = ['Seductive', 'Self-touch / Aroused', 'Bending / Presenting', 'Dancing', 'Dancing - sexy', 'Explicit suggestion',
+    'Ground - sexy', 'Ground - idle / spent', 'Workout / Cardio', 'Stretch / Yoga', 'Submission / Bound', 'Plead / Pray / Beg', 'Idle / Waiting', 'Situational (needs prop)'];
+  for (var i = 0; i < names.length; i++) {
+    var ps = [];
+    for (var k = 0; k < (i % 3 === 0 ? 17 : 6); k++) ps.push({ label: 'pose ' + (k + 1) + ' of ' + names[i].toLowerCase(), pick: 'GS' + (i * 20 + k) + '|x|c' + i });
+    cats.push({ id: 'c' + i, label: names[i], poses: ps });
+  }
+  window.gsring_open(JSON.stringify({ targets: [{ label: 'You', you: true, deny: [] }, { label: 'Lydia', deny: ['c5'] },
+    { label: 'Brenuin', deny: cats.map(function (c) { return c.id; }) }], cats: cats }));
+})();
+</script>
+</body>
+</html>

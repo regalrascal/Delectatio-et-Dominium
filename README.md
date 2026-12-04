@@ -19,17 +19,37 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-063) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-065) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.3
+What's new in 0.6.5
 -------------------
 
-**0.6.3 "Back on Your Feet"** - DeD Defeat is now **DeD Defeat** (names only; saves and settings carry over).
+**0.6.5 "Strings Attached"** - run the installer again and choose Replace.
+- **Tied up in DeD Defeat:** a victor may bind you hand and foot. Tap your strafe keys in turn (they show on screen) to
+  work loose; stay tied and they take extra turns with you and your companions, then everything fades.
+- **A sale starts with ropes:** a victor who means to sell you or take a companion ties them first and says so; you have
+  two minutes (a setting) to get loose.
+- **The spank ring:** in scenes with more than two people, tap the Spank key for the next partner, or hold it to pick.
+- **The pose ring** (GS Poses): a key of its own to pick who, the kind of pose, then the pose.
+- **Diary of Mine** (optional): "Enslave [DOM]" in the downed menu hands a beaten enemy to DOM.
+- **Missing optional mods** (SexLab, an arousal mod, OCum, Fill Her Up) no longer stop whole scripts, only their own
+  features.
+- **No children in encounters,** at any step; Estrus brood stays out of Baka's scenes.
+
+**0.6.4 "Keeping Time"** - fixes. Run the installer again and choose Replace, not Merge.
+- **The "Decorator 'get_ded_encounter_role' not found" message** is fixed: DeD registers it when the game starts.
+- **Timers count play time:** cum, Fill Her Up and DeD's background timers stop while the game is paused.
+- **Cum decals stay as long as Cum Lasts says,** and DeD draws the ones OCum is set to skip (two settings, both on).
+- **Spank marks really fade:** less red bit by bit over a few game hours, longer after a harder spanking.
+- **Fill Her Up:** no more endlessly repeated fill text; the cue survives OStimNet's clean-up after a climax.
+- **DeD Defeat:** companions downed mid-encounter join it, waiting winners keep their distance, and may help their own up.
+
+**0.6.3 "Back on Your Feet"** - DeD Downed is now **DeD Defeat** (names only; saves and settings carry over).
 - **No more enemies stuck peaceful:** after a defeat, enemies and companions fight again as they should; saves already
   affected are cleaned up at load.
 - **Free camera while down:** TFC and photo modes work while you lie beaten; DeD's own camera turning is now an option
@@ -109,8 +129,9 @@ Features
 - **Every module in one place:** each installed module adds its own section, with its own settings tab.
 - **Settings where you play:** most module settings live inside the menu; the MCM keeps the keys, the version and
   the global switches.
-- **During a scene:** the power (or the **Spank** key) spanks your scene partner — with a picker when there are
-  several — and leaves spank marks with SlaveTats installed.
+- **During a scene:** the power (or the **Spank** key) spanks your scene partner and leaves spank marks with SlaveTats
+  installed. With more people in the scene, tap the key for the next partner in turn, or hold it for a ring of names
+  (pick "You" to be spanked).
 
 ### Baka Interactions — the interaction core
 - **Paired interactions:** hugs, kisses, flirting, arm holds, gropes, harassment and more — affectionate, forced and
@@ -163,6 +184,12 @@ Features
   to stand down for good. An aggressive scene puts them back on the ground.
 - **Restraints:** give a downed captive restraints (Devious Devices or any listed keyword) and they stay restrained;
   Baka's Tie Up holds them down for its hours.
+- **Tied up:** a victor may bind you hand and foot. Tap your strafe keys in turn (they show on screen) to work the
+  knots loose; a victor who catches you at it may pull them tight again. Stay tied and they take extra turns with you
+  and your companions, then everything fades; get loose with a victor near and the fight starts again.
+- **Sold or taken:** with SS++ or FSM, a victor may sell you or take a companion as a slave. They tie them first and
+  say so, and you have **Time before a sale** to get loose.
+- **Diary of Mine:** "Enslave [DOM]" in the downed menu hands a beaten enemy to DOM's own capture.
 - **Works with Acheron installed:** switch Acheron off in its MCM (DeD Defeat takes over) or remove it after the
   MCM's **Prepare to Remove Acheron**.
 
@@ -180,6 +207,8 @@ Features
   stretch, work out…).
 - **Pose cues written as prose:** different lines when someone is watching, and natural stop lines.
 - **Gender policy:** female-only, curated, or all poses.
+- **The pose ring:** a key of its own (unbound by default): pick who, the kind of pose, then the pose; poses your
+  gender policy refuses are greyed out.
 
 ### SlaveTats — marks that linger
 - **Tattoos and makeup from the menu:** on yourself, on a downed captive, or on someone who agreed to it; queue
@@ -231,7 +260,7 @@ Requirements
 | **Scenes (at least one)** | [SexLab Framework](https://www.loverslab.com/files/file/20058-sexlab-se-sex-animation-framework-v166d-08292026/) · OStim Standalone. Without either, escalation simply won't start a scene. |
 | **Per module** | [GSPoses by Gunslicer](https://www.patreon.com/Gunslicer/posts/pose-mod-02-06-159933025) (GS Poses) · [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) (FHU) · [SlaveTats](https://www.loverslab.com/files/file/619-slavetats/) + JContainers (SlaveTats; [SlaveTats NG](https://www.loverslab.com/files/file/35989-slavetatsng/) recommended) |
 | **Recommended** | [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet) (scene hand-off) · an arousal framework (OSL Aroused or SL Aroused NG; also raises the chance of a scene after a defeat) · [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909) · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663) (the injured look for beaten enemies) · [SeverActions](https://github.com/Severause/SeverActions) |
-| **Optional** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) or SLACS 2 + SCO (cum decals) · a SlaveTats cum pack (the Extra Decal Source) · Bathing in Skyrim (baths and wash rags clear cum; the wipe animation) · [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) (tattoo live preview) · Devious Devices (restraints) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/) (Sell to Slavery) · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/) (Enslave Follower) · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296) · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374) |
+| **Optional** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) or SLACS 2 + SCO (cum decals) · a SlaveTats cum pack (the Extra Decal Source) · Bathing in Skyrim (baths and wash rags clear cum; the wipe animation) · [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) (tattoo live preview) · Devious Devices (restraints) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/) (Sell to Slavery) · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/) (Enslave Follower) · Diary of Mine (Enslave [DOM]) · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296) · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374) |
 | **No longer needed** | PrismaUI (since 0.5.0) · Acheron (since 0.6.0) |
 
 **Game versions:** SE 1.5.97 and AE 1.6.x are tested in-house. The DLLs use Address Library, so 1.7 with matching SKSE
@@ -253,6 +282,8 @@ Compatibility
 | **[SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) / [OStimNet](https://github.com/tetherball88/OStimNet)** | Scenes hand off to them (setting Hand Off Scene Setup). |
 | **SeverActions** | Works alongside; its downed and captive actions add to the AI's options. |
 | **Devious Devices** | Restraints given through DeD Defeat are recognised; locked devices stay on without their key. |
+| **Diary of Mine** | DeD Defeat hands beaten enemies to DOM's capture ("Enslave [DOM]"), lets go of anyone DOM abducts, and leaves DOM's slaves out of its defeats. Built without DOM in our test game: reports welcome. |
+| **Estrus Chaurus** | Its brood and hatchlings are never put into Baka's scenes, struggles or escalations. |
 | **Other defeat mods** (SexLab Defeat, ODefeat, Naked Defeat) | Not together: while one is installed, DeD Defeat stands aside (it catches no killing blows) and says so when you go down. Disable the other mod to use DeD Defeat. |
 
 * * *

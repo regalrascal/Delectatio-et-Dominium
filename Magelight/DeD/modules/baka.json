@@ -59,6 +59,15 @@
         "snbaka_chose"
       ],
       "captureEscape": true
+    },
+    {
+      "name": "spankring",
+      "page": "views/baka/spankring/index.html",
+      "layer": "popup",
+      "listeners": [
+        "snbaka_chose"
+      ],
+      "captureEscape": true
     }
   ]
 }

@@ -3,7 +3,7 @@
    offer (object: an outcome key -> true when the user allows it and its module is installed; offer.rob = ask the
    robbery question), again (true = "keep going" re-ask), done (what this victor already did, text).
    Read by question id and option key: target -> a targets[].key; action -> an offered key (all probabilities kept,
-   DeDDowned.dll weights and rolls them, spec D-A66); rob -> yes / no (noul). LLM-facing; DRAFT at the user's pen. #}
+   DeDDowned.dll weights and rolls them, spec D-A66); rob -> yes / no (noul). LLM-facing; DRAFT at the user's pen. S444: targets[].bound (tied up). S444b: sell / enslave tie the person up first, then wait a while. #}
 {% set victor = formid_to_uuid(victorId) %}
 
 [ state victor ]
@@ -14,7 +14,7 @@
 [ state downed ]
     {{ decnpc(victor).name }}'s side has just won a fight{% if location != "" %} at {{ location }}{% endif %}. These people from the losing side lie beaten and helpless nearby:
     {% for t in targets %}
-    - {{ t.key }}: {{ t.name }}{% if t.player %} (the player){% endif %}: {{ render_character_profile("short_inline", formid_to_uuid(t.id)) }}
+    - {{ t.key }}: {{ t.name }}{% if t.player %} (the player){% endif %}{% if t.bound %}, bound hand and foot{% endif %}: {{ render_character_profile("short_inline", formid_to_uuid(t.id)) }}
     {% endfor %}
     {% if again %}
     {{ decnpc(victor).name }} has already: {{ done }}.
@@ -42,8 +42,9 @@
     {% endif %}{% if offer.tattoo %}tattoo: marks their skin with a tattoo as a trophy or a humiliation
     {% endif %}{% if offer.makeup %}makeup: paints their face to mock and humiliate them
     {% endif %}{% if offer.execute %}execute: kills them where they lie
-    {% endif %}{% if offer.sell %}sell: hauls the player off to be sold at a slave auction (only ever the player)
-    {% endif %}{% if offer.enslave %}enslave: takes a beaten companion away as their slave (never the player)
+    {% endif %}{% if offer.tie %}tie: binds them hand and foot and leaves them tied up
+    {% endif %}{% if offer.sell %}sell: ties the player up to haul them off to a slave auction (only ever the player)
+    {% endif %}{% if offer.enslave %}enslave: ties up a beaten companion to take them away as their slave (never the player)
     {% endif %}leave: {% if again %}has had enough and leaves them{% else %}leaves them where they lie{% endif %}
     [ end criteria ]
 [ end question ]

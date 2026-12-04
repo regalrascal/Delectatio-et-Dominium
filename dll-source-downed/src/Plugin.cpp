@@ -80,6 +80,8 @@ namespace
 	void  EnemyHoldTick();
 	void  EnemyHoldClear(const char* a_why);
 	void  VictorWatchTick();                                   // below (S389: the victors stay and watch)
+	void  FellowHelpReset(const char* a_why);                  // below (S405: fellows help their own up)
+	void  FellowHelpTick();
 	bool  AnyPending();                                        // below (keep-going answers outstanding)
 	// S392: the S391 victor calm (Aggression 0 for the encounter) is gone again - an unaggressive actor reads as no enemy
 	// to DeD's own fight checks (WouldAttack), and calmed enemies did not fight back before (S363 J3, the Downed test, Baka's
@@ -492,9 +494,16 @@ namespace
 		{ "out.execute", "What victors may do", "Execute", "They kill the person. On you this is death.", false, 0, 4, 1, "", 0, true, 1 },
 		// S371 (slavery hand-offs spec 7.1): how often a victor picks each (the selection chance); shown only when the mod
 		// is installed. Drafts (register entry 103).
-		{ "out.sell", "What victors may do", "Sell into slavery", "They haul you off to a slave auction (Simple Slavery Plus Plus). Only ever you, never a companion.", false, 0, 4, 1, "", 1, true, 4 },
-		{ "out.enslave", "What victors may do", "Take a companion as a slave", "They take one of your downed companions away as a slave (Follower Slavery Mod).", false, 0, 4, 1, "", 1, true, 5 },
-		{ "out.tie", "What victors may do", "Tie up", "Coming later: it would leave you stranded with no way out yet.", false, 0, 0, 0, "", 0, false, 0, true },
+		{ "out.sell", "What victors may do", "Sell into slavery", "They tie you up, then haul you off to a slave auction (Simple Slavery Plus Plus). Only ever you, never a companion.", false, 0, 4, 1, "", 1, true, 4 },
+		{ "out.enslave", "What victors may do", "Take a companion as a slave", "They tie up one of your downed companions, then take them away as a slave (Follower Slavery Mod).", false, 0, 4, 1, "", 1, true, 5 },
+		// S432 (user: "Make the chance lower", "It should be completely de-activatable in settings"): half the weight of the other
+		// outcomes at the same level; Never = off altogether, and whoever is bound by it at that moment is freed. Drafts (register 128).
+		{ "out.tie", "What victors may do", "Tie up", "They bind the person hand and foot. Less likely than the other outcomes at the same level. Bound yourself, tap left and right in turn to work the knots loose. Never: off altogether, and it frees you at once.", false, 0, 4, 1, "", 1, true, 1 },
+		{ "tie.hours", "What victors may do", "Longest time bound", "The knots give by themselves after this much game time.", false, 1, 24, 1, " h", 4 },
+		// S444 (user: "If you're tied for several minutes without breaking free, and you haven't been sold, then fadeout"). Draft (register 135).
+		// S444b: a victor who means to sell someone ties them first; this long after, the sale. Draft (register 135).
+		{ "tie.sellwait", "What victors may do", "Time before a sale", "A victor who means to sell you, or take a companion as a slave, ties them up first and says so. This many minutes later (real time) they are taken, unless you get loose before.", false, 1, 10, 1, " min", 2 },
+		{ "tie.wait", "What victors may do", "Left bound", "When the victors have had their extra turns and you are still bound and not sold, everything fades after this many minutes (real time) unless you get loose first.", false, 1, 10, 1, " min", 3 },
 		{ "out.leave", "What victors may do", "Leave", "They leave the person where they lie (always possible).", false, 1, 4, 1, "", 2, true, 0 },
 		{ "encounter.companionshare", "What victors may do", "Companions as targets", "The least chance that a victor turns to one of your downed companions instead of you, when companions lie beaten beside you.", false, 0, 100, 5, "%", 30 },   // S377 AC5 (draft, register 106)
 		{ "struggle.npcwin", "What victors may do", "Companions win a struggle", "The chance that a downed companion (or any downed character other than you) breaks free when a victor grapples them. You play your own struggle.", false, 0, 100, 5, "%", 15 },   // S378 (draft, register 107)
@@ -504,6 +513,7 @@ namespace
 		// S381 (user: "another one that sets the maximum turns total allowed per encounter, with the max being unlimited (maybe a
 		// separate tick) and the min being 1"); drafts (register 111)
 		{ "encounter.watch", "What victors may do", "The victors stay and watch", "While they wait for their turn, those who beat you come close, stand and watch you instead of going back to what they were doing.", true, 0, 1, 1, "", 1 },   // S389 (draft)
+		{ "encounter.fellowhelp", "What victors may do", "Fellows help their own up", "How often one of those who beat you, while waiting for their turn, goes over to one of their own side lying beaten and helps them back up. The one helped up stays and watches too; helping takes no turn.", false, 0, 4, 1, "", 2, true, 0 },   // S405 (draft, register 125)
 		{ "encounter.limitturns", "What victors may do", "Limit the turns in an encounter", "Off: no limit - every victor takes their turns. On: the encounter ends once the number of turns below has been played, whoever is left.", true, 0, 1, 1, "", 0 },
 		{ "encounter.totalturns", "What victors may do", "Most turns in an encounter", "With the limit on: the most turns all victors together take in one encounter. A robbery on its own counts as a turn.", false, 1, 20, 1, "", 6 },
 		// S352 (A4 leg 5, spec 15 / 7.1): companions and beaten enemies
@@ -532,6 +542,7 @@ namespace
 		{ "speak.tattoo", "Spoken lines", "Tattooing is spoken", "The victor mocks the person they tattoo.", true, 0, 1, 1, "", 1 },
 		{ "speak.makeup", "Spoken lines", "Forced makeup is spoken", "The victor mocks the person whose face they paint.", true, 0, 1, 1, "", 1 },
 		{ "speak.execute", "Spoken lines", "An execution is spoken", "The victor speaks before the killing blow.", true, 0, 1, 1, "", 1 },
+		{ "speak.tie", "Spoken lines", "Tying up is spoken", "The victor mocks the person they bind, and speaks when they catch you at the knots.", true, 0, 1, 1, "", 1 },   // S432
 		{ "speak.sell", "Spoken lines", "A sale is spoken", "The victor speaks as they size you up for the slave market.", true, 0, 1, 1, "", 1 },   // S371
 		{ "speak.enslave", "Spoken lines", "Taking a slave is spoken", "The victor speaks as they bind a companion to take them away.", true, 0, 1, 1, "", 1 },   // S371
 		{ "speak.struggle", "Spoken lines", "The struggle starts", "The victor speaks as they grab the person and the struggle begins.", true, 0, 1, 1, "", 1 },
@@ -628,6 +639,36 @@ namespace
 	// S397 (user: "let's not allow it to catch killing blows with other defeat mods present, and when the player goes
 	// down, put up a papyrus message with the warning"): the other defeat mods found at data loaded ("" = none)
 	bool HasPlugin(const char* a_name);   // below (S397)
+
+	// ---- S436 DeD and Diary of Mine (docs/specs/ded-dom-handoff-spec.md v0.2). DOM is called by name only: no DOM type,
+	// no requirement. A: "Enslave [DOM]" from Baka's downed menu. B1-B3: DeD keeps its hands off DOM's people.
+	constexpr auto kDOM = "DiaryOfMine.esm";
+	constexpr RE::FormID kDomBeingCaptured = 0x1598FF, kDomActor = 0x58FC50, kDomPlayerSlave = 0x56C505, kDomExcluded = 0x8FBDBA,
+						 kDomManagerQuest = 0x0ED87C;   // DOM02Topic, the quest that carries DOM_SlaveManager
+	std::mutex g_domMx;
+	std::unordered_set<std::uint32_t> g_domHandsOff;   // let go of for DOM: never caught, posed or downed by DeD again this session
+
+	RE::TESFaction* DomFaction(RE::FormID a_local)
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		return dh ? dh->LookupForm<RE::TESFaction>(a_local, kDOM) : nullptr;
+	}
+
+	bool DomMarked(RE::Actor* a_actor)
+	{
+		std::lock_guard lk(g_domMx);
+		return a_actor && g_domHandsOff.contains(a_actor->GetFormID());
+	}
+
+	// B2 / B3: someone DeD let go of for DOM, or in DOM's capture / slave factions
+	bool DomHandsOff(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsPlayerRef() || !HasPlugin(kDOM)) return false;
+		if (DomMarked(a_actor)) return true;
+		for (const auto f : { kDomBeingCaptured, kDomActor, kDomPlayerSlave })
+			if (auto* fac = DomFaction(f); fac && a_actor->IsInFaction(fac)) return true;
+		return false;
+	}
 	std::string g_otherDefeat;
 	bool        g_otherDefeatLooked = false;
 
@@ -652,6 +693,11 @@ namespace
 				logged = true;
 				SKSE::log::warn("{} STAND-ASIDE: {} is active - DeD Defeat catches no killing blows (the other mod's defeat runs) (S397).", kTag, others);
 			}
+			return Lethal::Kill;
+		}
+		if (DomHandsOff(a_victim)) {   // S436 B2 / B3: DOM's people, and DOM's killing blow on the original, are DOM's
+			if (g_api->GetPhase(id) != DeDDowned::Phase::None) g_api->Release(id);
+			SKSE::log::info("{} DOM HANDS-OFF: {} is DOM's - the blow is not caught (B2/B3, S436).", kTag, Name(a_victim));
 			return Lethal::Kill;
 		}
 		const auto phase = g_api->GetPhase(id);
@@ -1643,6 +1689,273 @@ namespace
 
 	bool TurnAnimates(std::uint32_t a_id);   // below (S363 flow)
 
+	// ---- S432 "Tie up" with a way out (docs/specs/ded-naked-defeat-takeover-spec.md section 9). A victor's outcome: Baka
+	// plays the tying and reports it done; from there the player's bonds are DeD's. The bond itself is DeDService's
+	// restraint "baka_tie" (saved, its own game-time limit, the downed timer waits, ended by Baka's Untie and by Panic
+	// Reset); this state is what goes with it: how loose the knots are, the pose, the input, one open question to the AI.
+	struct TieState
+	{
+		bool          on = false;
+		bool          waiting = false;     // the victors have had their turns; only the bonds hold the player
+		bool          grabbed = false;     // grabbed again once already
+		std::uint32_t regrabBy = 0;        // the victor whose queued tie is the second grab
+		float         loose = 0.0f;        // 0 tight .. 1 free
+		float         endDay = 0.0f;       // game days passed when the knots give (0 = unknown, after a load)
+		float         upSince = 0.0f;
+		int           uses = 0;
+		int           poseStep = 0;        // 0 sheathe, 1 default state, 2 the bound pose, 3 posed
+		float         poseAt = 0.0f, poseOkAt = 0.0f;
+		int           poseFails = 0;
+		bool          poseFailed = false;  // the bound pose does not hold: DeD's downed pose is used instead
+		int           side = 0, pulls = 0;
+		float         pullAt = 0.0f, nextTry = 0.0f, hintAt = -100.0f;
+		bool          asking = false, askFree = false;
+		std::uint32_t asker = 0;
+		float         askedAt = 0.0f, noticedAt = -100.0f;
+		RE::NiPoint3  spot{};              // S443: where the bound pose took hold
+		bool          spotSet = false;
+		float         ctlLogAt = -100.0f, lostLogAt = -100.0f;
+		int           hudLoose = -2;       // S443: what the bound prompt shows (-1 hidden, -2 never sent)
+		std::string   hudWarn;             // S444b: the sale line it shows
+	} g_tie;
+	std::atomic<bool>                 g_tieRepose{ false };   // the graph left the bound pose (its callback thread)
+
+	// S444: the bound stretch - the victors' extra turns while the player lies bound, then the wait before the fade
+	struct BoundStretch
+	{
+		bool                                    started = false;   // the extra turns were handed out
+		int                                     granted = 0;       // extra turns in all (3..6); added to the encounter's turn limit
+		std::unordered_map<std::uint32_t, int>  asks;              // victor -> extra turns still theirs
+		float                                   waited = 0.0f;     // seconds bound since the last turn (pauses not counted)
+		float                                   lastAt = 0.0f;
+		bool                                    logged = false;
+	} g_bound;
+
+	// S444b: a sale waiting for its time - the victor tied the target first and said so
+	struct Sale
+	{
+		std::uint32_t victor = 0, target = 0;
+		std::string   action;              // sell / enslave
+		bool          tied = false;        // the target has been bound for it
+		float         waited = 0.0f;       // seconds since (game running)
+		float         since = 0.0f;        // when it was promised
+	};
+	std::vector<Sale> g_sales;
+	float             g_saleLast = 0.0f;
+
+	float SaleLeft(std::uint32_t a_target)   // seconds left, -1 = none
+	{
+		for (const auto& x : g_sales)
+			if (x.target == a_target && x.tied) return std::max(0.0f, std::clamp(Setting("tie.sellwait"), 1.0f, 10.0f) * 60.0f - x.waited);
+		return -1.0f;
+	}
+	std::unordered_set<std::uint32_t> g_tieGiven;             // tied once this encounter already
+
+	bool TiedByDeD(std::uint32_t a_id)
+	{
+		if (!g_api || !g_api->IsRestrained(a_id)) return false;
+		char src[64]{};
+		g_api->GetRestrainedSource(a_id, src, sizeof(src));
+		return std::string_view(src) == "baka_tie";
+	}
+
+	// the bound pose owns the player's body (a scene or an animated turn still comes first)
+	bool TiePose(std::uint32_t a_id)
+	{
+		return a_id == 0x14 && g_tie.on && !g_tie.poseFailed && g_api && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed;
+	}
+
+	// ---- S443 (user's 0.6.5 test: "I found myself not knowing what to do once tied ... on-screen visual prompts would be
+	// useful"): the bound prompt, DeD's HUD view downed.bound (Magelight/DeD/views/downed/bound), shown while you are bound
+	// and can struggle. The keys are the ones mapped to Strafe Left / Right.
+	std::string KeyName(std::uint32_t a_dik)
+	{
+		static const char* row1 = "QWERTYUIOP";   // 0x10-0x19
+		static const char* row2 = "ASDFGHJKL";    // 0x1E-0x26
+		static const char* row3 = "ZXCVBNM";      // 0x2C-0x32
+		if (a_dik >= 0x10 && a_dik <= 0x19) return std::string(1, row1[a_dik - 0x10]);
+		if (a_dik >= 0x1E && a_dik <= 0x26) return std::string(1, row2[a_dik - 0x1E]);
+		if (a_dik >= 0x2C && a_dik <= 0x32) return std::string(1, row3[a_dik - 0x2C]);
+		if (a_dik >= 0x02 && a_dik <= 0x0B) return std::string(1, "1234567890"[a_dik - 0x02]);
+		switch (a_dik) {
+		case 0xCB: return "LEFT";    // the page draws an arrow
+		case 0xCD: return "RIGHT";
+		case 0xC8: return "UP";
+		case 0xD0: return "DOWN";
+		default: return {};
+		}
+	}
+
+	std::pair<std::string, std::string> TieKeyCaps()
+	{
+		std::string l = "STRAFE L", r = "STRAFE R";
+		if (auto* map = RE::ControlMap::GetSingleton()) {
+			if (auto n = KeyName(map->GetMappedKey("Strafe Left", RE::INPUT_DEVICE::kKeyboard)); !n.empty()) l = n;
+			if (auto n = KeyName(map->GetMappedKey("Strafe Right", RE::INPUT_DEVICE::kKeyboard)); !n.empty()) r = n;
+		}
+		return { l, r };
+	}
+
+	std::string TieKeys()
+	{
+		const auto [l, r] = TieKeyCaps();
+		auto word = [](const std::string& k) { return k == "LEFT" ? std::string("Left arrow") : k == "RIGHT" ? std::string("Right arrow") : k; };
+		return word(l) + " and " + word(r);
+	}
+
+	// S443 (user: "images of the keys you need to press, ideally with them flashing"): the page draws the two keycaps and
+	// lights them in turn; the side the player presses lights too (dedBoundPress)
+	void TieHudPress(int a_side)
+	{
+		if (g_tie.hudLoose < 0 || !g_ui || !g_ui->InvokeView) return;
+		g_ui->InvokeView("downed", "bound", std::format("window.dedBoundPress && window.dedBoundPress({})", a_side).c_str());
+	}
+
+	// a_loose < 0 hides it
+	void TieHud(float a_loose)
+	{
+		const int pct = a_loose < 0.0f ? -1 : static_cast<int>(a_loose * 100.0f + 0.5f);
+		std::string warn;   // S444b
+		if (pct >= 0)
+			if (const float left = SaleLeft(0x14); left >= 0.0f)
+				warn = std::format("They mean to sell you - {}:{:02d}", static_cast<int>(left) / 60, static_cast<int>(left) % 60);   // draft (register 135)
+		if ((pct == g_tie.hudLoose && warn == g_tie.hudWarn) || !g_ui || !g_ui->InvokeView) return;
+		const bool first = g_tie.hudLoose < 0 && pct >= 0;
+		g_tie.hudLoose = pct;
+		g_tie.hudWarn = warn;
+		std::string js;
+		if (pct < 0) {
+			js = "window.dedBound && window.dedBound(null)";
+		} else {
+			const auto [kl, kr] = TieKeyCaps();
+			nlohmann::json j{ { "title", "Bound" },   // draft (register 134)
+				{ "left", kl }, { "right", kr },
+				{ "hint", "Tap in turn to work the knots (or the left stick)" },   // draft (register 134)
+				{ "meter", std::format("Knots {}% loose", pct) },   // draft (register 134)
+				{ "warn", warn },   // S444b
+				{ "loose", pct } };
+			js = "window.dedBound && window.dedBound(" + j.dump() + ")";
+		}
+		const bool ok = g_ui->InvokeView("downed", "bound", js.c_str());
+		if (first || pct < 0)
+			SKSE::log::info("{} TIE prompt {} ({}) (S443).", kTag, pct < 0 ? "hidden" : "shown", ok ? "sent to the view" : "no DeD view - Magelight or DeDService missing");
+	}
+
+	// S443 (user's 0.6.5 test: bound, then able to get up and kill the victor; the log: Devious Devices NG's UpdateControls
+	// every ~8 s): while bound the player is alive for the pose, so DeD's control lock is the only thing that holds them -
+	// it is put back every frame. Looking, the menus and DeD's own raw input (the struggle, held Jump) stay.
+	void TieHoldControls()
+	{
+		auto* map = RE::ControlMap::GetSingleton();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		if (!map) return;
+		using F = RE::UserEvents::USER_EVENT_FLAG;
+		const bool freeCam = cam && cam->IsInFreeCameraMode();   // AE8: a free camera flies on the movement input
+		std::string back;
+		const std::pair<F, const char*> flags[] = { { F::kMovement, "movement" }, { F::kFighting, "fighting" }, { F::kActivate, "activate" },
+			{ F::kJumping, "jumping" }, { F::kSneaking, "sneaking" } };
+		for (const auto& [f, n] : flags) {
+			if (f == F::kMovement && freeCam) continue;
+			if (!map->AreControlsEnabled(f)) continue;
+			map->ToggleControls(f, false, false);
+			back += back.empty() ? n : std::string(", ") + n;
+		}
+		if (!back.empty() && Now() - g_tie.ctlLogAt > 5.0f) {
+			g_tie.ctlLogAt = Now();
+			SKSE::log::info("{} TIE controls re-held: {} had been turned back on by something else (S443).", kTag, back);
+		}
+	}
+
+	void TieOff(const char* a_why)
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		const bool was = g_tie.on;
+		if (was && pc && g_tie.poseStep >= 2 && !InScene(pc) && !TurnAnimates(0x14)) pc->NotifyAnimationGraph("IdleForceDefaultState");
+		g_tie.on = false;
+		g_tie.waiting = false;
+		g_tie.poseStep = 0;
+		g_tie.pulls = 0;
+		g_tie.spotSet = false;
+		TieHud(-1.0f);   // S443
+		const bool held = TiedByDeD(0x14);
+		if (held) g_api->SetRestrained(0x14, false, "baka_tie", 0.0f);
+		if (was || held) SKSE::log::info("{} TIE off: {} (S432).", kTag, a_why);
+	}
+
+	void TiePoseHold(RE::PlayerCharacter* a_pc)
+	{
+		const float now = Now();
+		if (g_tie.poseStep == 3 && !g_tieRepose && now - g_tie.poseOkAt >= 1.0f) {   // S443: polled too - the callback missed it
+			const auto* st = a_pc->AsActorState();
+			const bool drawn = st && st->IsWeaponDrawn();
+			const float moved = g_tie.spotSet ? a_pc->GetPosition().GetDistance(g_tie.spot) : 0.0f;
+			if (drawn || moved > 60.0f) {
+				g_tieRepose = true;
+				if (now - g_tie.lostLogAt > 2.0f) {
+					g_tie.lostLogAt = now;
+					SKSE::log::info("{} TIE pose check: {} - the bound pose is put back (S443).", kTag,
+						drawn ? std::string("a weapon is out") : std::format("moved {:.0f} units", moved));
+				}
+			}
+		}
+		if (g_tie.poseStep == 3) {
+			if (!g_tieRepose.exchange(false) || now - g_tie.poseOkAt < 1.0f) return;
+			if (now - g_tie.poseOkAt > 30.0f) g_tie.poseFails = 0;
+			++g_tie.poseFails;
+			SKSE::log::info("{} TIE pose lost ({}): asked again (S432).", kTag, g_tie.poseFails);
+			g_tie.poseStep = 0;   // S443: from the sheathe step - a drawn weapon makes the graph refuse the pose
+			g_tie.poseAt = now + 0.1f;
+		}
+		if (now < g_tie.poseAt) return;
+		if (g_tie.poseFails >= 4) {
+			g_tie.poseFailed = true;
+			SKSE::log::warn("{} TIE pose: Babo_Captured_A1 does not hold on the player - the downed pose is used instead (S432).", kTag);
+			return;
+		}
+		if (g_tie.poseStep == 0) {
+			const bool drawn = a_pc->AsActorState() && a_pc->AsActorState()->IsWeaponDrawn();
+			if (drawn) a_pc->DrawWeaponMagicHands(false);   // the graph refuses idles with a weapon drawn
+			g_tie.poseAt = now + (drawn ? 1.2f : 0.1f);
+			g_tie.poseStep = 1;
+		} else if (g_tie.poseStep == 1) {
+			a_pc->NotifyAnimationGraph("IdleForceDefaultState");
+			g_tie.poseAt = now + 0.25f;
+			g_tie.poseStep = 2;
+		} else {
+			const bool ok = a_pc->NotifyAnimationGraph("Babo_Captured_A1");
+			g_tieRepose = false;
+			g_tie.poseOkAt = now;
+			if (ok) {
+				g_tie.poseStep = 3;
+				if (!g_tie.spotSet) {   // S443
+					g_tie.spot = a_pc->GetPosition();
+					g_tie.spotSet = true;
+				}
+				SKSE::log::info("{} TIE pose on (Babo_Captured_A1) (S432).", kTag);
+			} else {
+				++g_tie.poseFails;
+				g_tie.poseStep = 1;
+				g_tie.poseAt = now + 1.0f;
+				SKSE::log::info("{} TIE pose refused by the graph ({}) (S432).", kTag, g_tie.poseFails);
+			}
+		}
+	}
+
+	// S432: a child anywhere near - no tying
+	bool ChildNear(RE::PlayerCharacter* a_pc)
+	{
+		bool found = false;
+		if (auto* pl = RE::ProcessLists::GetSingleton(); pl && a_pc)
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (a && !a->IsDead() && a->IsChild() && a->GetDistance(a_pc) < 4096.0f) {
+					found = true;
+					return RE::BSContainer::ForEachResult::kStop;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		return found;
+	}
+
 	struct ReposeTry
 	{
 		int   n = 0;
@@ -1654,6 +1967,10 @@ namespace
 	void ReposeIfHeld(std::uint32_t a_id, const char* a_why, bool a_now = false)
 	{
 		if (TurnAnimates(a_id)) return;   // S363 flow: the struggle / chokedown / Baka's outcome has the victim
+		if (TiePose(a_id)) {   // S432: bound - the bound pose is put back, never the bleedout
+			if (a_now) g_tieRepose = true;
+			return;
+		}
 		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
 		if (!a || a->IsDead() || !Active() || g_api->GetPhase(a_id) != DeDDowned::Phase::Downed || InHandback(a_id) || InScene(a)) return;
 		{
@@ -2326,6 +2643,7 @@ namespace
 	void StartAfter(bool a_interacted, const std::vector<std::uint32_t>& a_victors)
 	{
 		if (AfterActive()) return;
+		TieOff("the \"after\" begins");   // S432
 		// S389: the Downed timer could run out during the linger - the player was "seen again" and a bandit took them
 		// as a combat target a second before the fade. It waits until the wake-up ends the down.
 		if (g_api && g_api->HoldTimer) g_api->HoldTimer(0x14, true);
@@ -3626,7 +3944,7 @@ namespace
 	// S381 (user: threaten is "an opening line for another act"): "threaten" is no outcome a victor picks any more. It
 	// opens another act (out.threaten = how often), and stays an internal turn for the fallbacks and the test.
 	const OutcomeDef kOutcomes[] = { { "sex", "out.sex" }, { "strip", "out.strip" },
-		{ "tattoo", "out.tattoo" }, { "makeup", "out.makeup" }, { "execute", "out.execute" }, { "sell", "out.sell" },
+		{ "tattoo", "out.tattoo" }, { "makeup", "out.makeup" }, { "execute", "out.execute" }, { "tie", "out.tie" }, { "sell", "out.sell" },
 		{ "enslave", "out.enslave" }, { "leave", "out.leave" } };   // S371: sell / enslave
 	constexpr float kLevelMult[] = { 0.0f, 0.3f, 1.0f, 2.5f, 5.0f };
 	// S381 (user: "harden the settings that allow users to determine outcome probability both in AI driven pick mode,
@@ -3635,6 +3953,7 @@ namespace
 	constexpr float kLevelFloor[] = { 0.0f, 0.0f, 0.0f, 0.15f, 0.30f };     // the AI decides: the least share at Often / Very often
 	constexpr float kOpenChance[] = { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };     // out.threaten: how often a threat opens the act
 	constexpr float kRobChance[] = { 0.0f, 0.15f, 0.35f, 0.6f, 0.85f };     // the levels alone: a robbery
+	constexpr float kTieWeight = 0.5f;   // S432 (user: "Make the chance lower")
 	int g_threatTurns = 0;   // threat-only turns this encounter (two at most)
 	int g_turnsStarted = 0;  // S381: turns started this encounter (encounter.totalturns)
 	std::size_t g_turnCounted = static_cast<std::size_t>(-1);   // S388 B5: the last turn counted toward the limit
@@ -3691,6 +4010,8 @@ namespace
 		std::string                action = "sex";   // sex, rob, threaten, strip, tattoo, makeup, execute
 		std::uint32_t              robBy = 0;        // S377 AC4 (a): a robbery folded into this turn (the robber, the robbed)
 		std::uint32_t              robTarget = 0;
+		std::string                sale;             // S444b: this tie comes before a sale ("sell" / "enslave")
+		bool                       due = false;      // S444b: the sale itself, its time is up
 	};
 	bool BakaPresent();   // below (S363 O3)
 
@@ -3699,6 +4020,7 @@ namespace
 	bool IsEscalation(const std::string& a_action)
 	{
 		return a_action == "sex" || a_action == "strip" || a_action == "tattoo" || a_action == "makeup" || a_action == "execute" ||
+		       a_action == "tie" ||   // S432
 		       a_action == "sell" || a_action == "enslave";   // S371
 	}
 	std::uint64_t PairKey(std::uint32_t a_victor, std::uint32_t a_victim) { return (static_cast<std::uint64_t>(a_victor) << 32) | a_victim; }
@@ -3799,6 +4121,12 @@ namespace
 		return guard || nearby;
 	}
 
+	bool TieAllowed(RE::Actor* a_victor, RE::Actor* a_target)
+	{
+		return Level("out.tie") > 0 && !g_enc.friendly && a_victor && a_target && !a_victor->IsGuard() && !a_victor->IsChild() && !a_target->IsChild() &&
+		       !g_tieGiven.contains(a_target->GetFormID()) && !g_api->IsRestrained(a_target->GetFormID());
+	}
+
 	std::string VictorCtx(std::uint32_t a_victor, bool a_again)
 	{
 		auto& st = g_enc.vs[a_victor];
@@ -3820,11 +4148,22 @@ namespace
 				if (ta->IsPlayerRef()) hasPlayer = true;
 				else if (IsCompanion(ta)) hasComp = true;
 			}
-			const bool noSell = g_enc.friendly || guardV || !hasPlayer;
+			const bool noSell = g_enc.friendly || guardV || !hasPlayer;   // S444b: offered as before - the turn ties first
 			const bool keptV = vic && (QuestHeld(vic) || vic->IsEssential() || (vic->GetActorBase() && vic->GetActorBase()->IsUnique()));   // S381 E12 relaxed
 			const bool noEnslave = g_enc.friendly || guardV || !hasComp || keptV;
 			if (noSell || noEnslave)
 				std::erase_if(st.offered, [&](const std::string& k) { return (k == "sell" && noSell) || (k == "enslave" && noEnslave); });
+		}
+		if (std::find(st.offered.begin(), st.offered.end(), "tie") != st.offered.end()) {   // S432
+			auto* vic = RE::TESForm::LookupByID<RE::Actor>(a_victor);
+			bool any = false;
+			for (const auto& [key, id] : g_enc.targets)
+				if (TieAllowed(vic, RE::TESForm::LookupByID<RE::Actor>(id))) any = true;
+			const bool child = any && ChildNear(RE::PlayerCharacter::GetSingleton());
+			if (!any || child) {
+				std::erase(st.offered, std::string("tie"));
+				SKSE::log::info("{} TIE not offered to {}: {} (S432).", kTag, Name(vic), child ? "a child is near" : "a guard, a friend, or everyone was bound already");
+			}
 		}
 		if (g_enc.friendly) {   // S352 (spec 15, D-A45): never Execute for a companion acting on the player; Help Up instead of Leave
 			std::erase_if(st.offered, [](const std::string& k) { return k == "execute" || k == "leave"; });
@@ -3848,6 +4187,9 @@ namespace
 			std::shuffle(v.begin(), v.end(), g_rng);
 			shuffled = v;
 		}
+		if (shuffled.is_array())   // S444: the prompt says who lies bound
+			for (auto& t : shuffled)
+				if (t.contains("id") && t["id"].is_number_unsigned()) t["bound"] = TiedByDeD(t["id"].get<std::uint32_t>());
 		return utf8safe::Dump(nlohmann::json{ { "victorId", a_victor }, { "targets", shuffled }, { "location", g_enc.location },
 			{ "offer", offer }, { "again", a_again }, { "done", done } });
 	}
@@ -4065,6 +4407,7 @@ namespace
 					x = help ? kLevelShare[4] * 3.0f : kLevelShare[lvl];
 				}
 				if (k == "sex") x *= arousalMult;
+				if (k == "tie") x *= kTieWeight;   // S432
 				if (!help && k != "leave") x *= guardMult;   // S363 E5
 				w.emplace_back(k, x);
 				sum += x;
@@ -4176,6 +4519,9 @@ namespace
 
 	void EndEncounter(const char* a_why)
 	{
+		g_bound = BoundStretch{};   // S444
+		if (!g_sales.empty()) SKSE::log::info("{} SALE off: {} promised sale(s) - the encounter ends ({}) (S444b).", kTag, g_sales.size(), a_why);
+		g_sales.clear();            // S444b
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		const bool playerDown = pc && !pc->IsDead() && g_api->GetPhase(pc->GetFormID()) == DeDDowned::Phase::Downed;
 		if (!playerDown) HistEnd(pc && pc->IsDead() ? "You died." : "You got back up before they were done with you.");   // S377 (drafts, register 106)
@@ -4254,7 +4600,7 @@ namespace
 	float TurnLength(const std::string& a_act)
 	{
 		if (a_act == "rob") return 12.0f;
-		if (a_act == "strip" || a_act == "execute") return 15.0f;
+		if (a_act == "strip" || a_act == "execute" || a_act == "tie") return 15.0f;
 		if (a_act == "tattoo" || a_act == "makeup") return 25.0f;
 		return 20.0f;   // threaten
 	}
@@ -4271,7 +4617,7 @@ namespace
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		const float radius = Setting("encounter.radius");
 		while (g_enc.turn < g_enc.turns.size()) {
-			if (const int cap = TurnCap(); cap > 0 && g_turnsStarted >= cap) {   // S381
+			if (const int cap = TurnCap(); cap > 0 && g_turnsStarted >= cap + g_bound.granted && !g_enc.turns[g_enc.turn].due) {   // S381; S444: + the bound stretch; S444b: not a due sale
 				SKSE::log::info("{} ENCOUNTER: the encounter's {} turn(s) are used up - {} planned turn(s) dropped, the victors are done "
 								"(Most turns in an encounter, S381).", kTag, cap, g_enc.turns.size() - g_enc.turn);
 				g_enc.turn = g_enc.turns.size();
@@ -4281,7 +4627,7 @@ namespace
 			// S391 (a tester's log 20:08:16: "sell" was turn 1 of 5 - Simple Slavery took the player away with four turns
 			// still planned): a sell or enslave turn hands someone to another mod, so it waits until every other turn is
 			// played and no victor's "keep going" answer is outstanding
-			if (const auto& a0 = g_enc.turns[g_enc.turn].action; a0 == "sell" || a0 == "enslave") {
+			if (const auto& a0 = g_enc.turns[g_enc.turn].action; (a0 == "sell" || a0 == "enslave") && !g_enc.turns[g_enc.turn].due && Level("out.tie") == 0) {   // S444b: only a direct sale
 				std::size_t later = g_enc.turn + 1;
 				while (later < g_enc.turns.size() && (g_enc.turns[later].action == "sell" || g_enc.turns[later].action == "enslave")) ++later;
 				if (later < g_enc.turns.size()) {
@@ -4301,6 +4647,39 @@ namespace
 			}
 			auto& t = g_enc.turns[g_enc.turn];
 			auto* target = RE::TESForm::LookupByID<RE::Actor>(t.target);
+			if (t.action == "tie") {   // S432: several victors may have picked it; the second grab is its own case
+				auto* tv = t.victors.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(t.victors.front());
+				const bool again = g_tie.regrabBy && !t.victors.empty() && t.victors.front() == g_tie.regrabBy && t.target == 0x14 && Level("out.tie") > 0;
+				if ((!again && !TieAllowed(tv, target)) || ChildNear(player)) {
+					SKSE::log::info("{} ENCOUNTER turn {}: no tying now (bound already, not allowed, or a child is near) -> threaten (S432).", kTag, g_enc.turn + 1);
+					t.action = "threaten";
+				}
+			}
+			if ((t.action == "sell" || t.action == "enslave") && !t.due && Level("out.tie") > 0) {   // S444b: tie first, say it, the timer
+				auto* sv = t.victors.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(t.victors.front());
+				const bool promised = std::any_of(g_sales.begin(), g_sales.end(), [&](const Sale& x) { return x.target == t.target; });
+				const bool bound = TiedByDeD(t.target);
+				if (promised || !sv || !target) {
+					SKSE::log::info("{} ENCOUNTER turn {}: {} - {} is promised to a sale already -> threaten (S444b).", kTag, g_enc.turn + 1, t.action, Name(target));
+					t.action = "threaten";
+				} else if (!bound && (!TieAllowed(sv, target) || ChildNear(player))) {
+					SKSE::log::info("{} ENCOUNTER turn {}: {} - {} cannot be tied now -> threaten (S444b).", kTag, g_enc.turn + 1, t.action, Name(target));
+					t.action = "threaten";
+				} else {
+					g_sales.push_back({ sv->GetFormID(), t.target, t.action, false, 0.0f, Now() });
+					SKSE::log::info("{} SALE promised: {} means to {} {} - {} first, then {:.0f} min (S444b).", kTag, Name(sv), t.action, Name(target),
+						bound ? "bound already" : "ties them", std::clamp(Setting("tie.sellwait"), 1.0f, 10.0f));
+					if (bound) {   // nothing to tie: the intent is said and the turn is done
+						const std::string vn = NameOf(sv), tn = NameOf(target);
+						Beat("speak.tie", "ded_downed_beat", t.action == "sell" ? std::format("{} looks over the bound {} and makes it plain they will be sold at a slave auction.", vn, tn) :
+							std::format("{} looks over the bound {} and makes it plain they will be taken away as a slave.", vn, tn), sv, target, "a sale promised");   // draft (register 135)
+						++g_enc.turn;
+						continue;
+					}
+					t.sale = t.action;
+					t.action = "tie";
+				}
+			}
 			std::vector<RE::Actor*> ok;
 			for (const auto v : t.victors) {
 				auto* a = RE::TESForm::LookupByID<RE::Actor>(v);
@@ -4313,7 +4692,14 @@ namespace
 				}
 				if (a && !a->IsDead() && free && target && a->GetDistance(target) <= std::max(radius * 1.5f, 6000.0f)) ok.push_back(a);
 			}
-			if (IsEscalation(t.action))   // S363 flow S1: a victor whose struggle this victim won takes no escalation on them
+			// S432 (the gap found in S426): no child takes a turn or is the target of one, whatever the turn is
+			if (target && target->IsChild()) {
+				SKSE::log::info("{} ENCOUNTER turn {} refused: {} is a child (S432).", kTag, g_enc.turn + 1, Name(target));
+				++g_enc.turn;
+				continue;
+			}
+			std::erase_if(ok, [](RE::Actor* a) { return a->IsChild(); });
+			if (IsEscalation(t.action) && !(t.action == "tie" && g_tie.regrabBy))   // S363 flow S1: a victor whose struggle this victim won takes no escalation on them
 				std::erase_if(ok, [&](RE::Actor* a) {
 					if (!g_enc.blocked.contains(PairKey(a->GetFormID(), t.target))) return false;
 					SKSE::log::info("{} ENCOUNTER turn {}: {} lost the struggle with {} - no {} (S1).", kTag, g_enc.turn + 1, Name(a), Name(target), t.action);
@@ -4409,7 +4795,7 @@ namespace
 				// S363 flow (user rulings R1-R3): the first scene on a victim this encounter goes through exactly one Baka
 				// struggle + chokedown (R3), the victim playing the struggle when it is the player (R2); without Baka
 				// straight to the scene (R1); later turns straight to scenes, other victors joining.
-				g_enc.curStruggle = BakaPresent() && !g_enc.struggled.contains(t.target);   // not yet subdued: a struggle first
+				g_enc.curStruggle = BakaPresent() && !g_enc.struggled.contains(t.target) && !TiedByDeD(t.target);   // not yet subdued: a struggle first; S432: bound hands do not struggle
 				g_enc.curVictor = ok.front()->GetFormID();   // S1: the struggling victor
 				for (auto* a : ok) SendModEvent("DeD_DownedVictorJoin", a, "");
 				// S378 (user: "influence how likely it is for defeated characters to win struggles (not the player)"): a third
@@ -4451,6 +4837,7 @@ namespace
 				{   // S377 the defeat history (drafts, register 106); tattoo / makeup: once Baka says what it applied
 					const std::string vn = NameOf(ok.front()), hv = HistWho(target);
 					if (t.action == "strip") HistAct(std::format("{} stripped {}", vn, hv));
+					else if (t.action == "tie") g_tieGiven.insert(t.target);   // S432: the line comes once it is done
 					else if (t.action == "execute") HistAct(std::format("{} executed {}", vn, hv));
 					else if (t.action == "sell") HistAct(std::format("{} hauled {} off to be sold as a slave", vn, hv));
 					else if (t.action == "enslave") HistAct(std::format("{} took {} away as a slave", vn, hv));
@@ -4474,6 +4861,9 @@ namespace
 					t.action == "tattoo"   ? std::format("{} marks the beaten {} with ink and mocks them.", vn, tn) :
 					t.action == "makeup"   ? std::format("{} paints the beaten {}'s face and mocks them.", vn, tn) :
 					t.action == "execute"  ? std::format("{} stands over the beaten {} to finish them.", vn, tn) :
+					t.action == "tie" && t.sale == "sell"    ? std::format("{} binds the beaten {} hand and foot and makes it plain they will be sold at a slave auction.", vn, tn) :   // S444b draft (register 135)
+					t.action == "tie" && t.sale == "enslave" ? std::format("{} binds the beaten {} hand and foot and makes it plain they will be taken away as a slave.", vn, tn) :   // S444b draft
+					t.action == "tie"      ? std::format("{} binds the beaten {} hand and foot and mocks them.", vn, tn) :   // S432 draft
 					t.action == "sell"     ? std::format("{} sizes up the beaten {} like goods for the slave market.", vn, tn) :   // S371 draft
 					t.action == "enslave"  ? std::format("{} binds the beaten {} to take them away as a slave.", vn, tn) :         // S371 draft
 											 std::format("{} stands over the beaten {}.", vn, tn);
@@ -4506,6 +4896,101 @@ namespace
 		st.askedAt = Now();
 		SKSE::log::info("{} ENCOUNTER {:08X} asked again (turn {} of at most {}).", kTag, a_victor, st.turns + 1, cap);
 		AskVictor(a_victor, VictorCtx(a_victor, true));
+	}
+
+	std::vector<RE::Actor*> TieVictorsNear(RE::PlayerCharacter* a_pc, float a_max);   // below (S432)
+
+	// S444: one of a victor's extra turns while you lie bound - asked like "keep going", past both turn limits
+	bool BoundAsk(std::uint32_t a_victor)
+	{
+		const auto it = g_bound.asks.find(a_victor);
+		if (it == g_bound.asks.end() || it->second <= 0) return false;
+		auto& st = g_enc.vs[a_victor];
+		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_victor);
+		if (!a || a->IsDead() || a->IsInCombat() || st.pending) {
+			if (!st.pending) it->second = 0;
+			return false;
+		}
+		--it->second;
+		st.finished = false;
+		st.pending = true;
+		st.askedAt = Now();
+		SKSE::log::info("{} BOUND {} asked for an extra turn ({} more after this) (S444).", kTag, Name(a), it->second);
+		AskVictor(a_victor, VictorCtx(a_victor, true));
+		return true;
+	}
+
+	// S444 (user: "make the victor able to use and degrade you and your companions while you're tied (maybe everyone gets an
+	// additional turn with a max of 6 and a min of 3 to do regular defeat actions)"): the planned turns are over and you
+	// are still bound - every victor near gets an extra turn, 3 in all at least (round the victors again), 6 at most
+	bool BoundStart(RE::PlayerCharacter* a_pc)
+	{
+		g_bound.started = true;
+		const auto avail = TieVictorsNear(a_pc, std::max(Setting("encounter.radius") * 1.5f, 3000.0f));
+		if (avail.empty()) {
+			SKSE::log::info("{} BOUND: no victor near and free for extra turns (S444).", kTag);
+			return false;
+		}
+		const int n = std::clamp(static_cast<int>(avail.size()), 3, 6);
+		g_bound.granted = n;
+		for (int i = 0; i < n; ++i) ++g_bound.asks[avail[static_cast<std::size_t>(i) % avail.size()]->GetFormID()];
+		SKSE::log::info("{} BOUND: you are bound and their turns are done - {} extra turn(s) for {} victor(s) (S444).", kTag, n, std::min<std::size_t>(avail.size(), 6));
+		bool any = false;
+		for (const auto& [v, c] : std::unordered_map<std::uint32_t, int>(g_bound.asks)) any = BoundAsk(v) || any;
+		return any;
+	}
+
+	// S444b: the promised sales - bound -> the clock runs (game running); loose -> off; time up and no turn running -> the
+	// sale is the next turn
+	bool SaleTieAhead(const Sale& a_s)
+	{
+		for (std::size_t i = g_enc.turn; i < g_enc.turns.size(); ++i)
+			if (g_enc.turns[i].action == "tie" && g_enc.turns[i].sale == a_s.action && g_enc.turns[i].target == a_s.target) return true;
+		return false;
+	}
+
+	void SaleTick()
+	{
+		auto* ui = RE::UI::GetSingleton();
+		const float dt = Now() - g_saleLast;
+		g_saleLast = Now();
+		const bool run = dt > 0.0f && dt < 1.0f && !(ui && ui->GameIsPaused());
+		const float need = std::clamp(Setting("tie.sellwait"), 1.0f, 10.0f) * 60.0f;
+		for (auto it = g_sales.begin(); it != g_sales.end();) {
+			auto* tg = RE::TESForm::LookupByID<RE::Actor>(it->target);
+			auto* sv = RE::TESForm::LookupByID<RE::Actor>(it->victor);
+			const char* off = nullptr;
+			if (!tg || tg->IsDead() || g_api->GetPhase(it->target) != DeDDowned::Phase::Downed) off = "the person is gone or up";
+			else if (!sv || sv->IsDead()) off = "the seller is dead";
+			const bool bound = tg && TiedByDeD(it->target);
+			if (!off && !it->tied) {
+				if (bound) {
+					it->tied = true;
+					SKSE::log::info("{} SALE clock: {} is bound for {} - {:.0f} s to get loose (S444b).", kTag, Name(tg), it->action, need);
+					if (tg->IsPlayerRef()) PapyrusNotify(std::format("{} means to sell you. Get loose before they take you.", NameOf(sv)).c_str());   // draft (register 135)
+				} else if (!SaleTieAhead(*it) && !(g_enc.running && g_enc.turn < g_enc.turns.size() && g_enc.turns[g_enc.turn].sale == it->action &&
+				                                   g_enc.turns[g_enc.turn].target == it->target)) {
+					off = "the tying did not happen";
+				}
+			} else if (!off && !bound) {
+				off = "they got loose";
+			}
+			if (off) {
+				SKSE::log::info("{} SALE off: {} of {} - {} (S444b).", kTag, it->action, tg ? Name(tg) : std::string("?"), off);
+				it = g_sales.erase(it);
+				continue;
+			}
+			if (it->tied && run) it->waited += dt;
+			if (it->tied && it->waited >= need && !g_enc.running) {
+				EncTurn st{ { it->victor }, it->target, it->action };
+				st.due = true;
+				g_enc.turns.insert(g_enc.turns.begin() + static_cast<std::ptrdiff_t>(std::min(g_enc.turn, g_enc.turns.size())), st);
+				SKSE::log::info("{} SALE due: {} {} now, {:.0f} s after the tying (S444b).", kTag, it->action, Name(tg), it->waited);
+				it = g_sales.erase(it);
+				continue;
+			}
+			++it;
+		}
 	}
 
 	void QueuePick(std::uint32_t a_victor, const Pick& a_p, std::vector<EncTurn>& a_rob, std::vector<EncTurn>& a_other,
@@ -4624,6 +5109,8 @@ namespace
 		}
 		g_enc.stage = Encounter::Stage::Running;
 		g_enc.turn = 0;
+		g_bound = BoundStretch{};   // S444
+		g_sales.clear();            // S444b
 		g_turnsStarted = 0;   // S381
 		g_turnCounted = static_cast<std::size_t>(-1);   // S388 B5
 		SKSE::log::info("{} ENCOUNTER plan: {} turn(s){}{}.", kTag, g_enc.turns.size(),
@@ -4920,6 +5407,8 @@ namespace
 		if (auto* pl = RE::ProcessLists::GetSingleton()) {
 			pl->ForEachHighActor([&](RE::Actor* a) {
 				if (!a || a == a_player || a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
+				if (a->IsChild()) return RE::BSContainer::ForEachResult::kContinue;   // S432: never a victor, never a target
+				if (DomHandsOff(a)) return RE::BSContainer::ForEachResult::kContinue;   // S436 B3: DOM's people take no part
 				const float d = a->GetDistance(a_player);
 				if (IsCompanion(a)) {
 					if (d <= radius) companions.push_back(a);
@@ -4960,7 +5449,11 @@ namespace
 		g_encounter = true;
 		g_robLog.clear();   // S363 K3
 		g_enc.struggled.clear();   // S363 flow (R3): every encounter gets its own struggle
+		FellowHelpReset("a new encounter");   // S405
 		g_enc.blocked.clear();     // S363 S1
+		g_tieGiven.clear();        // S432
+		if (!g_tie.on) g_tie = TieState{};
+		g_tie.waiting = false;
 		g_enc.stage = Encounter::Stage::Deciding;
 		g_enc.targets.clear();
 		g_enc.targets.emplace_back("t0", a_player->GetFormID());
@@ -5705,6 +6198,12 @@ namespace
 	void StartCompanions(RE::PlayerCharacter* a_pc, std::vector<RE::Actor*> a_comps)
 	{
 		std::sort(a_comps.begin(), a_comps.end(), [&](RE::Actor* x, RE::Actor* y) { return x->GetDistance(a_pc) < y->GetDistance(a_pc); });
+		auto* nearest = a_comps.front();
+		std::erase_if(a_comps, [](RE::Actor* a) { return a->IsChild(); });   // S432: a child only ever helps up
+		if (a_comps.empty()) {
+			HelpPlayerUp(a_pc, nearest, "your side won");
+			return;
+		}
 		if (Setting("companions.advantage") < 0.5f || !g_skyrimNet || (!PublicSendCustomDecisionToLLM && !PublicSendCustomPromptToLLM)) {
 			HelpPlayerUp(a_pc, a_comps.front(), "your side won");
 			return;
@@ -5872,7 +6371,7 @@ namespace
 		std::vector<std::uint32_t> winners;
 		bool hostile = false;
 		for (const auto id : g_int.third)
-			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->GetDistance(a_pc) <= 4096.0f) {
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && !a->IsChild() && a->GetDistance(a_pc) <= 4096.0f) {   // S432
 				winners.push_back(id);
 				if (WouldAttack(a, a_pc)) {   // S378 AD3: aggression-hostile winners too (was IsHostileToActor only)
 					hostile = true;
@@ -6051,11 +6550,35 @@ namespace
 		SKSE::log::info("{} WAKE-GRACE over ({}): you can be seen again (S392).", kTag, why);
 	}
 
+	// ---- S405 (user, the [REV-215] test: "One bandit was downed when my party was defeated ... Is there a way that their
+	// fellows could use the help-up action on them?" - "Fix all three"): a level setting, "Fellows help their own up". Once
+	// per encounter for each beaten enemy of the party (kind "enemy": one the party beat) the level is rolled (Rarely 25%,
+	// Sometimes 50%, Often 75%, Very often always). On a win, the nearest watcher who is no enemy of theirs - not in their
+	// turn, a scene or a fight - leaves the watch, walks over (DeD_ReviveApproach to them), kneels 3 s and helps them all
+	// the way up (no time unable to fight: they won). Both then watch. It takes no turn; the helper's own turn, a scene,
+	// a fight, the down ending some other way or the encounter ending stop it.
+	struct FellowHelp
+	{
+		std::uint32_t target = 0;
+		bool          kneeling = false;
+		float         since = 0.0f;
+		float         lastPath = -100.0f;
+		float         bestDist = 1.0e9f;
+		float         bestAt = 0.0f;
+	};
+	std::unordered_map<std::uint32_t, FellowHelp> g_fellowHelp;     // helper -> state (game thread)
+	std::unordered_set<std::uint32_t>             g_fellowRolled;   // beaten enemies whose roll is done this encounter
+	std::unordered_set<std::uint32_t>             g_fellowWon;      // rolled and won, waiting for a free helper
+	std::unordered_set<std::uint32_t>             g_fellowUp;       // helped up this encounter: they watch too
+
 	struct VictorWatch
 	{
 		bool  held = false;
 		float lastWalk = -100.0f;
 		std::uint32_t focus = 0x14;   // S398: whom they watch - the player, or a downed companion
+		int   slot = -1;              // S405: their place on the ring around the focus
+		std::uint32_t sentFocus = 0;  // S405: the ring last asked for (focus, slot)
+		int   sentSlot = -1;
 	};
 	std::unordered_map<std::uint32_t, VictorWatch> g_watch;
 
@@ -6078,23 +6601,156 @@ namespace
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) SendModEvent("DeD_VictorWatch", pc, "clear");
 	}
 
+	void FellowHelpStop(std::uint32_t a_helper, FellowHelp& a_h, const char* a_why)
+	{
+		if (auto* a = RE::TESForm::LookupByID<RE::Actor>(a_helper)) {
+			if (a_h.kneeling) StopKneel(a);
+			SKSE::log::info("{} FELLOW-HELP {}: stops helping {} ({}) (S405).", kTag, Name(a), Name(RE::TESForm::LookupByID<RE::Actor>(a_h.target)), a_why);
+		}
+	}
+
+	void FellowHelpReset(const char* a_why)
+	{
+		for (auto& [id, h] : g_fellowHelp) FellowHelpStop(id, h, a_why);
+		if (!g_fellowHelp.empty() || !g_fellowUp.empty() || !g_fellowRolled.empty())
+			SKSE::log::info("{} FELLOW-HELP reset ({}): {} helping, {} helped up, {} rolled (S405).", kTag, a_why, g_fellowHelp.size(), g_fellowUp.size(), g_fellowRolled.size());
+		g_fellowHelp.clear();
+		g_fellowRolled.clear();
+		g_fellowWon.clear();
+		g_fellowUp.clear();
+	}
+
+	void FellowHelpTick()
+	{
+		static float next = 0.0f;
+		if (!g_api || Now() < next) return;
+		next = Now() + 0.5f;
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		const bool encounter = g_enc.stage != Encounter::Stage::Idle && !g_enc.friendly && !g_int.on && pc && !pc->IsDead();
+		if (!encounter) {
+			if (!g_fellowHelp.empty() || !g_fellowWon.empty()) FellowHelpReset("the encounter is over");
+			return;
+		}
+		std::unordered_set<std::uint32_t> acting;
+		if (g_enc.running && g_enc.turn < g_enc.turns.size())
+			for (const auto v : g_enc.turns[g_enc.turn].victors) acting.insert(v);
+		// step each helper
+		for (auto it = g_fellowHelp.begin(); it != g_fellowHelp.end();) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(it->first);
+			auto& h = it->second;
+			auto* t = RE::TESForm::LookupByID<RE::Actor>(h.target);
+			const char* why = nullptr;
+			if (!a || a->IsDead() || a->IsDisabled()) why = "the helper is gone";
+			else if (acting.contains(it->first)) why = "their own turn";
+			else if (a->IsInCombat()) why = "a fight";
+			else if (InScene(a)) why = "a scene";
+			else if (!t || t->IsDead() || g_api->GetPhase(h.target) != DeDDowned::Phase::Downed) why = "the one they went to is no longer down";
+			else if (InScene(t)) why = "the one they went to is in a scene";
+			if (why) {
+				FellowHelpStop(it->first, h, why);
+				if (t && !t->IsDead() && g_api->GetPhase(h.target) == DeDDowned::Phase::Downed) g_fellowWon.insert(h.target);   // another may go
+				it = g_fellowHelp.erase(it);
+				continue;
+			}
+			const float d = a->GetDistance(t);
+			if (!h.kneeling) {
+				if (d <= kReviveReach + 20.0f) {
+					h.kneeling = true;
+					h.since = Now();
+					if (g_kneelIdle && a->GetActorRuntimeData().currentProcess) a->GetActorRuntimeData().currentProcess->PlayIdle(a, g_kneelIdle, t);
+					SKSE::log::info("{} FELLOW-HELP {}: beside {}, kneels (S405).", kTag, Name(a), Name(t));
+				} else {
+					if (d < h.bestDist - 50.0f) {
+						h.bestDist = d;
+						h.bestAt = Now();
+					}
+					if (Now() - h.bestAt > 20.0f) {
+						FellowHelpStop(it->first, h, std::format("stuck {:.0f} units away", d).c_str());
+						it = g_fellowHelp.erase(it);
+						continue;
+					}
+					if (Now() - h.lastPath > 6.0f) {   // PathToReference gives up when interrupted: asked again
+						h.lastPath = Now();
+						SendModEvent("DeD_ReviveApproach", a, std::to_string(static_cast<std::int32_t>(h.target)));
+					}
+				}
+			} else if (Now() - h.since >= 3.0f) {
+				StopKneel(a);
+				g_api->Recover(h.target, true);
+				t->StopCombat();
+				g_fellowUp.insert(h.target);
+				Narrate("ded_fellow_helpup", std::format("{} helps {} back to their feet.", NameOf(a), NameOf(t)), a, t);   // draft (register 125)
+				SKSE::log::info("{} FELLOW-HELP {}: helped {} all the way up - both watch now (S405).", kTag, Name(a), Name(t));
+				it = g_fellowHelp.erase(it);
+				continue;
+			}
+			++it;
+		}
+		// roll for each beaten enemy of the party, once per encounter
+		const int lvl = Level("encounter.fellowhelp");
+		if (lvl <= 0 || g_testQuiet || Now() - g_enc.decideStart < 10.0f) return;
+		std::vector<RE::Actor*> beaten;
+		if (auto* pl = RE::ProcessLists::GetSingleton())
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (a && !a->IsDead() && !IsCompanion(a) && IsHumanoid(a) && g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::Downed &&
+					KindOf(a->GetFormID()) == "enemy" && a->GetDistance(pc) <= 4096.0f)
+					beaten.push_back(a);
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		static constexpr int kChance[] = { 0, 25, 50, 75, 100 };
+		for (auto* b : beaten) {
+			const auto bid = b->GetFormID();
+			if (!g_fellowRolled.contains(bid)) {
+				g_fellowRolled.insert(bid);
+				const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
+				const bool won = roll < kChance[lvl];
+				SKSE::log::info("{} FELLOW-HELP roll for {}: {} vs {}% -> {} (S405).", kTag, Name(b), roll, kChance[lvl], won ? "a fellow may help them up" : "left down");
+				if (won) g_fellowWon.insert(bid);
+			}
+			if (!g_fellowWon.contains(bid) || InScene(b)) continue;
+			bool taken = false;
+			for (const auto& [hid, h] : g_fellowHelp)
+				if (h.target == bid) taken = true;
+			if (taken) continue;
+			RE::Actor* best = nullptr;
+			float bd = 3000.0f;
+			for (const auto& [wid, w] : g_watch) {
+				auto* a = RE::TESForm::LookupByID<RE::Actor>(wid);
+				if (!a || a->IsDead() || acting.contains(wid) || g_fellowHelp.contains(wid) || a->IsInCombat() || InScene(a)) continue;
+				if (a->IsHostileToActor(b) || b->IsHostileToActor(a)) continue;   // their own side only
+				if (const float dd = a->GetDistance(b); dd < bd) {
+					bd = dd;
+					best = a;
+				}
+			}
+			if (!best) continue;   // nobody free now: tried again next time
+			g_fellowWon.erase(bid);
+			VictorWatchOff(best->GetFormID(), "goes to help a fellow up");
+			auto& h = g_fellowHelp[best->GetFormID()];
+			h.target = bid;
+			h.bestAt = Now();
+			SKSE::log::info("{} FELLOW-HELP {}: leaves the watch to help {} up ({:.0f} units away) (S405).", kTag, Name(best), Name(b), bd);
+		}
+	}
+
 	void VictorWatchTick()
 	{
 		static float next = 0.0f;
 		if (!g_api || Now() < next) return;
 		next = Now() + 0.5f;
 		auto* pc = RE::PlayerCharacter::GetSingleton();
-		const bool encounter = g_enc.stage != Encounter::Stage::Idle && !g_enc.friendly && !g_int.on;
+		const bool encounter = g_enc.stage != Encounter::Stage::Idle && !g_enc.friendly && !g_int.on && !g_tie.waiting;   // S432
 		const bool linger = g_after.stage == 3 || g_after.stage == 4;
 		std::unordered_set<std::uint32_t> want;
 		if (pc && !pc->IsDead() && (encounter || linger) && Setting("encounter.watch") >= 0.5f && !g_testQuiet) {
 			std::vector<std::uint32_t> ids = encounter ? g_enc.victors : g_after.victors;
 			for (const auto id : RosterNow()) ids.push_back(id);
+			for (const auto id : g_fellowUp) ids.push_back(id);   // S405: helped up by a fellow - they watch too
 			std::unordered_set<std::uint32_t> acting;
 			if (encounter && g_enc.running && g_enc.turn < g_enc.turns.size())
 				for (const auto v : g_enc.turns[g_enc.turn].victors) acting.insert(v);
 			for (const auto id : ids) {
-				if (want.size() >= 12 || acting.contains(id)) continue;
+				if (want.size() >= 12 || acting.contains(id) || g_fellowHelp.contains(id) || want.contains(id)) continue;
 				auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
 				if (!a || a->IsDead() || a->IsDisabled() || IsCompanion(a) || !IsHumanoid(a) || a->IsInCombat() || InScene(a)) continue;
 				if (g_api->GetPhase(id) != DeDDowned::Phase::None || a->GetDistance(pc) > 4096.0f) continue;
@@ -6149,6 +6805,7 @@ namespace
 				w.focus = 0x14;
 				w.held = false;
 				w.lastWalk = -100.0f;
+				w.slot = -1;
 			}
 			if (fresh && byComp < wantComp) {
 				w.focus = comps[static_cast<std::size_t>(byComp) % comps.size()];
@@ -6156,21 +6813,37 @@ namespace
 			}
 			auto* f = RE::TESForm::LookupByID<RE::Actor>(w.focus);
 			if (!f) f = pc;
-			const std::string arg = std::format("|{}", static_cast<std::int32_t>(f->GetFormID()));
+			// S405 (the [REV-215] test: the orc's scene ended at once - SexLab "Animation synchronization failed" while the
+			// watchers walked up to the player, into the scene's spot): no watcher walks up to anyone any more. Each keeps a
+			// place on a ring around the one it watches (KeepOffsetFromActor), 380 or 470 units out, the places spread by
+			// the golden angle so any number stand apart; the place follows the focus, it is never on it, and a scene
+			// there is never walked into. Asked once per place; again only when one is stuck far off for 10 s.
+			if (w.slot < 0) {
+				std::unordered_set<int> used;
+				for (const auto& [wid, ww] : g_watch)
+					if (wid != id && ww.focus == w.focus && ww.slot >= 0) used.insert(ww.slot);
+				int s = 0;
+				while (used.contains(s)) ++s;
+				w.slot = s;
+			}
 			const std::string whom = f == pc ? std::string("you") : Name(f);
+			const float ring = (w.slot % 2) ? 470.0f : 380.0f;
+			const float deg = std::fmod(static_cast<float>(w.slot) * 137.5f, 360.0f);
+			const float rad = deg * 3.14159265f / 180.0f;
 			const float d = a->GetDistance(f);
-			if (d > 600.0f) {
-				if (Now() - w.lastWalk > 6.0f) {   // PathToReference gives up when interrupted: asked again
-					if (w.lastWalk < 0.0f || w.held)
-						SKSE::log::info("{} WATCH {}: {:.0f} units away - walks up to {} (S389 / S398).", kTag, Name(a), d, whom);
-					w.lastWalk = Now();
-					w.held = false;
-					SendModEvent("DeD_VictorWatch", a, "walk" + arg);
-				}
-			} else if (!w.held) {
+			const bool newPlace = w.sentFocus != f->GetFormID() || w.sentSlot != w.slot;
+			if (newPlace || (d > ring + 500.0f && Now() - w.lastWalk > 10.0f)) {
+				w.lastWalk = Now();
+				w.held = false;
+				w.sentFocus = f->GetFormID();
+				w.sentSlot = w.slot;
+				SendModEvent("DeD_VictorWatch", a, std::format("ring|{}|{:.0f}|{:.0f}|{:.0f}", static_cast<std::int32_t>(f->GetFormID()),
+					ring * std::sin(rad), ring * std::cos(rad), std::fmod(deg + 180.0f, 360.0f)));
+				SKSE::log::info("{} WATCH {}: {} - keeps a place {:.0f} units from {} (place {}, {:.0f} deg), {:.0f} units away now (S405).",
+					kTag, Name(a), newPlace ? "takes a place" : "far from the place, asked again", ring, whom, w.slot, deg, d);
+			} else if (!w.held && d <= ring + 150.0f) {
 				w.held = true;
-				SendModEvent("DeD_VictorWatch", a, "hold" + arg);
-				SKSE::log::info("{} WATCH {}: stands {:.0f} units from {} and watches ({} watching) (S389 / S398).", kTag, Name(a), d, whom, g_watch.size());
+				SKSE::log::info("{} WATCH {}: at the place, {:.0f} units from {} - watches ({} watching) (S405).", kTag, Name(a), d, whom, g_watch.size());
 			}
 		}
 	}
@@ -6216,7 +6889,7 @@ namespace
 			clearSince = 0.0f;
 			return false;
 		};
-		if (Setting("after.cometo") < 0.5f || g_testQuiet) return false;
+		if (Setting("after.cometo") < 0.5f || g_testQuiet || g_tie.on) return false;   // S432: bound - the knots first
 		if (KindOf(0x14) != "party" || g_creature.on || AfterActive() || InScene(a_pc) || g_int.on) return false;
 		if (a_sinceDown < 12.0f) return false;
 		if (a_pc->IsInCombat()) return no("you are still in combat");
@@ -6380,12 +7053,35 @@ namespace
 			return;
 		}
 		TakeAgainAnswers();
+		SaleTick();   // S444b
 		// Running: no turn in progress -> the next queued one, else wait for keep-going answers, else the end
 		if (!g_enc.running) {
 			if (InScene(player)) return;   // S359: a scene the encounter did not start: no new turn and no end until it is over
 			if (g_enc.turn < g_enc.turns.size()) StartTurn();
 			if (g_turnWaiting) return;   // S376 AB5: a turn waits for its victors to finish fighting
 			if (!g_enc.running && !AnyPending()) {
+				if (g_tie.on || g_tie.asking) {   // S432: they are done with you, but you are still bound - no fade yet
+					if (g_tie.on && !g_bound.started && BoundStart(player)) return;   // S444: first the extra turns
+					if (!g_sales.empty()) return;   // S444b: a sale is coming - no fade
+					if (!g_tie.waiting) {
+						g_tie.waiting = true;
+						g_bound.lastAt = Now();
+						SKSE::log::info("{} TIE: the victors have had their turns and you are bound - they drift off; everything fades in {:.0f} min unless you get loose (S432, S444).",
+							kTag, std::clamp(Setting("tie.wait"), 1.0f, 10.0f));
+					}
+					// S444: the wait counts only while the game runs (no pause, no menu)
+					auto* ui = RE::UI::GetSingleton();
+					const float dt = Now() - g_bound.lastAt;
+					g_bound.lastAt = Now();
+					if (dt > 0.0f && dt < 1.0f && !(ui && ui->GameIsPaused()) && !g_tie.asking) g_bound.waited += dt;
+					if (!g_tie.on || g_tie.asking || g_bound.waited < std::clamp(Setting("tie.wait"), 1.0f, 10.0f) * 60.0f) return;
+					if (!g_bound.logged) {
+						g_bound.logged = true;
+						SKSE::log::info("{} TIE fade: bound {:.0f} s after the last turn, not loose, not sold - the encounter ends as usual (S444).", kTag, g_bound.waited);
+						HistAct("they left you bound until everything went dark");   // draft (register 135)
+					}
+				}
+				if (!g_sales.empty()) return;   // S444b: a bound companion's sale is coming - the encounter waits for it
 				// S374 26.4: the last victor finishes speaking first (no beat for 4 s and nobody busy), at most 20 s
 				static float waitStart = 0.0f;
 				if (waitStart <= 0.0f) waitStart = Now();
@@ -6453,8 +7149,11 @@ namespace
 					SKSE::log::info("{} ENCOUNTER: the struggle was won against one victor - {} other victor(s) of that turn get it back (V4).", kTag, rest.victors.size());
 				}
 			}
-			if (Setting("encounter.keepgoing") >= 0.5f && ended.action != "rob")
+			if (g_bound.started) {   // S444: the bound stretch - only the extra turns
+				for (const auto v : ended.victors) BoundAsk(v);
+			} else if (Setting("encounter.keepgoing") >= 0.5f && ended.action != "rob") {
 				for (const auto v : ended.victors) AskAgain(v);
+			}
 			if (g_enc.turn < g_enc.turns.size()) StartTurn();
 		}
 	}
@@ -6736,12 +7435,24 @@ namespace
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		auto* st = pc ? pc->AsActorState() : nullptr;
 		if (!pc || !st || pc->IsDead() || InHandback(0x14)) return;
-		const bool pause = InScene(pc) || PlayerTurnAnimated();   // a scene or Baka's animated outcome needs the player free
+		const bool busy = InScene(pc) || PlayerTurnAnimated();   // a scene or Baka's animated outcome needs the player free
+		const bool tied = TiePose(0x14);                         // S432: so does the bound pose
+		const bool pause = busy || tied;
+		if (busy && g_tie.poseStep > 0) {   // S432: asked again once they are done
+			g_tie.poseStep = 0;
+			g_tie.spotSet = false;   // S443
+			g_tie.poseFails = 0;
+			g_tie.poseAt = Now() + 0.5f;
+		}
 		if (pause) {
 			if (!g_rawPaused) {
 				g_rawPaused = true;
 				if (st->IsBleedingOut()) st->actorState1.lifeState = RE::ACTOR_LIFE_STATE::kAlive;
-				SKSE::log::info("{} PLAYER-POSE paused: a scene or an animated turn (P3).", kTag);
+				SKSE::log::info("{} PLAYER-POSE paused: {} (P3).", kTag, busy ? "a scene or an animated turn" : "you are bound (S432)");
+			}
+			if (tied && !busy) {
+				TieHoldControls();   // S443
+				TiePoseHold(pc);
 			}
 			return;
 		}
@@ -6948,6 +7659,374 @@ namespace
 		const float m = std::hypot(v.x, v.y);
 		if (m > 1.0f) v = { v.x / m, v.y / m };
 		return v;
+	}
+
+	// ---- S432: the player's bonds. Left and right in turn (keys or stick) = pulling at the knots; eight pulls are one try.
+	// A try loosens them or fails; a failed one may be noticed by a victor near, and the AI decides what that victor does.
+	std::mutex                             g_tieMx;
+	int                                    g_tieGen = 0;        // under g_tieMx: the open question
+	bool                                   g_tieAnswered = false;
+	std::unordered_map<std::string, float> g_tieProbs;          // empty = no usable answer
+
+	float DaysNow()
+	{
+		auto* cal = RE::Calendar::GetSingleton();
+		return cal ? cal->GetDaysPassed() : 0.0f;
+	}
+
+	std::vector<RE::Actor*> TieVictorsNear(RE::PlayerCharacter* a_pc, float a_max)
+	{
+		std::vector<RE::Actor*> out;
+		if (g_enc.stage == Encounter::Stage::Idle || g_enc.friendly) return out;
+		for (const auto v : g_enc.victors) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(v);
+			if (!a || a->IsDead() || a->IsDisabled() || a->IsChild() || !IsHumanoid(a) || !a->Is3DLoaded() || a->IsInCombat() || InScene(a)) continue;
+			if (g_api->GetPhase(v) != DeDDowned::Phase::None || a->GetDistance(a_pc) > a_max) continue;
+			if (g_enc.running && g_enc.turn < g_enc.turns.size()) {
+				const auto& vs = g_enc.turns[g_enc.turn].victors;
+				if (std::find(vs.begin(), vs.end(), v) != vs.end()) continue;
+			}
+			out.push_back(a);
+		}
+		std::sort(out.begin(), out.end(), [&](RE::Actor* x, RE::Actor* y) { return x->GetDistance(a_pc) < y->GetDistance(a_pc); });
+		return out;
+	}
+
+	bool TieUseAllowed(std::uint32_t a_victor)
+	{
+		const int cap = TurnCap();
+		return g_tie.uses < 2 && g_enc.stage == Encounter::Stage::Running && Level("out.sex") > 0 && NeedMet(NeedOf("out.sex")) &&
+		       !g_enc.blocked.contains(PairKey(a_victor, 0x14)) && (cap == 0 || g_turnsStarted < cap);
+	}
+
+	// a_free: the player is loose and this victor sees it (grab again / let go); else a failed try was noticed
+	void TieAsk(RE::PlayerCharacter* a_pc, RE::Actor* a_victor, bool a_free)
+	{
+		g_tie.asking = true;
+		g_tie.askFree = a_free;
+		g_tie.asker = a_victor->GetFormID();
+		g_tie.askedAt = Now();
+		int gen = 0;
+		{
+			std::lock_guard lk(g_tieMx);
+			gen = ++g_tieGen;
+			g_tieAnswered = false;
+			g_tieProbs.clear();
+		}
+		const bool use = !a_free && TieUseAllowed(g_tie.asker);
+		const auto ctx = utf8safe::Dump(nlohmann::json{ { "victorId", g_tie.asker }, { "playerId", a_pc->GetFormID() }, { "playerName", NameOf(a_pc) },
+			{ "location", g_enc.location }, { "free", a_free }, { "loose", static_cast<int>(g_tie.loose * 100.0f) }, { "use", use } });
+		bool queued = false;
+		if (!g_testQuiet && Setting("encounter.weighted") >= 0.5f && PublicSendCustomDecisionToLLM)
+			queued = PublicSendCustomDecisionToLLM("ded_downed/tied_choice", ctx.c_str(), 0, [gen](const char*, const char* a_json, int a_success) {
+				std::unordered_map<std::string, float> probs;
+				if (a_success == 1 && a_json) {
+					const auto j = nlohmann::json::parse(a_json, nullptr, false);
+					if (j.is_object() && j.contains("answers") && j["answers"].is_object() && j["answers"].contains("action") && j["answers"]["action"].is_object()) {
+						const auto& an = j["answers"]["action"];
+						if (an.contains("probabilities") && an["probabilities"].is_object())
+							for (auto& [k, v] : an["probabilities"].items())
+								if (v.is_number()) probs[Lower(Trim(k))] = std::max(v.get<float>(), 0.0f);   // hard rule 9
+						if (probs.empty() && an.contains("choice") && an["choice"].is_string()) probs[Lower(Trim(an["choice"].get<std::string>()))] = 1.0f;
+					}
+				}
+				std::lock_guard lk(g_tieMx);
+				if (gen != g_tieGen) return;
+				g_tieProbs = std::move(probs);
+				g_tieAnswered = true;
+			});
+		if (!queued) {   // the AI is off or not there: the fixed odds in TieAnswer
+			std::lock_guard lk(g_tieMx);
+			g_tieAnswered = true;
+		}
+		SKSE::log::info("{} TIE ask {}: {} ({}) (S432).", kTag, Name(a_victor), a_free ? "you are loose - grab again or let go" : "a failed try was noticed",
+			queued ? "the AI decides" : "fixed odds");
+	}
+
+	// loose: what comes next. Turns still to come: you stay down for them. Victors near: their usual end (the fade).
+	// Nobody near: you get up where you lie, hurt, with your companions.
+	void TieRelease(RE::PlayerCharacter* a_pc, const char* a_why)
+	{
+		if (g_api->GetPhase(0x14) != DeDDowned::Phase::Downed || AfterActive()) return;
+		if (g_int.on) {
+			SKSE::log::info("{} TIE release ({}): the interrupted encounter's own hold decides when you get up (S432).", kTag, a_why);
+			return;
+		}
+		if (g_enc.stage != Encounter::Stage::Idle) {
+			const bool more = g_enc.stage == Encounter::Stage::Deciding || g_enc.running || g_enc.turn < g_enc.turns.size() || AnyPending();
+			const bool close = !TieVictorsNear(a_pc, 2000.0f).empty();
+			if (more || close) {
+				SKSE::log::info("{} TIE release ({}): {} (S432).", kTag, a_why, more ? "the encounter goes on" : "victors are near - the encounter ends as usual");
+				return;
+			}
+		} else if (!Fight(a_pc).hostiles.empty()) {
+			SKSE::log::info("{} TIE release ({}): enemies are near and no encounter runs - you stay down (S432).", kTag, a_why);
+			return;
+		}
+		SKSE::log::info("{} TIE release ({}): nobody near - you get up where you lie, hurt, no fade (S432).", kTag, a_why);
+		HistEnd("You worked yourself loose and got away.");   // draft (register 128)
+		EncounterAbort("loose, and nobody near", 0.3f);
+		ApplyWound(a_pc);
+		PapyrusNotify("You are free, and nobody is watching. You get to your feet.");   // draft (register 128)
+	}
+
+	// S443 (user's 0.6.5 test: "getting loose from being tied should restart combat"): loose while victors are near and
+	// nobody binds you again - DeD lets the whole party up and the victors near attack.
+	void TieFight(RE::PlayerCharacter* a_pc, const char* a_why, const std::vector<RE::Actor*>& a_foes)
+	{
+		if (g_api->GetPhase(0x14) != DeDDowned::Phase::Downed || AfterActive() || g_int.on) {
+			TieRelease(a_pc, a_why);
+			return;
+		}
+		std::vector<std::uint32_t> ids;
+		std::string names;
+		for (auto* a : a_foes) {
+			ids.push_back(a->GetFormID());
+			names += (names.empty() ? "" : ", ") + Name(a);
+		}
+		SKSE::log::info("{} TIE fight ({}): you are loose and {} near - the fight starts again (S443).", kTag, a_why, names);
+		HistEnd("You got loose, and the fight began again.");   // draft (register 134)
+		EncounterAbort("loose - the fight starts again", 0.3f);
+		int n = 0;
+		for (const auto id : ids)
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && !a->IsDisabled()) {
+				a->StartCombat(a_pc);
+				++n;
+			}
+		SKSE::log::info("{} TIE fight: {} of them turned on you (S443).", kTag, n);
+		PapyrusNotify("You are loose, and they have seen it.");   // draft (register 134)
+	}
+
+	// a_escaped (S443): you got loose yourself, or the bonds gave - victors near fight; false: let go (a victor's pity,
+	// "Never") - the encounter ends as before
+	void TieFree(RE::PlayerCharacter* a_pc, const char* a_why, bool a_mayGrab, bool a_escaped = true)
+	{
+		TieOff(a_why);
+		const auto close = TieVictorsNear(a_pc, 2000.0f);
+		if (a_mayGrab && !g_tie.grabbed && !close.empty() && Level("out.tie") > 0 && !g_int.on) {
+			TieAsk(a_pc, close.front(), true);
+			return;
+		}
+		if (a_escaped && !close.empty()) {
+			TieFight(a_pc, a_why, close);
+			return;
+		}
+		TieRelease(a_pc, a_why);
+	}
+
+	// from ModEventSink: Baka reports the tying of the player done
+	void TieStart(RE::Actor* a_by)
+	{
+		const bool grabbed = g_tie.grabbed;
+		const int uses = g_tie.uses;
+		const bool again = g_tie.regrabBy != 0;
+		g_tie = TieState{};
+		g_tie.on = true;
+		g_tie.grabbed = grabbed || again;
+		g_tie.uses = uses;
+		g_tie.loose = again ? 0.3f : 0.0f;
+		const float hours = std::clamp(Setting("tie.hours"), 1.0f, 24.0f);
+		g_tie.endDay = DaysNow() + hours / 24.0f;
+		g_api->SetRestrained(0x14, true, "baka_tie", hours);
+		g_api->SetSetting("tie.loose", g_tie.loose);
+		g_api->SetSetting("tie.grabbed", g_tie.grabbed ? 1.0f : 0.0f);
+		SKSE::log::info("{} TIE on: {} bound you, {:.0f} game h at most{} (S432).", kTag, Name(a_by), hours, again ? ", the second and last grab" : "");
+	}
+
+	void TieTry(RE::PlayerCharacter* a_pc)
+	{
+		g_tie.nextTry = Now() + 4.0f;
+		std::uniform_real_distribution<float> u(0.0f, 1.0f);
+		if (u(g_rng) < 0.6f) {
+			g_tie.loose = std::min(1.0f, g_tie.loose + 0.15f + 0.1f * u(g_rng));
+			g_api->SetSetting("tie.loose", g_tie.loose);
+			SKSE::log::info("{} TIE try: gives, {:.0f}% loose (S432).", kTag, g_tie.loose * 100.0f);
+			if (g_tie.loose >= 0.995f) {
+				PapyrusNotify("The knots come undone. Your hands are free.");   // draft (register 128)
+				TieFree(a_pc, "you worked the knots loose", true);
+			} else {
+				PapyrusNotify(std::format("The knots give a little. ({:.0f}% loose)", g_tie.loose * 100.0f).c_str());   // draft
+			}
+			return;
+		}
+		PapyrusNotify("The knots hold.");   // draft
+		RE::Actor* seen = nullptr;
+		if (Now() - g_tie.noticedAt >= 25.0f)
+			for (auto* a : TieVictorsNear(a_pc, 1500.0f)) {
+				bool los = false;
+				const bool sees = a->HasLineOfSight(a_pc, los);
+				if (sees && u(g_rng) < (a->GetDistance(a_pc) < 600.0f ? 0.7f : 0.4f)) {
+					seen = a;
+					break;
+				}
+			}
+		SKSE::log::info("{} TIE try: fails, {:.0f}% loose; noticed by {} (S432).", kTag, g_tie.loose * 100.0f, seen ? Name(seen) : std::string("nobody"));
+		if (seen) {
+			g_tie.noticedAt = Now();
+			TieAsk(a_pc, seen, false);
+		}
+	}
+
+	void TieAnswer(RE::PlayerCharacter* a_pc)
+	{
+		std::unordered_map<std::string, float> probs;
+		{
+			std::lock_guard lk(g_tieMx);
+			if (!g_tieAnswered && Now() - g_tie.askedAt < 25.0f) return;
+			probs = g_tieProbs;
+			++g_tieGen;   // a late answer is dropped
+		}
+		g_tie.asking = false;
+		auto* v = RE::TESForm::LookupByID<RE::Actor>(g_tie.asker);
+		const bool able = v && !v->IsDead() && !v->IsInCombat() && g_api->GetPhase(g_tie.asker) == DeDDowned::Phase::None;
+		std::vector<std::pair<std::string, float>> w;
+		if (g_tie.askFree) {
+			w = { { "grab", 0.5f }, { "fight", 0.5f } };   // S443: let_go -> fight
+			if (const auto it = probs.find("let_go"); it != probs.end() && !probs.contains("fight")) probs["fight"] = it->second;   // an older prompt
+		} else {
+			w = { { "taunt", 0.4f }, { "tighten", 0.3f }, { "leave", 0.2f }, { "loosen", 0.03f } };
+			if (TieUseAllowed(g_tie.asker)) w.emplace_back("use", 0.1f);
+		}
+		float aiSum = 0.0f;
+		for (const auto& [k, x] : w)
+			if (const auto it = probs.find(k); it != probs.end()) aiSum += it->second;
+		const bool ai = aiSum > 0.0f;
+		float sum = 0.0f;
+		for (auto& [k, x] : w) {
+			if (ai) x = probs.contains(k) ? probs[k] : 0.0f;
+			if (k == "use") x *= kLevelMult[Level("out.sex")];
+			sum += x;
+		}
+		std::string act = g_tie.askFree ? "fight" : "leave";
+		if (able && sum > 0.0f) {
+			float r = std::uniform_real_distribution<float>(0.0f, sum)(g_rng);
+			for (const auto& [k, x] : w) {
+				if (x <= 0.0f) continue;
+				act = k;
+				if ((r -= x) <= 0.0f) break;
+			}
+		}
+		SKSE::log::info("{} TIE answer {}: {} ({}) (S432).", kTag, Name(v), act, !able ? "no longer able" : ai ? "the AI" : "fixed odds");
+		const std::string vn = v ? NameOf(v) : std::string("They"), pn = NameOf(a_pc);
+		if (g_tie.askFree) {
+			if (act == "grab" && g_enc.stage == Encounter::Stage::Running && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed && !AfterActive()) {
+				g_tie.grabbed = true;
+				g_tie.regrabBy = g_tie.asker;
+				g_tieGiven.erase(0x14);
+				const auto at = std::min(g_enc.turn + (g_enc.running ? 1 : 0), g_enc.turns.size());
+				g_enc.turns.insert(g_enc.turns.begin() + static_cast<std::ptrdiff_t>(at), EncTurn{ { g_tie.asker }, 0x14, "tie" });
+				Beat("speak.tie", "ded_downed_beat", std::format("{} sees that {} has slipped the knots and comes to bind them again.", vn, pn), v, a_pc, "the second grab");
+				PapyrusNotify(std::format("{} has seen that you are loose.", vn).c_str());   // draft (register 128)
+			} else {
+				const auto close = TieVictorsNear(a_pc, 2000.0f);   // S443: not bound again - the fight starts again
+				if (!close.empty()) TieFight(a_pc, act == "grab" ? "they could not bind you again" : "they did not bind you again", close);
+				else TieRelease(a_pc, "let go");
+			}
+			return;
+		}
+		if (!g_tie.on) return;   // the bonds ended while the question was out
+		if (act == "taunt") {
+			Beat("speak.tie", "ded_downed_beat", std::format("{} catches the bound {} working at the knots and taunts them for it.", vn, pn), v, a_pc, "caught at the knots");
+		} else if (act == "tighten") {
+			g_tie.loose = std::max(0.0f, g_tie.loose - 0.2f);
+			g_api->SetSetting("tie.loose", g_tie.loose);
+			Beat("speak.tie", "ded_downed_beat", std::format("{} catches the bound {} working at the knots and pulls them tight again.", vn, pn), v, a_pc, "the knots tightened");
+			PapyrusNotify(std::format("{} pulls the knots tight again. ({:.0f}% loose)", vn, g_tie.loose * 100.0f).c_str());   // draft
+		} else if (act == "use") {
+			++g_tie.uses;
+			g_enc.vs[g_tie.asker].finished = true;   // this one act, no "keep going" ask after it
+			g_enc.turns.push_back({ { g_tie.asker }, 0x14, "sex" });
+			g_tie.waiting = false;
+		} else if (act == "loosen") {
+			Beat("speak.tie", "ded_downed_beat", std::format("{} looks at the bound {} for a while, then cuts them loose.", vn, pn), v, a_pc, "cut loose by a victor");
+			HistAct(std::format("{} cut you loose", vn));   // draft
+			PapyrusNotify(std::format("{} cuts you loose.", vn).c_str());   // draft
+			TieFree(a_pc, "a victor cut you loose", false, false);
+		}
+	}
+
+	void TieTick()   // every frame
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc || !g_api) return;
+		const bool down = !pc->IsDead() && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed;
+		static float slow = 0.0f;
+		if (Now() >= slow) {
+			slow = Now() + 0.25f;
+			const bool held = TiedByDeD(0x14);
+			if (!g_tie.on && held) {
+				if (down && !AfterActive()) {   // after a load: the restraint is in the save
+					g_tie = TieState{};
+					g_tie.on = true;
+					g_tie.loose = std::clamp(g_api->GetSetting("tie.loose", 0.0f), 0.0f, 0.95f);
+					g_tie.grabbed = g_api->GetSetting("tie.grabbed", 0.0f) >= 0.5f;
+					g_tie.poseAt = Now() + 2.0f;
+					g_tieGiven.insert(0x14);
+					SKSE::log::info("{} TIE resumed: you are bound in this save, {:.0f}% loose (S432).", kTag, g_tie.loose * 100.0f);
+				} else {
+					if (g_tie.upSince <= 0.0f) g_tie.upSince = Now();
+					if (Now() - g_tie.upSince > 3.0f) TieOff("up, and still marked as bound");
+				}
+			} else if (g_tie.on) {
+				if (pc->IsDead() || AfterActive()) {
+					TieOff(pc->IsDead() ? "you died" : "the \"after\" runs");
+				} else if (!down) {   // a stand-up DeD did not make is put back down within a second or two (AA1)
+					if (g_tie.upSince <= 0.0f) g_tie.upSince = Now();
+					if (Now() - g_tie.upSince > 3.0f) TieOff("you are up");
+				} else {
+					g_tie.upSince = 0.0f;
+					if (Level("out.tie") == 0) {
+						PapyrusNotify("Your bonds fall away.");   // draft
+						TieFree(pc, "Tie up was set to Never", false, false);
+					} else if (!held) {
+						const bool time = g_tie.endDay > 0.0f && DaysNow() >= g_tie.endDay - 0.0005f;
+						PapyrusNotify(time ? "The knots give at last. Your hands are free." : "Your hands are free.");   // draft
+						TieFree(pc, time ? "the longest time bound is over" : "the restraint ended (cut loose or over)", time);
+					}
+				}
+			} else {
+				g_tie.upSince = 0.0f;
+			}
+			if (g_tie.asking) {
+				if (!down || AfterActive()) {
+					std::lock_guard lk(g_tieMx);
+					++g_tieGen;
+					g_tie.asking = false;
+				} else {
+					TieAnswer(pc);
+				}
+			}
+		}
+		if (!g_tie.on || !down) {
+			if (g_tie.hudLoose >= 0) TieHud(-1.0f);   // S443
+			return;
+		}
+		auto* ui = RE::UI::GetSingleton();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		const bool can = !AfterActive() && !InScene(pc) && !PlayerTurnAnimated() && !g_tie.asking && !(ui && ui->GameIsPaused()) && !(cam && cam->IsInFreeCameraMode());
+		if (!can) {
+			g_tie.pulls = 0;
+			TieHud(-1.0f);   // S443
+			return;
+		}
+		TieHud(g_tie.loose);   // S443: the bound prompt
+		if (g_tie.hintAt < -50.0f) {   // S443: once, as a fallback without Magelight (was every 90 s)
+			g_tie.hintAt = Now();
+			PapyrusNotify(std::format("You are bound. Tap {} in turn to work at the knots.", TieKeys()).c_str());   // draft (register 128 / 134)
+		}
+		const float x = RawMove().x;
+		const int side = x > 0.5f ? 1 : x < -0.5f ? -1 : 0;
+		if (side && side != g_tie.side) {
+			g_tie.side = side;
+			TieHudPress(side);   // S443: the pressed keycap lights
+			g_tie.pullAt = Now();
+			++g_tie.pulls;
+		}
+		if (g_tie.pulls > 0 && Now() - g_tie.pullAt > 2.0f) g_tie.pulls = 0;
+		if (g_tie.pulls >= 8 && Now() >= g_tie.nextTry) {
+			g_tie.pulls = 0;
+			TieTry(pc);
+		}
 	}
 
 	float IniFloat(const char* a_name, float a_def)
@@ -8309,8 +9388,18 @@ namespace
 	void TestTick()
 	{
 		TSweepDeletes();   // S375b: spawned test actors, deleted only after they are disabled
+		// S420 (a tester's log: T04 and T06 "timed out" at the end of pauses of 1749 s and 14 s): the step's clock is real
+		// time, so paused time - a menu, or the game standing still between two frames - moves it on.
+		static float lastTick = 0.0f;
+		const float tickNow = Now();
+		const float tickGap = lastTick > 0.0f ? tickNow - lastTick : 0.0f;
+		lastTick = tickNow;
 		if (!g_test.on) return;
-		if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return;
+		auto* pauseUi = RE::UI::GetSingleton();
+		const bool paused = pauseUi && pauseUi->GameIsPaused();
+		if (paused || tickGap > 2.0f) g_test.stepAt += tickGap;
+		if (tickGap > 2.0f) SKSE::log::info("{} TEST PAUSE: the game stood still for {:.0f} s - the step's clock moves on by it (S420).", kTag, tickGap);
+		if (paused) return;
 		if (g_test.step >= g_testSteps.size()) {
 			TFinish();
 			return;
@@ -8344,6 +9433,191 @@ namespace
 	}
 
 	// ---- H4: timers ----
+	// ---- S436 A: "Enslave [DOM]". DeD lets go, then after a short wait makes the same calls as DOM's own capture perk
+	// (DOMAbductionPerk.DOMCapture): DOMBeingCaptured rank 2 -> DOM_SlaveManager.Capture(actor, "BleedOutStart") ->
+	// TrainResignation(20) on the slave it returns. None: the faction goes, DeD puts the person back down, one short message.
+	struct DomPending { std::uint32_t id = 0; float at = 0.0f; };
+	std::vector<DomPending> g_domPending;   // game thread
+
+	std::string DomRefusal(RE::Actor* a)
+	{
+		if (!HasPlugin(kDOM)) return "Diary of Mine is not loaded";
+		if (!a || a->IsDead()) return "dead or gone";
+		if (a->IsPlayerRef() || IsCompanion(a) || a->IsPlayerTeammate()) return "a follower";
+		if (a->IsChild()) return "a child";
+		if (!IsHumanoid(a)) return "not a person";
+		if (a->IsEssential() || a->IsProtected()) return "essential or protected";
+		if (DomHandsOff(a)) return "already DOM's";
+		if (auto* ex = DomFaction(kDomExcluded); ex && a->IsInFaction(ex)) return "excluded in DOM";
+		if (InScene(a)) return "in a scene";
+		return {};
+	}
+
+	void DomFailed(std::uint32_t a_id, const char* a_why)
+	{
+		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+		{
+			std::lock_guard lk(g_domMx);
+			g_domHandsOff.erase(a_id);
+		}
+		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+		auto* bc = DomFaction(kDomBeingCaptured);
+		if (a && bc && vm && a->IsInFaction(bc)) {
+			auto* policy = vm->GetObjectHandlePolicy();
+			const auto h = policy ? policy->GetHandleForObject(static_cast<RE::VMTypeID>(RE::Actor::FORMTYPE), a) : 0;
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+			auto* args = RE::MakeFunctionArguments(static_cast<RE::TESFaction*>(bc));
+			if (h) vm->DispatchMethodCall2(h, "Actor", "RemoveFromFaction", args, cb);
+			delete args;
+		}
+		const bool down = a && !a->IsDead() && g_api->DownActor(a_id, 0x14, "lethal");
+		SKSE::log::info("{} DOM RETURNED NOTHING for {}: {} - {} (A, S436).", kTag, Name(a), a_why, down ? "DeD puts them back down" : "not put back down");
+		if (a && !a->IsDead()) PapyrusNotify(std::format("DOM could not take {}.", a->GetDisplayFullName()).c_str());   // draft (register 131)
+	}
+
+#pragma push_macro("GetObject")
+#undef GetObject   // windows.h maps it to GetObjectA
+	struct DomCaptureCb : RE::BSScript::IStackCallbackFunctor
+	{
+		explicit DomCaptureCb(std::uint32_t a_id) : id(a_id) {}
+		void operator()(RE::BSScript::Variable a_result) override
+		{
+			const auto who = id;
+			if (a_result.IsObject() && !a_result.IsNoneObject()) {
+				if (auto obj = a_result.GetObject()) {
+					auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+					auto* args = RE::MakeFunctionArguments(20.0f);
+					const bool ok = vm && vm->DispatchMethodCall2(obj->GetHandle(), "DOM_Mind", "TrainResignation", args, cb);
+					delete args;
+					SKSE::log::info("{} DOM TOOK {:08X}: DOM returned its slave; resignation +20 {} - DeD is done with them (A, S436).", kTag, who,
+						ok ? "asked" : "NOT sent");
+					return;
+				}
+			}
+			SKSE::GetTaskInterface()->AddTask([who]() { DomFailed(who, "Capture returned None"); });
+		}
+		void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
+		std::uint32_t id;
+	};
+
+#pragma pop_macro("GetObject")
+
+	struct DomRankCb : RE::BSScript::IStackCallbackFunctor   // the rank first, then the capture (the order of DOM's perk)
+	{
+		DomRankCb(std::uint32_t a_id, RE::VMHandle a_quest) : id(a_id), quest(a_quest) {}
+		void operator()(RE::BSScript::Variable) override
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			bool ok = false;
+			if (vm && a) {
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb{ new DomCaptureCb(id) };
+				auto* args = RE::MakeFunctionArguments(static_cast<RE::Actor*>(a), RE::BSFixedString("BleedOutStart"));
+				ok = vm->DispatchMethodCall2(quest, "DOM_SlaveManager", "Capture", args, cb);
+				delete args;
+			}
+			SKSE::log::info("{} DOM CAPTURE {:08X}: DOM_SlaveManager.Capture {} (A, S436).", kTag, id, ok ? "called" : "NOT called");
+			if (!ok) {
+				const auto who = id;
+				SKSE::GetTaskInterface()->AddTask([who]() { DomFailed(who, "the call could not be made"); });
+			}
+		}
+		void SetObject(const RE::BSTSmartPointer<RE::BSScript::Object>&) override {}
+		std::uint32_t id;
+		RE::VMHandle  quest;
+	};
+
+	void DomCapture(std::uint32_t a_id)
+	{
+		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		auto* q = dh ? dh->LookupForm<RE::TESQuest>(kDomManagerQuest, kDOM) : nullptr;
+		auto* bc = DomFaction(kDomBeingCaptured);
+		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+		auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+		if (!a || a->IsDead()) {
+			SKSE::log::info("{} DOM CAPTURE dropped for {:08X}: dead or gone before DOM's turn (A, S436).", kTag, a_id);
+			return;
+		}
+		if (!q || !bc || !policy || !vm->TypeIsValid("DOM_SlaveManager")) {
+			DomFailed(a_id, "DOM's manager quest, faction or script not found");
+			return;
+		}
+		if (a->IsInFaction(bc)) {
+			SKSE::log::info("{} DOM CAPTURE skipped for {}: DOM is already taking them (A, S436).", kTag, Name(a));
+			return;
+		}
+		const auto qh = policy->GetHandleForObject(static_cast<RE::VMTypeID>(RE::TESQuest::FORMTYPE), q);
+		const auto ah = policy->GetHandleForObject(static_cast<RE::VMTypeID>(RE::Actor::FORMTYPE), a);
+		if (!qh || !ah) {
+			DomFailed(a_id, "no script handle");
+			return;
+		}
+		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb{ new DomRankCb(a_id, qh) };
+		auto* args = RE::MakeFunctionArguments(static_cast<RE::TESFaction*>(bc), std::int32_t{ 2 });
+		const bool ok = vm->DispatchMethodCall2(ah, "Actor", "SetFactionRank", args, cb);
+		delete args;
+		SKSE::log::info("{} DOM CAPTURE asked for {}: DOMBeingCaptured 2, then Capture(BleedOutStart) {} (A, S436).", kTag, Name(a), ok ? "" : "- NOT sent");
+		if (!ok) DomFailed(a_id, "SetFactionRank could not be called");
+	}
+
+	void DomEnslave(std::uint32_t a_id)
+	{
+		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+		if (const auto why = DomRefusal(a); !why.empty()) {
+			SKSE::log::info("{} DOM ENSLAVE refused for {}: {} (A, S436).", kTag, Name(a), why);
+			if (a) PapyrusNotify(std::format("{} can't be taken.", a->GetDisplayFullName()).c_str());   // draft (register 131)
+			return;
+		}
+		{
+			std::lock_guard lk(g_domMx);
+			g_domHandsOff.insert(a_id);
+		}
+		const bool held = g_api->GetPhase(a_id) != DeDDowned::Phase::None;
+		if (held) g_api->Release(a_id);
+		g_domPending.push_back({ a_id, Now() + 1.5f });
+		SKSE::log::info("{} DOM LET GO {}: {} - DOM's capture in 1.5 s (A, S436).", kTag, Name(a), held ? "DeD's down released" : "not held by DeD");
+	}
+
+	// every frame: the pending captures; once a second: B1, DOM's own capture of someone DeD holds
+	void DomTick()
+	{
+		if (!g_domPending.empty()) {
+			const float now = Now();
+			std::vector<std::uint32_t> due;
+			std::erase_if(g_domPending, [&](const DomPending& p) {
+				if (p.at > now) return false;
+				due.push_back(p.id);
+				return true;
+			});
+			for (const auto id : due) DomCapture(id);
+		}
+		static float next = 0.0f;
+		if (Now() < next) return;
+		next = Now() + 1.0f;
+		if (!HasPlugin(kDOM)) return;
+		auto* bc = DomFaction(kDomBeingCaptured);
+		auto* af = DomFaction(kDomActor);
+		std::vector<std::uint32_t> held;
+		{
+			std::lock_guard lk(g_mx);
+			for (const auto& [id, at] : g_downAt)
+				if (id != 0x14) held.push_back(id);
+		}
+		for (const auto id : held) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a || a->IsDead() || !((bc && a->IsInFaction(bc)) || (af && a->IsInFaction(af)))) continue;
+			bool fresh = false;
+			{
+				std::lock_guard lk(g_domMx);
+				fresh = g_domHandsOff.insert(id).second;
+			}
+			if (g_api->GetPhase(id) != DeDDowned::Phase::None) g_api->Release(id);
+			if (fresh) SKSE::log::info("{} DOM HANDS-OFF {}: DOM is taking them - DeD lets go (B1, S436).", kTag, Name(a));
+		}
+	}
+
 	struct PlayerUpdate
 	{
 		static void thunk(RE::PlayerCharacter* a_this, float a_delta)
@@ -8374,8 +9648,11 @@ namespace
 			HygieneTick();       // S386
 			EnemyHoldTick();     // S388
 			VictorWatchTick();   // S389
+			FellowHelpTick();    // S405
 			WakeGraceTick();     // S392
 			EscapeTick();        // S397
+			TieTick();           // S432
+			DomTick();           // S436
 			if (g_api->GetSetting("state.panic", 0.0f) >= 0.5f) {   // S397: Panic Reset (DeDService.PanicRelease)
 				g_api->SetSetting("state.panic", 0.0f);
 				if (g_enc.stage != Encounter::Stage::Idle || g_encounter.load()) EncounterAbort("panic reset", 0.0f);
@@ -8801,6 +10078,7 @@ namespace
 	void PanicSweep()
 	{
 		ClearRoster();   // S374: Panic Reset ends any lock
+		TieOff("panic reset");   // S432
 		ClearInterrupt("panic reset");
 		VictorWatchClear("panic reset");   // S389
 		g_wakeGraceUntil = 0.0f;           // S392
@@ -9000,7 +10278,7 @@ namespace
 			ResetBleedoutCamera("stand-up");   // S363 T1
 			CleanPlayerGraphs("stand-up");     // S369 Y3
 		}
-		if (posed) PlayBleedout(a_actor, false);   // S363 M4
+		if (posed && !DomMarked(a_actor)) PlayBleedout(a_actor, false);   // S363 M4; S436: not for someone handed to DOM
 		if (a_actor->IsPlayerRef()) PlayerControls(false, !a_pacified);
 		if (!a_actor->IsPlayerRef()) a_actor->EvaluatePackage();
 	}
@@ -9035,6 +10313,11 @@ namespace
 					g_assault[actor->GetFormID()] = { Now(), false };
 					SKSE::log::info("{} ASSAULT marked on {} ({}): watching the scene (D-A53).", kTag, Name(actor), str);
 				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			if (name == "ded_domenslave") {   // S436 A: Baka's "Enslave [DOM]", the player's pick on a downed person
+				const auto id = actor->GetFormID();
+				SKSE::GetTaskInterface()->AddTask([id]() { DomEnslave(id); });
 				return RE::BSEventNotifyControl::kContinue;
 			}
 			if (name == "ded_downedhelped") {   // S384: Baka's Help Up by the player, sent before the lift
@@ -9096,12 +10379,27 @@ namespace
 				const std::string act = Lower(raw.substr(0, p1));
 				const bool ok = p1 != std::string::npos && raw.substr(p1 + 1, p2 == std::string::npos ? std::string::npos : p2 - p1 - 1) == "1";
 				const std::string detail = p2 == std::string::npos ? std::string() : raw.substr(p2 + 1);
+				const bool tieTurn = g_enc.running && g_enc.turn < g_enc.turns.size() && g_enc.turns[g_enc.turn].action == "tie" && g_enc.turns[g_enc.turn].target == actor->GetFormID();
+				if (act == "tie" && ok && actor->IsPlayerRef() && !tieTurn) {   // S432: the report came after the turn's time was up
+					SKSE::log::info("{} TIE: the report came late (the turn is over) (S432).", kTag);
+					if (g_enc.stage != Encounter::Stage::Idle && !AfterActive() && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed) TieStart(nullptr);
+					else {   // too late: sets and drops the restraint, so Baka's own mark goes with it
+						g_api->SetRestrained(0x14, true, "baka_tie", 1.0f);
+						g_api->SetRestrained(0x14, false, "baka_tie", 0.0f);
+					}
+					g_tie.regrabBy = 0;
+				}
 				if (g_enc.running && g_enc.turn < g_enc.turns.size() && g_enc.turns[g_enc.turn].target == actor->GetFormID() &&
 					g_enc.turns[g_enc.turn].action == act) {
 					g_enc.outcomeDoneAt = Now();
 					SKSE::log::info("{} ENCOUNTER turn {}: Baka reports {} done ({}{}) - the turn ends in 6 s (AC4).", kTag, g_enc.turn + 1, act,
 						ok ? "applied" : "not applied", detail.empty() ? std::string() : ": " + detail);
 					auto* v = g_enc.turns[g_enc.turn].victors.empty() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(g_enc.turns[g_enc.turn].victors.front());
+					if (act == "tie") {   // S432
+						if (ok) HistAct(std::format("{} tied {} up", v ? NameOf(v) : std::string("someone"), HistWho(actor)));   // draft (register 128)
+						if (ok && actor->IsPlayerRef()) TieStart(v);
+						g_tie.regrabBy = 0;
+					}
 					if (v && ok && (act == "tattoo" || act == "makeup")) {   // drafts (register 106)
 						const std::string what = detail.empty() ? (act == "tattoo" ? std::string("a tattoo") : std::string("makeup")) : detail;
 						HistAct(act == "tattoo" ? std::format("{} tattooed {} on {}", NameOf(v), what, HistWho(actor)) :
@@ -9221,6 +10519,23 @@ namespace
 						SetRole(actor->GetFormID(), "party");
 						SKSE::log::info("{} HOLD-LOCK on: {} (downed during the encounter) (AA1).", kTag, Name(actor));
 					}
+					// S405 (the [REV-215] test: Ronja went down 16 s after the encounter began and was left where she fell): the
+					// roster lock alone kept her down, but she was never one of the encounter's targets, so she was not kept for
+					// the fade and not carried to where you come to. A companion who goes down while the encounter runs joins it:
+					// a target for the victors' later turns, held (scene hold) like the companions at the start, kept down for
+					// the fade and stood up beside you at the end.
+					if (g_encounter.load() && g_enc.stage != Encounter::Stage::Idle && IsCompanion(actor) && kind == "party" &&
+						std::find(g_enc.held.begin(), g_enc.held.end(), actor->GetFormID()) == g_enc.held.end() &&
+						std::none_of(g_enc.targets.begin(), g_enc.targets.end(), [&](const auto& kv) { return kv.second == actor->GetFormID(); })) {
+						const std::string key = std::format("t{}", g_enc.targets.size());
+						g_enc.targets.emplace_back(key, actor->GetFormID());
+						g_enc.held.push_back(actor->GetFormID());
+						g_api->ScenePacifyBegin(actor->GetFormID());
+						const char* n = actor->GetDisplayFullName();
+						g_enc.targetsJson.push_back({ { "key", key }, { "id", actor->GetFormID() }, { "name", (n && *n) ? n : "?" }, { "player", false } });
+						SKSE::log::info("{} ENCOUNTER-JOIN {}: downed while the encounter runs - a target ({}), held, kept for the fade (S405).",
+							kTag, Name(actor), key);
+					}
 				}
 				if (str == "lethal" || str == "surrender" || str == "stamina" || str == "api:baka") {
 					if (actor->IsPlayerRef()) PrepPlayerDown(actor);   // S363 E9 / E10
@@ -9296,6 +10611,12 @@ namespace
 					SKSE::log::info("{} ENCOUNTER-HOLD re-down {}: up mid-encounter without DeD ({}) (AA1).", kTag, Name(actor), str);
 					g_api->DownActor(actor->GetFormID(), g_api->GetAggressor(actor->GetFormID()), "lethal");
 					return RE::BSEventNotifyControl::kContinue;
+				}
+				// S432: up is untied - the player and companions never walk around marked as bound
+				if (actor->IsPlayerRef()) TieOff("you are back up");
+				else if (IsCompanion(actor) && TiedByDeD(actor->GetFormID())) {
+					g_api->SetRestrained(actor->GetFormID(), false, "baka_tie", 0.0f);
+					SKSE::log::info("{} TIE off for {}: back up (S432).", kTag, Name(actor));
 				}
 				PoseUp(actor, false);
 				{
@@ -9872,7 +11193,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		ser->SetRevertCallback(HistRevert);
 	}
 	const auto ver = REL::Module::get().version();
-	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S401: the 0.6.3 community build; S398 Baka downs keep health; S397 free camera, escape, panic).", kTag, ver.major(), ver.minor(), ver.patch(),
+	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S444b: a sale ties first, says so and waits (Time before a sale); S444: being bound has consequences - extra turns, the fade; S443: Tie up test fixes - bound is held, loose means a fight, the bound prompt; S432: Tie up with a way out, no child in an encounter; S405: companions downed mid-encounter join it, the watchers' ring, fellows help their own up; S401 0.6.3).", kTag, ver.major(), ver.minor(), ver.patch(),
 		REL::Module::IsVR() ? " VR" : "");
 	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_msg) {
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) Arm();
@@ -9887,6 +11208,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 			g_dhlpSince = 0.0f;
 			g_noticeAt = Now() + 15.0f;   // S386: the other-defeat-mods notice, once the game runs
 			g_watch.clear();              // S389: DeD_MCM releases the saved watchers at the load
+			g_tie = TieState{};           // S432: TieTick picks a saved bond up again
+			g_tieGiven.clear();
 			g_wakeGraceUntil = 0.0f;      // S392 (DeD_MCM still puts back any S391 calm a [REV-209] save holds)
 			if (CinemacamFound()) {       // S393: a borrow outlasts a load - give it back; the frame tick borrows again if down
 				g_cinema.release(kCinemaName);

@@ -28,13 +28,19 @@ public:
         if (!a_event) return RE::BSEventNotifyControl::kContinue;
         const bool menuOpen = DeDPanelClient::IsMenuOpen();
         const bool watching = DeDPanelClient::IsWatchingMovement();
-        if (!menuOpen && !watching) return RE::BSEventNotifyControl::kContinue;
 
         for (auto* ev = *a_event; ev; ev = ev->next) {
             if (ev->GetEventType() != RE::INPUT_EVENT_TYPE::kButton) continue;
-            if (ev->GetDevice()    != RE::INPUT_DEVICE::kKeyboard)   continue;
+            const auto dev = ev->GetDevice();
+            if (dev != RE::INPUT_DEVICE::kKeyboard && dev != RE::INPUT_DEVICE::kMouse) continue;
             auto* btn = ev->AsButtonEvent();
             if (!btn) continue;
+            // S438: the Pose ring key (MCM key codes: keyboard = DX scan code, mouse = 256 + button).
+            if (btn->IsDown()) {
+                const std::uint32_t code = btn->GetIDCode() + (dev == RE::INPUT_DEVICE::kMouse ? 256u : 0u);
+                if (DeDPanelClient::HandleRingKey(code)) return RE::BSEventNotifyControl::kStop;
+            }
+            if (dev != RE::INPUT_DEVICE::kKeyboard || (!menuOpen && !watching)) continue;
 
             constexpr std::uint32_t kEscape = 1;
             constexpr std::uint32_t kTab    = 15;

@@ -39,6 +39,15 @@
         "gsanim_chose"
       ],
       "captureEscape": true
+    },
+    {
+      "name": "ring",
+      "page": "views/gs-poses/ring/index.html",
+      "layer": "popup",
+      "listeners": [
+        "gsring_chose"
+      ],
+      "captureEscape": true
     }
   ]
 }

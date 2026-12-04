@@ -140,6 +140,17 @@ static void SNBakaUI_ShowExecuteConfirm(RE::StaticFunctionTag*,
     DeDPanelClient::ShowExecuteConfirm(akInitiator, akTarget);
 }
 
+// S418: the spank ring (hold the spank key in a scene).
+static bool SNBakaUI_ShowSpankRing(RE::StaticFunctionTag*, RE::BSFixedString json) {
+    return DeDPanelClient::ShowSpankRing(json.c_str() ? json.c_str() : "{}");
+}
+static void SNBakaUI_SpankRingRelease(RE::StaticFunctionTag*) {
+    DeDPanelClient::SpankRingRelease();
+}
+static bool SNBakaUI_IsSpankRingOpen(RE::StaticFunctionTag*) {
+    return DeDPanelClient::IsSpankRingOpen();
+}
+
 bool PapyrusFunctions::Register(RE::BSScript::IVirtualMachine* vm) {
     RegisterSlaveTatsNatives(vm);
     vm->RegisterFunction("IsAvailable",       kScriptName, SNBakaUI_IsAvailable);
@@ -158,6 +169,9 @@ bool PapyrusFunctions::Register(RE::BSScript::IVirtualMachine* vm) {
     vm->RegisterFunction("SetModeStates",       kScriptName, SNBakaUI_SetModeStates);
     vm->RegisterFunction("ShowSlaveTatsMenu",   kScriptName, SNBakaUI_ShowSlaveTatsMenu);
     vm->RegisterFunction("ShowExecuteConfirm",  kScriptName, SNBakaUI_ShowExecuteConfirm);
+    vm->RegisterFunction("ShowSpankRing",       kScriptName, SNBakaUI_ShowSpankRing);
+    vm->RegisterFunction("SpankRingRelease",    kScriptName, SNBakaUI_SpankRingRelease);
+    vm->RegisterFunction("IsSpankRingOpen",     kScriptName, SNBakaUI_IsSpankRingOpen);
     SKSE::log::info("Papyrus functions registered.");
     return true;
 }

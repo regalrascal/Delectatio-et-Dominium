@@ -54,10 +54,11 @@ namespace DeD
 	static std::string RuleMapKey(const std::string& m, const std::string& r) { return m + '\x1f' + r; }
 
 	// ---------- rule lifecycle ----------
-	bool Scheduler::AddRule(const std::string& a_moduleID, const std::string& a_ruleID, float a_cadenceSec,
-		std::uint32_t a_predClass, const std::string& a_predKey, std::uint32_t a_predOwnerFormID,
+	bool Scheduler::AddRule(const std::string& a_moduleIDIn, const std::string& a_ruleIDIn, float a_cadenceSec,
+		std::uint32_t a_predClass, const std::string& a_predKeyIn, std::uint32_t a_predOwnerFormID,
 		float a_failsafeSec, const std::string& a_callbackEvent)
 	{
+		const std::string a_moduleID = LowerKey(a_moduleIDIn), a_ruleID = LowerKey(a_ruleIDIn), a_predKey = LowerKey(a_predKeyIn);   // S413
 		std::lock_guard lock(m_mutex);
 		if (a_moduleID.empty() || a_ruleID.empty() || a_cadenceSec <= 0.f) return false;
 		if (a_predClass > static_cast<std::uint32_t>(PredicateClass::STATE_BOOL_CHANGED)) return false;
@@ -94,7 +95,7 @@ namespace DeD
 	bool Scheduler::RemoveRule(const std::string& a_moduleID, const std::string& a_ruleID)
 	{
 		std::lock_guard lock(m_mutex);
-		return m_rules.erase(RuleMapKey(a_moduleID, a_ruleID)) > 0;
+		return m_rules.erase(RuleMapKey(LowerKey(a_moduleID), LowerKey(a_ruleID))) > 0;   // S413
 	}
 
 	// ---------- drive / tick ----------
@@ -111,9 +112,20 @@ namespace DeD
 			m_ticked = true;
 			return;
 		}
-		const double dt = std::chrono::duration<double>(now - m_lastTick).count();
+		// S413: rules age in PLAY time. While a menu pauses the game nothing ages; a stall (alt-tab, a loading screen)
+		// counts as one ordinary pass. Before this, 15 minutes away from the game ran out a 12 minute failsafe at once.
+		if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) {
+			m_lastTick = now;
+			return;
+		}
+		double dt = std::chrono::duration<double>(now - m_lastTick).count();
 		if (dt < 1.0) return; // evaluation pass at most once per second
 		m_lastTick = now;
+		if (dt > 2.0) {
+			SKSE::log::info("[DeDService] scheduler: a {:.0f} s stall counted as 2 s of play (S413).", dt);
+			dt = 2.0;
+		}
+		m_playSec.store(m_playSec.load() + dt);
 		Tick_Impl(dt);
 	}
 
@@ -245,6 +257,9 @@ namespace DeD
 			if (pc > static_cast<std::uint8_t>(PredicateClass::STATE_BOOL_CHANGED)) return false;
 			r.predClass = static_cast<PredicateClass>(pc);
 			r.nextDueAge = r.cadenceSec; // re-arm fresh
+			r.moduleID = LowerKey(r.moduleID);   // S413
+			r.ruleID = LowerKey(r.ruleID);
+			r.predKey = LowerKey(r.predKey);
 			if (r.moduleID.empty() || r.ruleID.empty() || r.cadenceSec <= 0.f || r.callbackEvent.empty())
 				continue; // tolerate junk rows, never drop the whole record
 			m_rules.emplace(RuleMapKey(r.moduleID, r.ruleID), std::move(r));

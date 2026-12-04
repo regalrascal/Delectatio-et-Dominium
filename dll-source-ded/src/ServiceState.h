@@ -20,6 +20,7 @@
 // stopped-quest mid-session is covered by the disarm-time contract
 // (RemoveState/RemoveTimerRule), not by form polling.
 
+#include <cctype>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -31,6 +32,15 @@
 
 namespace DeD
 {
+	// S413: keys are case-INSENSITIVE. Papyrus strings come out of the engine's pool in the first spelling the game saw
+	// ("any" arrived as "Any"), so the registration "cum.Any" never matched the write to "cum.any" and the cum minute
+	// tick never ran. Module ids, keys and rule ids are stored and looked up in lower case; string VALUES are untouched.
+	inline std::string LowerKey(std::string a_s)
+	{
+		for (auto& c : a_s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return a_s;
+	}
+
 	enum class ValueType : std::uint8_t
 	{
 		Int = 0,

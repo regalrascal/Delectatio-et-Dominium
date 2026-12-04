@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DeD bound prompt</title>
+<!-- S443 (user, 0.6.5 test: "The on-screen display should be images of the keys you need to press, ideally with them
+     flashing so you know how to struggle"): shown by DeDDowned.dll while the player is bound. window.dedBound(data|null)
+     shows / hides it; data = {title, left, right, hint, meter, warn, loose}; S444b: warn = a sale's time left. The two keycaps light in turn (the rhythm);
+     window.dedBoundPress(-1|1) lights the one the player pressed. Texts come from the DLL (drafts, register 134). ASCII only. -->
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body { width: 100vw; height: 100vh; overflow: hidden; background: transparent;
+         font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, serif; color: #e8d9b0; }
+
+  #wrap { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%) translateY(10px);
+          opacity: 0; zoom: 1.4; transition: opacity 0.2s ease, transform 0.2s ease;
+          pointer-events: none; text-align: center; }
+  #wrap.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #title { font-size: 13px; letter-spacing: 0.18em; text-transform: uppercase; color: #c4a248;
+           text-shadow: 0 1px 2px rgba(0,0,0,0.9); margin-bottom: 8px; }
+
+  #keys { display: flex; justify-content: center; align-items: center; gap: 14px; margin-bottom: 7px; }
+  .cap { min-width: 46px; height: 46px; padding: 0 10px; border-radius: 7px;
+         display: flex; align-items: center; justify-content: center;
+         font-family: 'Segoe UI', Arial, sans-serif; font-weight: 600; font-size: 20px; color: #d8cba6;
+         background: linear-gradient(180deg, #3a3226, #1d1912);
+         border: 1px solid rgba(139,105,20,0.6);
+         box-shadow: 0 4px 0 #0e0c08, 0 6px 10px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,240,200,0.12);
+         transition: background 0.08s ease, color 0.08s ease, box-shadow 0.08s ease, transform 0.08s ease; }
+  .cap.small { font-size: 12px; letter-spacing: 0.04em; }
+  .cap.lit { color: #1a1408; background: linear-gradient(180deg, #f3d77a, #c89a2e);
+             box-shadow: 0 2px 0 #5a4310, 0 0 14px rgba(240,200,90,0.75); transform: translateY(2px); }
+  .cap.pressed { color: #0c1a08; background: linear-gradient(180deg, #a6f08a, #4fae35);
+                 box-shadow: 0 1px 0 #1f4a14, 0 0 16px rgba(123,224,90,0.8); transform: translateY(3px); }
+  .sep { font-size: 14px; color: #9c8a5c; }
+
+  #hint { font-size: 11px; color: #d8cba6; text-shadow: 0 1px 2px rgba(0,0,0,0.9); margin-bottom: 7px; }
+
+  #barOuter { width: 190px; height: 8px; margin: 0 auto 4px; border-radius: 5px; background: rgba(10,8,5,0.8);
+              border: 1px solid rgba(139,105,20,0.55); overflow: hidden;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.6), inset 0 0 6px rgba(0,0,0,0.5); }
+  #barFill { height: 100%; width: 0%; background: linear-gradient(90deg, #7a5320, #e0b84a); transition: width 0.4s ease; }
+  #warn { font-size: 11px; letter-spacing: 0.06em; color: #e07a5a; text-shadow: 0 1px 2px rgba(0,0,0,0.9); margin-top: 6px; display: none; }
+  #warn.show { display: block; }
+  #meter { font-size: 10px; letter-spacing: 0.08em; color: #b9a777; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="title">Bound</div>
+  <div id="keys">
+    <div class="cap" id="capL">A</div>
+    <div class="sep">&middot;</div>
+    <div class="cap" id="capR">D</div>
+  </div>
+  <div id="hint"></div>
+  <div id="barOuter"><div id="barFill"></div></div>
+  <div id="meter"></div>
+  <div id="warn"></div>
+</div>
+
+<script>
+(function () {
+  var wrap = document.getElementById('wrap');
+  var capL = document.getElementById('capL'), capR = document.getElementById('capR');
+  var title = document.getElementById('title'), hint = document.getElementById('hint');
+  var fill = document.getElementById('barFill'), meter = document.getElementById('meter');
+  var warn = document.getElementById('warn');
+  var timer = null, beat = 0, pressTimer = null;
+  var ARROWS = { LEFT: String.fromCharCode(8592), RIGHT: String.fromCharCode(8594),
+                 UP: String.fromCharCode(8593), DOWN: String.fromCharCode(8595) };
+
+  function setCap(el, k) {
+    var t = ARROWS[k] || k || '?';
+    el.textContent = t;
+    el.classList.toggle('small', t.length > 2);
+  }
+
+  function tick() {   // the rhythm: left, right, left, right
+    beat = 1 - beat;
+    capL.classList.toggle('lit', beat === 0);
+    capR.classList.toggle('lit', beat === 1);
+  }
+
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    capL.classList.remove('lit', 'pressed');
+    capR.classList.remove('lit', 'pressed');
+  }
+
+  window.dedBound = function (d) {
+    if (!d) {
+      wrap.classList.remove('show');
+      stop();
+      return;
+    }
+    title.textContent = d.title || 'Bound';
+    setCap(capL, d.left);
+    setCap(capR, d.right);
+    hint.textContent = d.hint || '';
+    meter.textContent = d.meter || '';
+    warn.textContent = d.warn || '';
+    warn.classList.toggle('show', !!d.warn);
+    var p = Math.max(0, Math.min(100, Number(d.loose) || 0));
+    fill.style.width = p + '%';
+    wrap.classList.add('show');
+    if (!timer) { beat = 1; tick(); timer = setInterval(tick, 420); }
+  };
+
+  window.dedBoundPress = function (side) {
+    var el = side < 0 ? capL : capR, other = side < 0 ? capR : capL;
+    other.classList.remove('pressed');
+    el.classList.add('pressed');
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () { el.classList.remove('pressed'); }, 220);
+  };
+})();
+</script>
+</body>
+</html>

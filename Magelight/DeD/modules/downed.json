@@ -8,5 +8,13 @@
     "order": 60,
     "rules": []
   },
-  "views": []
+  "views": [
+    {
+      "name": "bound",
+      "page": "views/downed/bound/index.html",
+      "layer": "hud",
+      "clickThrough": true,
+      "startVisible": true
+    }
+  ]
 }

@@ -104,6 +104,8 @@ bool function PanicRelease(Actor akActor) global native
 int function GetRecordAggression(Actor akActor) global native
 string function GetDownKind(Actor akActor) global native
 string function GetEncounterRole(Actor akActor) global native
+; S409: True when DeDService.dll has registered the SkyrimNet decorator get_ded_encounter_role itself
+bool function IsRoleDecoratorNative() global native
 function ScenePacifyBegin(Actor akActor) global native
 function ScenePacifyEnd(Actor akActor) global native
 function SetRestrained(Actor akActor, bool abOn, string asSource) global native
@@ -142,3 +144,9 @@ bool function ResetDowned(Actor akActor, string asWhy) global native
 ; S365 G2: true when something solid is straight above akActor's head within 2,000 units (a roof, an overhang, a
 ; tree), or akActor is in an interior. False when not loaded. The cum module's rain / snow rule.
 bool function IsUnderRoof(Actor akActor) global native
+
+; S413: unpaused play seconds since the game was started (menus, alt-tab and loading do not count). Restarts with the game.
+float function GetPlaySeconds() global native
+; S413: pushes the end of every running effect of akSpell on akActor out to afRemainSec from now; returns how many.
+; Never casts and never shortens.
+int function HoldEffect(Actor akActor, Spell akSpell, float afRemainSec) global native

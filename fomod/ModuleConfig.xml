@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.6.3)</moduleName>
+	<moduleName>Delectatio et Dominium (0.6.5)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -32,7 +32,12 @@
 		     cum-v2 backing store). Its companion psc/pex ride the Scripts folder below (the
 		     script core ships in full). -->
 		<file source="SKSE/Plugins/DeDService.dll" destination="SKSE/Plugins/DeDService.dll"/>
-		<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration"/>
+		<!-- S409: the shared pack without its actions: every action in it runs on Baka's quest, so the actions folder
+		     installs with the Baka Interactions option (without the esp SkyrimNet offered actions that cannot run and
+		     logged "Decorator 'get_ded_encounter_role' not found"). FHU and SlaveTats already need Baka. -->
+		<file source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/manifest.json" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/manifest.json"/>
+		<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/prompts" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/prompts"/>
+		<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/triggers" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/triggers"/>
 		<folder source="Sound" destination="Sound"/>
 		<!-- S357: the Interface folder is gone (its only file, the Acheron Bridge option icon, retired). -->
 		<!-- Magelight Phase 2 (S317): the combined DeD panel page is framework surface (DeDService hosts it; each
@@ -96,6 +101,7 @@ Requires Magelight UI 1.9.0 or newer, a separate download: every DeD menu runs o
 							<description>The interaction core: flirt, harass, escalate, capture, spank - affectionate, forced, and sexual actions through the DeD Interact power, with resistance, struggle, and slavery. A background daemon (Mephala / Molag Bal modes) lets dominant NPCs escalate on their own initiative. Every emergent NSFW moment in DeD starts here.</description>
 							<files>
 								<file source="SkyrimNet_BakaIntegration.esp" destination="SkyrimNet_BakaIntegration.esp"/>
+								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/actions" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/actions"/>
 								<folder source="Magelight/DeD/views/baka" destination="Magelight/DeD/views/baka"/>
 								<file source="Magelight/DeD/modules/baka.json" destination="Magelight/DeD/modules/baka.json"/>
 								<file source="Magelight/DeD/modules/cum.json" destination="Magelight/DeD/modules/cum.json"/>
@@ -189,6 +195,7 @@ Unchecking this removes the tattoo actions, the tattoo menu section and its sett
 								<file source="SKSE/Plugins/DeDDowned_RestraintKeywords.json" destination="SKSE/Plugins/DeDDowned_RestraintKeywords.json"/>
 								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.ded-downed" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.ded-downed"/>
 								<file source="Magelight/DeD/modules/downed.json" destination="Magelight/DeD/modules/downed.json"/>
+								<folder source="Magelight/DeD/views/downed" destination="Magelight/DeD/views/downed"/>
 							</files>
 							<typeDescriptor>
 								<type name="Recommended"/>

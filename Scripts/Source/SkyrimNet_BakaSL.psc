@@ -1,35 +1,61 @@
 Scriptname SkyrimNet_BakaSL
-; SexLab bridge. ALL SexLab script types (SexLabFramework, sslBaseAnimation) live ONLY in here, so
-; the main script references none of them and the mod loads/runs WITHOUT SexLab installed. These are
-; global functions called by name; if SexLab is absent this script just no-ops (Installed() = false),
-; it does not break the caller.
+; SexLab facade. S420: NO SexLab type is named here any more. The old header said this script "just no-ops" without
+; SexLab; two tester logs showed the engine refusing the whole script instead. The types and the calls on them live in
+; SNBaka_SexLabBridge, and every call into it stands behind _Plugin().
 
-; Cached: on a modlist without SexLab.esm at all (e.g. OStim-only, like this one), an uncached
-; Game.GetFormFromFile("SexLab.esm") logs a hard Papyrus ERROR — not a silent None — on every single
-; call. _SL() is reached from IsInSexAnimation(), which is polled every ~0.2s in several wait loops
-; (_DefeatGroundWindow, _PollResist, etc.), so uncached this spammed 50+ errors per session in testing —
-; real Papyrus VM load stacking up right as other mods are also erroring at scene-end. The error only
-; fires when the plugin is ABSENT (a present plugin just resolves, no error either way), so caching
-; "confirmed absent" as a plain Int (this StorageUtil stub has no Form storage functions) is enough to
-; skip every subsequent lookup once we know there's nothing to find.
-SexLabFramework Function _SL() Global
-    ; S316 fix: the absence used to be cached in StorageUtil on the None key, which rides the
-    ; SAVE - a game first run without the mod never detected it after the mod was installed.
-    ; The SKSE load-order lookup below is error-free when the plugin is absent, so no cache.
-    If Game.GetModByName("SexLab.esm") == 255 && Game.GetLightModByName("SexLab.esm") == 65535
-        Return None
-    EndIf
-    Return Game.GetFormFromFile(0x000D62, "SexLab.esm") as SexLabFramework
+; SexLab.esm in the load order. Game.GetFormFromFile on an absent plugin logs an error on every call (polled every
+; ~0.2 s in several loops), the SKSE load-order lookup does not. No cache: one cached in the save never saw SexLab
+; installed later (S316).
+Bool Function _Plugin() Global
+    Return Game.GetModByName("SexLab.esm") != 255 || Game.GetLightModByName("SexLab.esm") != 65535
 EndFunction
 
 Bool Function Installed() Global
-    Return _SL() != None
+    Return _Plugin() && SNBaka_SexLabBridge.Ready()
 EndFunction
 
 Faction Function AnimFaction() Global
-    SexLabFramework sl = _SL()
-    If sl
-        Return sl.AnimatingFaction
+    If _Plugin()
+        Return SNBaka_SexLabBridge.AnimFaction()
+    EndIf
+    Return None
+EndFunction
+
+; SexLab's gender (0 = male), -1 = no SexLab.
+Int Function Gender(Actor ak) Global
+    If _Plugin()
+        Return SNBaka_SexLabBridge.Gender(ak)
+    EndIf
+    Return -1
+EndFunction
+
+Bool Function HasActorLib() Global
+    Return _Plugin() && SNBaka_SexLabBridge.HasActorLib()
+EndFunction
+
+Function AddCum(Actor ak, Bool abVaginal, Bool abOral, Bool abAnal) Global
+    If _Plugin()
+        SNBaka_SexLabBridge.AddCum(ak, abVaginal, abOral, abAnal)
+    EndIf
+EndFunction
+
+Function ClearCum(Actor ak) Global
+    If _Plugin()
+        SNBaka_SexLabBridge.ClearCum(ak)
+    EndIf
+EndFunction
+
+String Function CumKeywordLocation(Actor ak) Global
+    If _Plugin()
+        Return SNBaka_SexLabBridge.CumKeywordLocation(ak)
+    EndIf
+    Return ""
+EndFunction
+
+; The victim of an aggressive SexLab thread, None otherwise.
+Actor Function AggressiveVictim(Int tid) Global
+    If _Plugin()
+        Return SNBaka_SexLabBridge.AggressiveVictim(tid)
     EndIf
     Return None
 EndFunction
@@ -48,11 +74,10 @@ Int Function _PplusDetected() Global
     If cached != 0
         Return cached
     EndIf
-    SexLabFramework sl = _SL()
-    If !sl
+    If !Installed()
         Return 0    ; SexLab absent — stays unknown (fail-safe off); callers only reach this with SexLab in play
     EndIf
-    Int v = sl.GetVersion()
+    Int v = SNBaka_SexLabBridge.Version()
     If v >= 20000
         StorageUtil.SetIntValue(None, "SNBakaSL.PplusDetected", 1)
         Debug.Trace("[SNBakaSL] P+ CONFIRMED at first handoff: SexLab version " + v + " — L2 override enabled")
@@ -95,82 +120,13 @@ String Function _ExcludeTags(String position, String intensity) Global
     Return ex
 EndFunction
 
-; Starts a SexLab scene with the position/intensity tag filter. Returns the thread id, or -1 if
-; SexLab isn't installed. (Tag-match logic moved verbatim from the old main-script _ResolveSexAnims.)
+; Starts a SexLab scene with the position/intensity tag filter. Returns the thread id, or -1 if SexLab isn't
+; installed. Body in SNBaka_SexLabBridge since S420.
 Int Function StartScene(Actor[] akActors, Actor akVictim, Actor akAggressor, String position, String intensity) Global
-    SexLabFramework sl = _SL()
-    If !sl
+    If !_Plugin()
         Return -1
     EndIf
-    String intTags = _IntensityTags(intensity)
-    sslBaseAnimation[] anims
-    ; GetAnimationsByTags only ever searches HUMAN animation slots — confirmed by reading
-    ; SexLabFramework.psc itself: it's a thin wrapper around AnimSlots.GetByTags, and never touches
-    ; CreatureSlots. For a creature pair it silently returns nothing usable, so SexLab falls back to
-    ; picking blind and frequently fails to start at all. GetCreatureAnimationsByActorsTags is the
-    ; public, documented creature-aware equivalent (same official pattern SexLabFramework's own
-    ; QuickStart() uses internally to decide between the two).
-    If SkyrimNet_BakaIntegration._AnyCreatureIn(akActors)
-        If intTags != ""
-            anims = sl.GetCreatureAnimationsByActorsTags(akActors.Length, akActors, intTags, _ExcludeTags(position, intensity), False)
-            If !(anims && anims.Length > 0)
-                anims = sl.GetCreatureAnimationsByActorsTags(akActors.Length, akActors, intTags, _ExcludeTags("", intensity), False)
-            EndIf
-        EndIf
-        If !(anims && anims.Length > 0)
-            anims = sl.GetCreatureAnimationsByActors(akActors.Length, akActors)
-        EndIf
-    ElseIf intTags != ""
-        anims = sl.GetAnimationsByTags(2, intTags, _ExcludeTags(position, intensity), False)
-        If !(anims && anims.Length > 0)
-            anims = sl.GetAnimationsByTags(2, intTags, _ExcludeTags("", intensity), False)
-        EndIf
-    ElseIf position != ""
-        anims = sl.GetAnimationsByTags(2, position, "", False)
-    EndIf
-    ; anims may be None/empty here -> SexLab picks from everything.
-    ; [L2 — docs\MALE_VICTIM_L2_TREATASSEX.md] Male-victim TreatAsSex at the handoff: B0 (evidence
-    ; §8.9) proved the M+M pairing dies at SexLab's compatibility layer (64 aggressive-family scenes
-    ; initialized, [0,0,0] compatible) because every receiving position in those packs is F-tagged.
-    ; Treating a male victim as female for SexLab MATCHING turns every F-tagged receiving position
-    ; into a strict match — broad cross-pack qualification by construction, human AND creature paths
-    ; (both funnel through here). Gate is _SexOf(akVictim) != 1 (the leveled-safe port), so female
-    ; victims never enter the branch: the female path is behaviorally byte-identical. The override is
-    ; PERSISTENT (a GenderFaction rank, not scene-scoped) — the flag below tracks it and
-    ; ClearVictimOverride (called by the main script at both scene-end hooks) rolls it back. The
-    ; accepted visual tradeoff (female-authored skeletons on male frames) is on record; jank feeds
-    ; the M2M tag-curation ledger item, not a rollback.
-    Bool l2Applied = False
-    If akVictim && SkyrimNet_BakaIntegration._SexOf(akVictim) != 1
-        ; [L2c — P+ runtime fence] unknown (0) or ruled-out (2) → override OFF (fail-safe default).
-        ; OStim never reaches this code (the caller's backend selector routes BakaSL.StartScene only
-        ; at backend==1), so the version fence is the only guard needed here. If a future path adds
-        ; another BakaSL.StartScene call site, this gate must travel with it.
-        If _PplusDetected() != 1
-            Debug.Trace("[SNBakaSL] L2 override SKIPPED (base SexLab — override inert): " + akVictim.GetDisplayName() + " — TreatAsFemale is a P+ member; StartSex proceeds on the real-sex pool")
-        Else
-            If StorageUtil.GetIntValue(akVictim, "SNBakaSL.L2Override", 0) == 1
-                Debug.Trace("[SNBakaSL] L2 PREVIOUS-OVERRIDE-UNROLLED (MISSED rollback): " + akVictim.GetDisplayName() + " still carries the TreatAsFemale flag from an earlier scene — rolling forward")
-            EndIf
-            sl.TreatAsFemale(akVictim)
-            StorageUtil.SetIntValue(akVictim, "SNBakaSL.L2Override", 1)
-            l2Applied = True
-            Debug.Trace("[SNBakaSL] L2 override APPLIED: TreatAsFemale(" + akVictim.GetDisplayName() + ") before StartSex — male victim at the escalation handoff")
-        EndIf
-    ElseIf akVictim
-        Debug.Trace("[SNBakaSL] L2 override SKIPPED: " + akVictim.GetDisplayName() + " is female — no override needed")
-    Else
-        Debug.Trace("[SNBakaSL] L2 override SKIPPED: no victim in this scene")
-    EndIf
-    Int tid = sl.StartSex(akActors, anims, akVictim, akAggressor, True, "")
-    If l2Applied && tid < 0
-        ; Scene never started — roll the persistent override back immediately, or it leaks past the
-        ; scene-scoped contract into everything SexLab checks afterwards.
-        sl.ClearForcedSex(akVictim)
-        StorageUtil.SetIntValue(akVictim, "SNBakaSL.L2Override", 0)
-        Debug.Trace("[SNBakaSL] L2 rollback EXECUTED (start-failed): ClearForcedSex(" + akVictim.GetDisplayName() + ") tid=" + tid)
-    EndIf
-    Return tid
+    Return SNBaka_SexLabBridge.StartScene(akActors, akVictim, akAggressor, position, intensity)
 EndFunction
 
 ; [L2] Scene-end rollback for the TreatAsFemale override applied in StartScene. Called by
@@ -187,9 +143,7 @@ Function ClearVictimOverride(Actor akVictim) Global
     If StorageUtil.GetIntValue(akVictim, "SNBakaSL.L2Override", 0) != 1
         Return    ; no override pending (female scene, or already rolled back) — nothing to do
     EndIf
-    SexLabFramework sl = _SL()
-    If sl
-        sl.ClearForcedSex(akVictim)
+    If _Plugin() && SNBaka_SexLabBridge.ClearForced(akVictim)
         StorageUtil.SetIntValue(akVictim, "SNBakaSL.L2Override", 0)
         Debug.Trace("[SNBakaSL] L2 rollback EXECUTED (scene-end): ClearForcedSex(" + akVictim.GetDisplayName() + ") — override reverted, SexLab sees the actor's real sex again")
     Else
@@ -261,25 +215,21 @@ EndFunction
 ; used when real combat resumes around an animating actor and the scene has to stop right now rather
 ; than wait for it to end on its own.
 Function StopScene(Int tid) Global
-    SexLabFramework sl = _SL()
-    If sl && tid >= 0
-        sslThreadController tc = sl.GetController(tid)
-        If tc
-            Actor[] sceneActors = tc.Positions   ; [REV-187] capture BEFORE EndAnimation — the controller may empty on stop
-            tc.EndAnimation(true)
-            ; [REV-187 / Spec ddng-force-strip-guard v1.2, Component 2.5 call site (c)] The quick-stop
-            ; path skips SexLab's normal orgasm/wind-down stage, so any DDNG hook that would have run
-            ; at animation-end is skipped — this is the path most likely to strand DD's per-actor strip
-            ; bookkeeping into the cosave (ISSUE-6). Sweep every scene actor immediately after the stop.
-            If sceneActors
-                Int i = 0
-                While i < sceneActors.Length
-                    ClearStaleDDStrip(sceneActors[i])
-                    NoteDDRedress(sceneActors[i])
-                    i += 1
-                EndWhile
-            EndIf
-        EndIf
+    If !_Plugin() || tid < 0
+        Return
+    EndIf
+    Actor[] sceneActors = SNBaka_SexLabBridge.EndThread(tid)
+    ; [REV-187 / Spec ddng-force-strip-guard v1.2, Component 2.5 call site (c)] The quick-stop
+    ; path skips SexLab's normal orgasm/wind-down stage, so any DDNG hook that would have run
+    ; at animation-end is skipped: the path most likely to strand DD's per-actor strip
+    ; bookkeeping into the cosave (ISSUE-6). Sweep every scene actor immediately after the stop.
+    If sceneActors
+        Int i = 0
+        While i < sceneActors.Length
+            ClearStaleDDStrip(sceneActors[i])
+            NoteDDRedress(sceneActors[i])
+            i += 1
+        EndWhile
     EndIf
 EndFunction
 
@@ -293,23 +243,17 @@ EndFunction
 ; scene or SexLab is absent. The spank key used a cell scan only, which missed a partner who
 ; is not listed in the player's cell (REV-196 dogfood: Ronja in thread 0, "found 0 NPC(s)").
 Actor[] Function SceneActorsOf(Actor akActor) Global
-    SexLabFramework sl = _SL()
-    If !sl || !akActor
+    If !akActor || !_Plugin()
         Return None
     EndIf
-    Return SLThreadPositions(sl.FindActorController(akActor))
+    Return SLThreadPositions(SNBaka_SexLabBridge.ThreadOf(akActor))
 EndFunction
 
 Actor[] Function SLThreadPositions(Int tid) Global
-    SexLabFramework sl = _SL()
-    If !sl || tid < 0
+    If tid < 0 || !_Plugin()
         Return None
     EndIf
-    sslThreadController tc = sl.GetController(tid)
-    If !tc || !tc.Positions
-        Return None
-    EndIf
-    Return tc.Positions
+    Return SNBaka_SexLabBridge.Positions(tid)
 EndFunction
 
 ; [REV-144 Strip] Downed-menu "Strip" (baka-module.md REV-134e + REV-136 rulings
@@ -320,20 +264,14 @@ EndFunction
 ; BOTH stub trees) were extended to match. SexLab absent -> None / no-op, and the
 ; caller takes the vanilla per-slot fallback (presence-gated, honest degradation).
 Form[] Function StripActor(Actor akActor, Bool abAnimate) Global
-    SexLabFramework sl = _SL()
-    If !sl
+    If !_Plugin()
         Return None
     EndIf
-    ; VictimRef = akActor: the downed target IS the strip victim, so SexLab's
-    ; GetStripForms picks the victim strip set (aggressor set would respect
-    ; "keep underwear" style config on the wrong side).
-    Return sl.ActorLib.StripActor(akActor, akActor, abAnimate, False)
+    Return SNBaka_SexLabBridge.StripActor(akActor, abAnimate)
 EndFunction
 
 Function UnstripActor(Actor akActor, Form[] akStripped) Global
-    SexLabFramework sl = _SL()
-    If !sl || !akStripped
-        Return
+    If _Plugin() && akStripped
+        SNBaka_SexLabBridge.UnstripActor(akActor, akStripped)
     EndIf
-    sl.ActorLib.UnstripActor(akActor, akStripped, False)
 EndFunction
