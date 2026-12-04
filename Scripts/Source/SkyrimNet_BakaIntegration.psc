@@ -2944,7 +2944,7 @@ String Function _DaemonVerbPhrase(String asAction, String asMode)
     ElseIf asAction == "DrunkExploit"
         Return "took shameless advantage of the drunken state of"
     ElseIf asAction == "DrugFood"
-        Return "slipped something into the cup of"
+        Return "shared something to eat with"   ; S448 covert: nobody learns of the drug
     ElseIf asAction == "OralOnTarget"
         Return "on their knees, set to giving oral pleasure to"
     ElseIf asAction == "Investigate"
@@ -7124,8 +7124,10 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
     ; Tattoo T1 (D-T1): the automatic defeat tattoo is retired - tattoos come only from chosen lanes.
     Debug.Trace("[SNBaka.ST] hook retired (D-T1): no automatic tattoo on defeat")
     If _bDruggedEscalation
+        ; S448 covert: no "drugged by" - whatever came over them is all anyone knows.
+        Debug.Trace("[SNBaka] DrugFood S448 covert: ground-window event without the drug")
         SkyrimNetApi.RegisterEvent("baka_defeat", \
-            akA2.GetDisplayName() + " is unconscious — drugged by " + akA1.GetDisplayName() + ". " + \
+            akA2.GetDisplayName() + " has collapsed, senseless - whatever came over them took their legs and their wits. " + \
             "They are completely unaware of what is happening and cannot resist in any way. " + \
             "Roleplay them as limp, unresponsive, breathing slowly. " + \
             akA1.GetDisplayName() + " must now decide what to do with the helpless " + akA2.GetDisplayName() + ".", \
@@ -8274,7 +8276,7 @@ Function _StartSexLabScene(String role, String intensity, String flavor, String 
             setup = aggName + " and " + vicName + " give in to each other."
         EndIf
     ElseIf flavor == "drugged" || wasDrugged
-        setup = vicName + " lies drugged and senseless, at " + aggName + "'s mercy."
+        setup = vicName + " lies senseless, at " + aggName + "'s mercy."   ; S448 covert
     ElseIf vic == PlayerRef
         setup = aggName + " has overpowered " + vicName + " and pinned them down."
     Else
@@ -8319,7 +8321,7 @@ Function _StartSexLabScene(String role, String intensity, String flavor, String 
 
     String flavorPhrase = ""
     If flavor == "drugged" || wasDrugged
-        flavorPhrase = ". " + vicName + " is drugged and unaware - roleplay them as limp and unresponsive"
+        flavorPhrase = ". " + vicName + " is senseless and unaware - roleplay them as limp and unresponsive"   ; S448 covert
     ElseIf flavor == "blackmail"
         If consensual
             flavorPhrase = ", a bargain struck under blackmail hanging over them"
@@ -9739,18 +9741,20 @@ EndFunction
 ; context passed to SkyrimNet and SexLab.
 ; Works on any gender combination.
 Function DrugFood_Execute(Actor akInitiator, Actor akTarget)
-    _ActionLaneFire(akInitiator, akTarget, "DrugFood") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
+    ; S448 covert: no action-lane fan (bystanders would hear of the drug); the meal cue below is all they get.
     _Log("[SNBakaACT] DrugFood ENTER")
+    Debug.Trace("[SNBaka] DrugFood S448 covert: no action-lane fan, meal cue only, woozy event after the meal")
     If !IsEligible(akInitiator, akTarget)
         Return
     EndIf
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "DrugFood", akTarget.GetDisplayName())
-    RecordAnimation(akTarget,    "DrugFood", akInitiator.GetDisplayName())
-    _CueOngoing("baka_forced", \
-        akInitiator.GetDisplayName() + " offers " + akTarget.GetDisplayName() + " food secretly spiked with something.", \
+    ; S448 covert: the decorator (last_baka_animation) and the live cue say a shared meal, nothing more.
+    RecordAnimation(akInitiator, "SharedFood", akTarget.GetDisplayName())
+    RecordAnimation(akTarget,    "SharedFood", akInitiator.GetDisplayName())
+    _CueOngoing("baka_meal", \
+        akInitiator.GetDisplayName() + " offers " + akTarget.GetDisplayName() + " something to eat.", \
         akInitiator, akTarget)
 
     ; _bQTEDefeated=True so _CleanupPair skips standing the victim up + re-evaluating their
@@ -9765,6 +9769,15 @@ Function DrugFood_Execute(Actor akInitiator, Actor akTarget)
     ; Animation done — victim collapses unconscious. No QTE; the drug does the work.
     ; Set flag so _DefeatGroundWindow and _DoEscalation use unconscious-victim context.
     _Log("[SNBaka] DrugFood_Execute: animation complete — collapsing victim into ground window (drugged)")
+    ; S448 covert: what everyone sees is the target going woozy; only an NPC poisoner is told, privately, that it worked.
+    SkyrimNetApi.RegisterEvent("baka_woozy", \
+        akTarget.GetDisplayName() + " suddenly feels woozy - the room tilts, their limbs grow heavy and they are losing control of their body.", \
+        akTarget, akInitiator)
+    If akInitiator != PlayerRef
+        SkyrimNetApi.GenerateNPCThought(akInitiator, \
+            "What you slipped into " + akTarget.GetDisplayName() + "'s food is taking hold. Nobody else knows.")
+    EndIf
+    Debug.Trace("[SNBaka] DrugFood S448 covert: woozy event registered (" + akTarget.GetDisplayName() + ")")
     _bDruggedEscalation = True
     _UnlockAttackerOnly(akInitiator)
     _DefeatGroundWindow(akInitiator, akTarget)
@@ -12230,6 +12243,12 @@ EndFunction
 ; stays), moment-rechecks, applies BLACK (ruling 3). Every fail path
 ; degrades per-lane; a junk-bearing name simply misses the cache and takes
 ; ValidatePickCurated's in-section wearable degrade (never a silent no-op).
+; S448: the decision model's answer to "Ask to tattoo" (SNBaka_SlaveTatsModule._AskToTattoo).
+Function OnTattooAskDecision(String answer, String resultJson, Int success)
+    Debug.Trace("[SNBaka] S448 OnTattooAskDecision success=" + success + " answer=" + answer)
+    SNBaka_SlaveTatsModule.OnAskAnswer(answer, resultJson, success)
+EndFunction
+
 Function OnTattooSelectResponse(String response, Int success)
     Actor akTarget = _akTattooAskTarget
     String sLane = _sTattooAskLane

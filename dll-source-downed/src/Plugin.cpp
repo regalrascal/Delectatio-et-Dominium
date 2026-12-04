@@ -443,12 +443,18 @@ namespace
 		float       def;
 		bool        level = false;   // S351 (D-A65): a five-level outcome setting (Never .. Very often)
 		int         need = 0;        // outcome owner: 0 DeD Downed, 1 Baka, 2 Baka + SexLab / OStim, 3 Baka + SlaveTats,
-		                             // 4 Baka + Simple Slavery++, 5 Baka + Follower Slavery (S371)
+		                             // 4 Baka + Simple Slavery++, 5 Baka + Follower Slavery (S371);
+		                             // S448: 6 SexLab Defeat, 7 ODefeat, 8 Naked Defeat loaded (the row shows only then)
 		bool        info = false;    // shown only (greyed), never set
 	};
 	// Labels and descriptions are placeholders (register entry 74).
 	const SettingDef kSettings[] = {
 		{ "module.on", "Downed instead of killed", "DeD Defeat is on", "The master switch. Off: killing blows kill as in the plain game, everyone DeD holds down is released, and Baka uses its own downed handling until you switch it back on.", true, 0, 1, 1, "", 1 },   // S384 (draft)
+		// S448 (user: "provide a user override to allow DeD Defeat to function anyway"): shown only while that mod's plugin is
+		// loaded (need 6-8). Drafts (register 137).
+		{ "other.sexlabdefeat", "Downed instead of killed", "Override: ignore SexLab Defeat", "Safety lock override. DeD Defeat locks itself off while SexLab Defeat is installed, because two defeat mods running at once catch the same blows and break each other's scenes. Turn this on only if SexLab Defeat is switched off in its own menu. With both active, things will break: this is not supported.", true, 0, 1, 1, "", 0, false, 6 },
+		{ "other.odefeat", "Downed instead of killed", "Override: ignore ODefeat", "Safety lock override. DeD Defeat locks itself off while ODefeat is installed, because two defeat mods running at once catch the same blows and break each other's scenes. Turn this on only if ODefeat is switched off in its own menu. With both active, things will break: this is not supported.", true, 0, 1, 1, "", 0, false, 7 },
+		{ "other.nakeddefeat", "Downed instead of killed", "Override: ignore Naked Defeat", "Safety lock override. DeD Defeat locks itself off while Naked Defeat is installed, because two defeat mods running at once catch the same blows and break each other's scenes. Turn this on only if Naked Defeat is switched off in its own menu. With both active, things will break: this is not supported.", true, 0, 1, 1, "", 0, false, 8 },
 		{ "chance.player", "Downed instead of killed", "Player", "Chance that a killing blow from an enemy downs you instead. 0 = never, 100 = always.", false, 0, 100, 5, "%", 100 },
 		{ "chance.companion", "Downed instead of killed", "Companions", "Chance for your companions.", false, 0, 100, 5, "%", 100 },
 		{ "chance.npc", "Downed instead of killed", "Everyone else", "Chance for every other person.", false, 0, 100, 5, "%", 50 },
@@ -574,10 +580,12 @@ namespace
 	}
 
 	void ModuleSwitch(bool a_on);   // below (S384)
+	void OtherDefeatsChanged();     // below (S448)
 	bool AfterActiveFwd();          // below (S388 A1)
 
 	void LoadSettings(const char* a_why)
 	{
+		OtherDefeatsChanged();   // S448: an override may have changed
 		if (const bool on = Setting("module.on") >= 0.5f; g_armed && on != g_moduleOn) {   // S384
 			// S388 A1: switched off in the middle of the "after" (the linger, the fade, the pass-out image) the frame hook
 			// stopped and the screen stayed black. The switch now waits until the "after" is over.
@@ -672,14 +680,29 @@ namespace
 	std::string g_otherDefeat;
 	bool        g_otherDefeatLooked = false;
 
+	// S448: the other defeat mods DeD knows, with the safety-lock override for each (S448b wording)
+	struct OtherDefeat { const char* file; const char* label; const char* setting; int need; };
+	constexpr OtherDefeat kOtherDefeats[] = { { "SexLabDefeat.esp", "SexLab Defeat", "other.sexlabdefeat", 6 }, { "ODefeat.esp", "ODefeat", "other.odefeat", 7 },
+		{ "Defeat.esp", "Naked Defeat", "other.nakeddefeat", 8 }, { "Naked Defeat.esp", "Naked Defeat", "other.nakeddefeat", 8 },
+		{ "NakedDefeat.esp", "Naked Defeat", "other.nakeddefeat", 8 } };
+	float Setting(const char* a_key);   // below
+	std::string g_otherOverridden;   // S448: installed, but the player overrode the safety lock
+
+	void OtherDefeatsChanged() { g_otherDefeatLooked = false; }
+
+	// The other defeat mods that make DeD Defeat stand aside: installed, and not overridden in the settings (S448).
 	const std::string& OtherDefeatMods()
 	{
 		if (!g_otherDefeatLooked) {
 			g_otherDefeatLooked = true;
-			static const std::pair<const char*, const char*> kOthers[] = { { "SexLabDefeat.esp", "SexLab Defeat" }, { "ODefeat.esp", "ODefeat" },
-				{ "Defeat.esp", "Naked Defeat" }, { "Naked Defeat.esp", "Naked Defeat" }, { "NakedDefeat.esp", "Naked Defeat" } };
-			for (const auto& [file, label] : kOthers)
-				if (HasPlugin(file) && g_otherDefeat.find(label) == std::string::npos) g_otherDefeat += (g_otherDefeat.empty() ? "" : ", ") + std::string(label);
+			g_otherDefeat.clear();
+			g_otherOverridden.clear();
+			for (const auto& o : kOtherDefeats) {
+				if (!HasPlugin(o.file)) continue;
+				auto& into = Setting(o.setting) >= 0.5f ? g_otherOverridden : g_otherDefeat;
+				if (into.find(o.label) == std::string::npos) into += (into.empty() ? "" : ", ") + std::string(o.label);
+			}
+			SKSE::log::info("{} OTHER DEFEAT MODS: standing aside for [{}]; ignored (the player's safety-lock override) [{}] (S448b).", kTag, g_otherDefeat, g_otherOverridden);
 		}
 		return g_otherDefeat;
 	}
@@ -3970,6 +3993,9 @@ namespace
 		case 3: return baka && HasPlugin("SlaveTats.esp");
 		case 4: return baka && HasPlugin("SimpleSlavery.esp");            // S371
 		case 5: return baka && HasPlugin("Follower Slavery Mod.esp");     // S371
+		case 6: case 7: case 8:                                            // S448: the other defeat mod is installed
+			for (const auto& o : kOtherDefeats) if (o.need == a_need && HasPlugin(o.file)) return true;
+			return false;
 		default: return true;
 		}
 	}
@@ -5305,7 +5331,9 @@ namespace
 			if (downNow && !wasDown && !OtherDefeatMods().empty() && Now() - warnedAt > 600.0f) {
 				warnedAt = Now();
 				const auto text = std::format("DeD Defeat is standing aside.\n\n{} is also installed. Two defeat mods catch the same blows and break each "
-					"other's scenes, so DeD Defeat catches none while it is.\n\nTo use DeD Defeat, disable {}.", OtherDefeatMods(), OtherDefeatMods());   // draft (register 124)
+					"other's scenes, so DeD Defeat catches none while it is.\n\nTo use DeD Defeat, disable {}. If it is already switched off in its own menu, "
+					"you can override this safety lock in DeD Defeat's settings (Downed instead of killed, \"Override: ignore\"). Never override it "
+					"while the other mod is active.", OtherDefeatMods(), OtherDefeatMods());   // draft (register 124; S448b register 137)
 				RE::DebugMessageBox(text.c_str());
 				SKSE::log::warn("{} STAND-ASIDE: you went down by another defeat mod ({}) - the warning shown (S397).", kTag, OtherDefeatMods());
 			}
@@ -5341,17 +5369,13 @@ namespace
 		if (g_noticeAt > 0.0f && Now() >= g_noticeAt) {
 			g_noticeAt = 0.0f;
 			static bool told = false;
-			static const std::pair<const char*, const char*> kOthers[] = { { "SexLabDefeat.esp", "SexLab Defeat" }, { "ODefeat.esp", "ODefeat" },
-				{ "Defeat.esp", "Naked Defeat" }, { "Naked Defeat.esp", "Naked Defeat" }, { "NakedDefeat.esp", "Naked Defeat" } };
-			std::string names;
-			for (const auto& [file, label] : kOthers)
-				if (HasPlugin(file) && names.find(label) == std::string::npos) names += (names.empty() ? "" : ", ") + std::string(label);
+			const std::string names = OtherDefeatMods();   // S448: overridden mods left out
 			if (!names.empty()) {
 				SKSE::log::warn("{} NOTICE: other defeat mods are active ({}). They catch the same killing blows as DeD Downed; "
 								"run one defeat system at a time (S386).", kTag, names);
 				if (!told) {   // draft (register 116)
 					told = true;
-					PapyrusNotify(std::format("DeD Defeat: {} is also active. DeD Defeat stands aside and catches no killing blows while it is.", names).c_str());
+					PapyrusNotify(std::format("DeD Defeat: {} is also installed, so DeD Defeat is locked off. Override only if {} is switched off.", names, names).c_str());   // S448b draft (register 137)
 				}
 			}
 		}
@@ -10756,6 +10780,7 @@ namespace
 		using nlohmann::json;
 		json groups = json::array();
 		for (const auto& d : kSettings) {
+			if (d.need >= 6 && d.need <= 8 && !NeedMet(d.need)) continue;   // S448: that defeat mod is not installed
 			if (groups.empty() || groups.back()["group"] != d.group) {
 				groups.push_back({ { "group", d.group }, { "settings", json::array() } });
 				if (!std::strcmp(d.group, kSpokenGroup)) {   // S363 V3: folded by default
@@ -11151,7 +11176,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		ser->SetRevertCallback(HistRevert);
 	}
 	const auto ver = REL::Module::get().version();
-	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S444b: a sale ties first, says so and waits (Time before a sale); S444: being bound has consequences - extra turns, the fade; S443: Tie up test fixes - bound is held, loose means a fight, the bound prompt; S432: Tie up with a way out, no child in an encounter; S405: companions downed mid-encounter join it, the watchers' ring, fellows help their own up; S401 0.6.3).", kTag, ver.major(), ver.minor(), ver.patch(),
+	SKSE::log::info("{} loaded on runtime {}.{}.{}{} (A3b leg 2 build, S448b: the other-defeat-mod safety lock can be overridden; S444b: a sale ties first, says so and waits (Time before a sale); S444: being bound has consequences - extra turns, the fade; S443: Tie up test fixes - bound is held, loose means a fight, the bound prompt; S432: Tie up with a way out, no child in an encounter; S405: companions downed mid-encounter join it, the watchers' ring, fellows help their own up; S401 0.6.3).", kTag, ver.major(), ver.minor(), ver.patch(),
 		REL::Module::IsVR() ? " VR" : "");
 	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_msg) {
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) Arm();

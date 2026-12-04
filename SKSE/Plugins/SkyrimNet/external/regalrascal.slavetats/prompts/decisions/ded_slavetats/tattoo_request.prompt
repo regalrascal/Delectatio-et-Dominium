@@ -1,0 +1,33 @@
+{# DeD SlaveTats (S448): the player asks a standing NPC, from the DeD menu's Tattoo tab ("Ask to tattoo"), whether the player
+   may tattoo them. Context from SNBaka_SlaveTatsModule._AskToTattoo: npcId (FormID), playerId (FormID), playerName, rank (the
+   NPC's relationship rank toward the player, -4..4), marks (how many marks from DeD the NPC wears now), declines (how often the
+   NPC has refused before), daysSinceDecline (game days since the last refusal, -1 = never).
+   Read by question id: answer -> accept / refuse. A failed answer falls back to asking in conversation (CommandTattoo).
+   LLM-facing; DRAFT at the user's pen (register 137). #}
+{% set npc = formid_to_uuid(npcId) %}
+{% set player = formid_to_uuid(playerId) %}
+
+[ state npc ]
+    ### {{ decnpc(npc).name }}
+    {{ render_character_profile("short_inline", npc) }}
+[ end state ]
+
+[ state player ]
+    ### {{ playerName }}
+    {{ render_character_profile("short_inline", player) }}
+[ end state ]
+
+[ state request ]
+    {{ playerName }} asks {{ decnpc(npc).name }} whether {{ playerName }} may tattoo them: a mark of {{ playerName }}'s choosing, inked into {{ decnpc(npc).name }}'s skin.
+    How {{ decnpc(npc).name }} stands with {{ playerName }}: {% if rank >= 3 %}very close - a lover or a trusted ally{% else %}{% if rank >= 1 %}friendly{% else %}{% if rank == 0 %}no closer than acquaintances{% else %}hostile - they dislike {{ playerName }}{% endif %}{% endif %}{% endif %}.
+    {% if marks > 0 %}{{ decnpc(npc).name }} already wears {{ marks }} mark{% if marks > 1 %}s{% endif %} put on through DeD.{% endif %}
+    {% if declines > 0 %}{{ decnpc(npc).name }} has refused this {{ declines }} time{% if declines > 1 %}s{% endif %} before{% if daysSinceDecline >= 0 %}, the last time {% if daysSinceDecline < 1 %}today{% else %}{{ daysSinceDecline }} day{% if daysSinceDecline > 1 %}s{% endif %} ago{% endif %}{% endif %}.{% endif %}
+[ end state ]
+
+[ question answer choice ]
+    Does {{ decnpc(npc).name }} let {{ playerName }} tattoo them? Judge from who they are in `npc` (their pride, modesty, daring and their feelings about {{ playerName }}), from `player` and from `request`. Answer as {{ decnpc(npc).name }} would, not as {{ playerName }} wishes.
+    [ criteria ]
+    accept: agrees to be tattooed by {{ playerName }}
+    refuse: refuses to be tattooed by {{ playerName }}
+    [ end criteria ]
+[ end question ]

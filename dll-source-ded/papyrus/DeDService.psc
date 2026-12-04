@@ -61,6 +61,8 @@ bool function IsVR() global native
 ; The DeD power's open request (akCaster None = the player). True = queued; the descriptors' routing rules
 ; then open the panel, hand the press to a module (claim) or refuse it. False = no panel view.
 bool function OpenPanel(Actor akCaster) global native
+; S448: opens the panel on asModuleID's tab asTab for akTarget (the routing rules skipped). True = queued.
+bool function OpenPanelAt(string asModuleID, string asTab, Actor akTarget) global native
 ; A module's section data for the page (a JSON object; "module" is filled in when missing).
 bool function PanelPush(string asModuleID, string asJson) global native
 ; Confirms a settings write: {"key":..,"value":..,"ok":true|false,"reason":".."}.

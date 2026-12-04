@@ -19,15 +19,22 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-065) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-066) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.5
+What's new in 0.6.6
 -------------------
+
+**0.6.6 "Consent and Constraint"** - run the installer again and choose Replace.
+- **Ask to tattoo** (SlaveTats): ask anyone from the DeD menu; they decide for themselves, and a yes opens their tattoo menu.
+- **Tattoo by force on bound arms:** someone in arm restraints (Devious Devices, or tied up by DeD) cannot stop you.
+- **Drug Food is covert:** nobody hears of the drug; they only see the person turn woozy and lose control.
+- **The tattoo preview** on others shows them undressed from the start.
+- **DeD Defeat:** an override for another defeat mod that is installed but switched off in its own menu.
 
 **0.6.5 "Strings Attached"** - run the installer again and choose Replace.
 - **Tied up in DeD Defeat:** a victor may bind you hand and foot. Tap your strafe keys in turn (they show on screen) to
@@ -211,8 +218,8 @@ Features
   gender policy refuses are greyed out.
 
 ### SlaveTats — marks that linger
-- **Tattoos and makeup from the menu:** on yourself, on a downed captive, or on someone who agreed to it; queue
-  several and apply them together.
+- **Tattoos and makeup from the menu:** on yourself, on a downed captive, on someone whose arms are bound, or on
+  someone who agreed to it; **Ask to tattoo** asks anyone else, and they decide. Queue several and apply them together.
 - **Live preview:** see the marks on the body before applying (with [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) installed).
 - **Descriptions the AI can read:** write your own, or let DeD describe a tattoo from its texture, so NPCs know what
   a mark says and where it is.
@@ -281,10 +288,10 @@ Compatibility
 | **TNG / SoS** | Futa characters are recognised as cum sources through OStim. |
 | **[SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) / [OStimNet](https://github.com/tetherball88/OStimNet)** | Scenes hand off to them (setting Hand Off Scene Setup). |
 | **SeverActions** | Works alongside; its downed and captive actions add to the AI's options. |
-| **Devious Devices** | Restraints given through DeD Defeat are recognised; locked devices stay on without their key. |
+| **Devious Devices** | Restraints given through DeD Defeat are recognised; locked devices stay on without their key. Someone in arm restraints can be tattooed without asking. |
 | **Diary of Mine** | DeD Defeat hands beaten enemies to DOM's capture ("Enslave [DOM]"), lets go of anyone DOM abducts, and leaves DOM's slaves out of its defeats. Built without DOM in our test game: reports welcome. |
 | **Estrus Chaurus** | Its brood and hatchlings are never put into Baka's scenes, struggles or escalations. |
-| **Other defeat mods** (SexLab Defeat, ODefeat, Naked Defeat) | Not together: while one is installed, DeD Defeat stands aside (it catches no killing blows) and says so when you go down. Disable the other mod to use DeD Defeat. |
+| **Other defeat mods** (SexLab Defeat, ODefeat, Naked Defeat) | Not together: while one is installed, DeD Defeat stands aside (it catches no killing blows) and says so when you go down. Disable the other mod to use DeD Defeat. If it is installed but switched off in its own menu, DeD Defeat's settings offer an override ("Override: ignore" that mod); with both active, things break. |
 
 * * *
 

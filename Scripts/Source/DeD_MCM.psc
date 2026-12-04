@@ -737,7 +737,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.5"   ; S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.6.6"   ; S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.

@@ -342,7 +342,14 @@ Function _FireEvent(Bool abApplied, Actor akTarget, String asSection, String asN
     String mark = DescriptionOf(asSection, asName)   ; S326: the description (custom > auto > 'name' (pack))
     String evName = "sdb_tattoo_removed"
     String evText = "The mark on " + akTarget.GetDisplayName() + "'s skin (" + mark + ") has been wiped away."
-    If abApplied
+    If abApplied && asMode == "bound"
+        ; S448d: tattooed by force while their arms were bound (draft, register 138)
+        evName = "sdb_tattoo_forced_bound"
+        evText = Game.GetPlayer().GetDisplayName() + " has tattooed " + akTarget.GetDisplayName() + " by force: with " + akTarget.GetDisplayName() \
+            + "'s arms locked in restraints, they could not push " + Game.GetPlayer().GetDisplayName() + " away or stop the needle. " \
+            + akTarget.GetDisplayName() + " now wears a fresh mark they never agreed to (" + mark + "). Anyone who sees it reacts to the mark and to how it got there." + _ArousalClause(akTarget)
+        Debug.Trace("[SNBaka.ST] S448d forced-bound tattoo event for " + akTarget.GetDisplayName())
+    ElseIf abApplied
         evName = "sdb_tattoo_applied"
         evText = akTarget.GetDisplayName() + " now wears a fresh mark on their skin (" + mark + "), freshly applied. Anyone who sees it reacts to the specific mark." + _ArousalClause(akTarget)
     EndIf
@@ -2111,10 +2118,46 @@ Actor Function _PanelSubject(Actor akTarget) Global
 EndFunction
 
 String Function _PanelMethod(Actor akSubject) Global
+    If akSubject != Game.GetPlayer() && _BoundUnwilling(akSubject)   ; S448d: arms bound, not agreed
+        Return "forced"
+    EndIf
     If akSubject == Game.GetPlayer() || !_IsDowned(akSubject)
         Return "voluntary"
     EndIf
     Return "forced"
+EndFunction
+
+; S448d: arms held by a restraint - a worn Devious Devices arm restraint (the DeD Defeat restraint keywords, looked up by name:
+; no DD dependency) or a DeD restraint (Tie up). They cannot stop a tattoo.
+Bool Function _ArmsBound(Actor ak) Global
+    If !ak
+        Return False
+    EndIf
+    If DeDService.IsRestrained(ak)
+        Return True
+    EndIf
+    String[] kws = new String[7]
+    kws[0] = "zad_DeviousHeavyBondage"
+    kws[1] = "zad_DeviousArmbinder"
+    kws[2] = "zad_DeviousArmbinderElbow"
+    kws[3] = "zad_DeviousYoke"
+    kws[4] = "zad_DeviousYokeBB"
+    kws[5] = "zad_DeviousStraitJacket"
+    kws[6] = "zad_DeviousPetSuit"
+    Int i = 0
+    While i < kws.Length
+        Keyword k = Keyword.GetKeyword(kws[i])
+        If k && ak.WornHasKeyword(k)
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
+
+; S448d: a standing NPC with bound arms who has not agreed (and is not downed): the bound-forced route.
+Bool Function _BoundUnwilling(Actor ak) Global
+    Return ak && ak != Game.GetPlayer() && !_IsDowned(ak) && !_Agreed(ak) && _ArmsBound(ak)
 EndFunction
 
 ; CommandTattoo's willing route: the NPC has agreed (their own action fired). The agreement covers one
@@ -2127,7 +2170,133 @@ Function OpenWillingFor(Actor akNpc, Actor akCaster = None) Global
     StorageUtil.SetFormValue(p, "SNBaka.ST.Agreed", akNpc)
     StorageUtil.SetFloatValue(p, "SNBaka.ST.AgreedAt", Utility.GetCurrentRealTime())
     Debug.Trace("[SNBaka.ST][PANEL] " + akNpc.GetDisplayName() + " agreed to be marked (CommandTattoo) - opening the willing menu")
+    ; S448: the DeD menu opens on the NPC's Tattoo tab by itself (the NPC is the subject, not the player).
+    StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Self")
+    StorageUtil.SetStringValue(p, "SNBaka.ST.P.Tab", "tattoo")
+    If DeDService.PanelAvailable() && DeDService.PanelModuleInstalled("slavetats")
+        Bool queued = DeDService.OpenPanelAt("slavetats", "tattoo", akNpc)
+        Debug.Trace("[SNBaka.ST][PANEL] S448 willing menu: the DeD menu on " + akNpc.GetDisplayName() + "'s Tattoo tab, queued=" + queued)
+        If queued
+            Return
+        EndIf
+    EndIf
+    Debug.Trace("[SNBaka.ST][PANEL] S448 willing menu: the DeD menu is not available - the old picker")
     OpenPickerFor(akNpc, akCaster)
+EndFunction
+
+; ------------------------------------------------------------------
+; S448: Ask to tattoo - a standing NPC who has not agreed is asked from the DeD menu; the decision model answers for them.
+; ------------------------------------------------------------------
+; The FormID as an unsigned decimal (formid_to_uuid in the decision template needs a number; FE / FF ids are negative ints).
+String Function _UDec(Int aiId) Global
+    Int hi = Math.RightShift(aiId, 16)
+    Int lo = Math.LogicalAnd(aiId, 0xFFFF)
+    If hi == 0
+        Return lo as String
+    EndIf
+    String out = ""
+    While hi > 0 || lo > 0
+        Int r = hi % 10
+        hi = hi / 10
+        Int c = r * 65536 + lo
+        lo = c / 10
+        If lo >= 65536
+            hi += 1
+            lo -= 65536
+        EndIf
+        out = (c % 10) + out
+    EndWhile
+    Return out
+EndFunction
+
+Function _AskToTattoo(Actor akNpc) Global
+    If !akNpc
+        Return
+    EndIf
+    Actor p = Game.GetPlayer()
+    If StorageUtil.GetFormValue(p, "SNBaka.ST.AskNpc", None) == akNpc && Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(p, "SNBaka.ST.AskAt", 0.0) < 60.0
+        Debug.Notification("Still waiting for " + akNpc.GetDisplayName() + "'s answer.")   ; S448 draft (register 137)
+        Debug.Trace("[SNBaka.ST] S448 ask to tattoo: already asked " + akNpc.GetDisplayName() + " - waiting")
+        Return
+    EndIf
+    StorageUtil.SetFormValue(p, "SNBaka.ST.AskNpc", akNpc)
+    StorageUtil.SetFloatValue(p, "SNBaka.ST.AskAt", Utility.GetCurrentRealTime())
+    Int declines = StorageUtil.GetIntValue(akNpc, "SNBaka.ST.AskDeclines", 0)
+    Int days = -1
+    If declines > 0
+        days = (Utility.GetCurrentGameTime() - StorageUtil.GetFloatValue(akNpc, "SNBaka.ST.AskDeclinedAt", 0.0)) as Int
+    EndIf
+    Int marks = StorageUtil.StringListCount(akNpc, "SNBaka.ST.Applied")
+    String ctx = "{\"npcId\":" + _UDec(akNpc.GetFormID()) + ",\"playerId\":20,\"playerName\":" + _Q(p.GetDisplayName()) \
+        + ",\"rank\":" + akNpc.GetRelationshipRank(p) + ",\"marks\":" + marks + ",\"declines\":" + declines + ",\"daysSinceDecline\":" + days + "}"
+    Debug.Notification("You ask " + akNpc.GetDisplayName() + " whether you may tattoo them.")   ; S448 draft (register 137)
+    Quest host = Game.GetFormFromFile(0x000D62, "SkyrimNet_BakaIntegration.esp") as Quest
+    Int sent = 0
+    If host
+        sent = SkyrimNetApi.SendCustomDecisionToLLM("ded_slavetats/tattoo_request", ctx, host, "SkyrimNet_BakaIntegration", "OnTattooAskDecision")
+    EndIf
+    Debug.Trace("[SNBaka.ST] S448 ask to tattoo SENT=" + sent + " npc=" + akNpc.GetDisplayName() + " ctx=" + ctx)
+    If sent != 1
+        _AskInConversation(akNpc, "not sent (" + sent + ")")
+    EndIf
+EndFunction
+
+; No decision model (or it failed): the question is put to the NPC in conversation; a yes comes back through CommandTattoo
+; (the NPC agreeing opens their tattoo menu).
+Function _AskInConversation(Actor akNpc, String asWhy) Global
+    Actor p = Game.GetPlayer()
+    StorageUtil.UnsetFormValue(p, "SNBaka.ST.AskNpc")
+    Debug.Trace("[SNBaka.ST] S448 ask to tattoo FALLBACK (" + asWhy + "): asked in conversation, " + akNpc.GetDisplayName() + " answers through CommandTattoo")
+    SkyrimNetApi.DirectNarration("*" + p.GetDisplayName() + " asks " + akNpc.GetDisplayName() + " whether " + p.GetDisplayName() \
+        + " may tattoo them.*", akNpc, p)   ; S448 draft (register 137)
+EndFunction
+
+; The decision's answer (from SkyrimNet_BakaIntegration.OnTattooAskDecision).
+Function OnAskAnswer(String asAnswer, String asResultJson, Int aiSuccess) Global
+    Actor p = Game.GetPlayer()
+    Actor npc = StorageUtil.GetFormValue(p, "SNBaka.ST.AskNpc", None) as Actor
+    Debug.Trace("[SNBaka.ST] S448 ask to tattoo ANSWER success=" + aiSuccess + " answer=" + asAnswer + " npc=" + npc + " result=" + asResultJson)
+    If !npc
+        Return
+    EndIf
+    If aiSuccess != 1
+        _AskInConversation(npc, SkyrimNetApi.GetJsonString(asResultJson, "error", "failed"))
+        Return
+    EndIf
+    String a = _TrimAnswer(asAnswer)
+    StorageUtil.UnsetFormValue(p, "SNBaka.ST.AskNpc")
+    String pn = p.GetDisplayName()
+    String nn = npc.GetDisplayName()
+    If a == "accept"
+        Debug.Trace("[SNBaka.ST] S448 ask to tattoo ACCEPTED by " + nn + " - opening their tattoo menu")
+        SkyrimNetApi.DirectNarration("*" + pn + " asks " + nn + " whether " + pn + " may tattoo them, and " + nn + " agrees.*", npc, p)   ; S448 draft (register 137)
+        OpenWillingFor(npc, p)
+    ElseIf a == "refuse"
+        StorageUtil.SetIntValue(npc, "SNBaka.ST.AskDeclines", StorageUtil.GetIntValue(npc, "SNBaka.ST.AskDeclines", 0) + 1)
+        StorageUtil.SetFloatValue(npc, "SNBaka.ST.AskDeclinedAt", Utility.GetCurrentGameTime())
+        Debug.Trace("[SNBaka.ST] S448 ask to tattoo REFUSED by " + nn + " (refusals now " + StorageUtil.GetIntValue(npc, "SNBaka.ST.AskDeclines", 0) + ")")
+        SkyrimNetApi.DirectNarration("*" + pn + " asks " + nn + " whether " + pn + " may tattoo them, and " + nn + " refuses.*", npc, p)   ; S448 draft (register 137)
+        Debug.Notification(nn + " refuses.")   ; S448 draft (register 137)
+    Else
+        _AskInConversation(npc, "unknown answer '" + a + "'")
+    EndIf
+EndFunction
+
+; An option key from the decision model, without the whitespace around it (rule 9).
+String Function _TrimAnswer(String s) Global
+    Int n = StringUtil.GetLength(s)
+    Int i = 0
+    While i < n && (StringUtil.GetNthChar(s, i) == " " || StringUtil.AsOrd(StringUtil.GetNthChar(s, i)) < 32)
+        i += 1
+    EndWhile
+    Int j = n
+    While j > i && (StringUtil.GetNthChar(s, j - 1) == " " || StringUtil.AsOrd(StringUtil.GetNthChar(s, j - 1)) < 32)
+        j -= 1
+    EndWhile
+    If j <= i
+        Return ""
+    EndIf
+    Return StringUtil.Substring(s, i, j - i)
 EndFunction
 
 Bool Function _Agreed(Actor akSubject) Global
@@ -2144,7 +2313,14 @@ Bool Function _MayApply(Actor akSubject) Global
     If akSubject == Game.GetPlayer() || _IsDowned(akSubject)
         Return True
     EndIf
-    Return _Agreed(akSubject)
+    If _Agreed(akSubject)
+        Return True
+    EndIf
+    If _ArmsBound(akSubject)   ; S448d: they cannot stop you
+        Debug.Trace("[SNBaka.ST][PANEL] S448d " + akSubject.GetDisplayName() + " has bound arms - may be tattooed by force")
+        Return True
+    EndIf
+    Return False
 EndFunction
 
 
@@ -2412,6 +2588,11 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
             EndWhile
             StorageUtil.StringListClear(None, "SNBaka.ST.DescQueue")
             StorageUtil.SetStringValue(p, "SNBaka.ST.P.Tab", "tattoo")
+        ElseIf asPick == "ask"   ; S448: Ask to tattoo (not a stay action: the panel has closed)
+            _TryOffAll("closed")
+            _Redress("panel closed")
+            _AskToTattoo(subj)
+            Return
         ElseIf asPick == "ddone"
             _TryOffAll("closed")   ; T2: not a stay action, the panel has closed
             _Redress("panel closed")
@@ -2512,6 +2693,9 @@ Function _PanelApplyQueue(Actor akSubject) Global
     String mode = "picker"
     If akSubject == p
         mode = "self"
+    ElseIf _BoundUnwilling(akSubject)
+        mode = "bound"   ; S448d: sdb_tattoo_forced_bound, not sdb_tattoo_applied
+        Debug.Trace("[SNBaka.ST][PANEL] S448d apply on " + akSubject.GetDisplayName() + " by force (arms bound)")
     EndIf
     Int ok = 0
     Int i = 0
@@ -2572,7 +2756,9 @@ String Function _PanelMainJson(Actor akTarget) Global
         subjName = "Yourself"
     EndIf
     String status = "willing"
-    If method == "forced"
+    If method == "forced" && _BoundUnwilling(subj)
+        status = "forced: arms bound"   ; S448d draft (register 138)
+    ElseIf method == "forced"
         status = "forced: downed"
     ElseIf subj != p && mayApply
         status = "willing: agreed"
@@ -2652,6 +2838,8 @@ String Function _PanelMainJson(Actor akTarget) Global
         EndIf
     ElseIf !mayApply
         notice = "{\"title\":\"They have not agreed\",\"text\":\"Ask them in conversation first.\"}"
+        ; S448: Ask to tattoo - the NPC decides (draft, register 137)
+        items = "{\"id\":\"ask\",\"label\":\"Ask to tattoo\",\"reason\":" + _Q("Ask " + subj.GetDisplayName() + " whether you may tattoo them. They decide.") + "}"
     Else
         String sec = StorageUtil.GetStringValue(p, "SNBaka.ST.P.Pack", "")
         String nm = StorageUtil.GetStringValue(p, "SNBaka.ST.P.Design", "")
@@ -3077,7 +3265,7 @@ Function _QueueDescription(String asSection, String asName, String asMode) Globa
     EndIf
     StorageUtil.StringListAdd(None, "SNBaka.ST.DescQueue", asSection + "|" + asName, False)
     Debug.Trace("[SNBaka.ST] description request queued: '" + asName + "' (" + asSection + ") mode=" + asMode)
-    If asMode != "picker" && asMode != "self"
+    If asMode != "picker" && asMode != "self" && asMode != "bound"   ; S448d: bound = a panel apply too
         Debug.Notification("New mark: " + asName + ". Describe it in the DeD menu (SlaveTats, Describe).")
     EndIf
 EndFunction

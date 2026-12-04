@@ -34,11 +34,13 @@ namespace DeD
 
 	private:
 		void Send(const std::string& a_json);
+		void Rebuild(std::uint32_t a_actor, const char* a_why);   // S448c: RebuildActor3D (else Refresh), UI task queue
 
 		mutable std::mutex m_mx;
 		const void*        m_api = nullptr;   // const PHANTASM_API::Interface1*
 		std::uint32_t      m_client = 0;
 		std::uint32_t      m_view = 0;
 		std::uint32_t      m_actor = 0;
+		std::uint32_t      m_undressedNoView = 0;   // S448c: undressed while no view showed it; redrawn on its first frame
 	};
 }

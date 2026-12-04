@@ -249,6 +249,26 @@ namespace DeD
 		return true;
 	}
 
+	// S448: open the panel on a module's tab for a given actor (the tattoo menu for an NPC who agreed to be tattooed).
+	// True = queued (the panel view exists); DeDService.log [PANEL] "open-at" says what came of it.
+	static bool DeD_OpenPanelAt(RE::StaticFunctionTag*, RE::BSFixedString a_module, RE::BSFixedString a_tab, RE::Actor* a_target)
+	{
+		if (!UIHost::GetSingleton().HasView(PanelHost::kModule, PanelHost::kView)) {
+			SKSE::log::info("[DeDService][PANEL] OpenPanelAt: the panel view is not available (S448).");
+			return false;
+		}
+		const std::string module = a_module.c_str() ? a_module.c_str() : "";
+		const std::string tab = a_tab.c_str() ? a_tab.c_str() : "";
+		if (module.empty()) return false;
+		const std::uint32_t targetId = a_target ? a_target->GetFormID() : 0;
+		SKSE::log::info("[DeDService][PANEL] OpenPanelAt {}/{} on {:08X} (Papyrus) (S448).", module, tab, targetId);
+		SKSE::GetTaskInterface()->AddTask([module, tab, targetId]() {
+			auto* target = targetId ? RE::TESForm::LookupByID<RE::Actor>(targetId) : nullptr;
+			PanelHost::GetSingleton().OpenAt(module, tab, "interact", nullptr, target, true);
+		});
+		return true;
+	}
+
 	// A module's section data for the page (JSON object).
 	// T2 (S330): live preview (Phantasm). True when Phantasm is installed and DeDService's client registered.
 	static bool DeD_PreviewAvailable(RE::StaticFunctionTag*)
@@ -457,6 +477,7 @@ namespace DeD
 		a_vm->RegisterFunction("PanelModuleInstalled", kScriptName, DeD_PanelModuleInstalled);
 		a_vm->RegisterFunction("IsVR", kScriptName, DeD_IsVR);
 		a_vm->RegisterFunction("OpenPanel", kScriptName, DeD_OpenPanel);
+		a_vm->RegisterFunction("OpenPanelAt", kScriptName, DeD_OpenPanelAt);   // S448
 		a_vm->RegisterFunction("PanelPush", kScriptName, DeD_PanelPush);
 		a_vm->RegisterFunction("PanelSettingResult", kScriptName, DeD_PanelSettingResult);
 		a_vm->RegisterFunction("PanelSetFlag", kScriptName, DeD_PanelSetFlag);

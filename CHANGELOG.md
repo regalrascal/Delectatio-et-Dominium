@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.6.6 — Consent and Constraint
+
+Ask before you ink, or don't need to: tattoos by request or by restraint, a drugged meal nobody sees coming, and a way past DeD
+Defeat's lock when another defeat mod is only installed, not running.
+**Upgrading:** run the installer again and choose **Replace**. No new installer options; nothing to redo in a save.
+
+- **Ask to tattoo** (SlaveTats): open the DeD menu on someone who has not agreed to be tattooed and the Tattoo tab offers
+  **Ask to tattoo**. They decide for themselves, from who they are and how they feel about you; a refusal is remembered the next
+  time you ask. A yes opens their tattoo menu at once. This uses SkyrimNet's decision model; without one set up, the question is
+  put to them in conversation and they can still agree there.
+- **The tattoo menu opens by itself** when someone agrees to be tattooed (asked from the menu or in conversation), on their own
+  Tattoo tab.
+- **Tattoo by force on bound arms** (SlaveTats): someone whose arms are restrained (a Devious Devices armbinder, yoke, straitjacket
+  and the like, or tied up by DeD) cannot stop you, so you can tattoo them without asking. The menu shows "forced: arms bound", and
+  those nearby react to how the mark got there. Thanks to the user who suggested it.
+- **The tattoo preview on others** shows them undressed from the start (it showed their clothes until Undress was switched off and
+  on again).
+- **Drug Food is covert** (Baka Interactions): nobody hears that the food was drugged, the person who eats it included. They only see
+  someone share a bite to eat, and then that person suddenly feels woozy and is losing control of their body.
+- **DeD Defeat and other defeat mods:** with SexLab Defeat, ODefeat or Naked Defeat installed, DeD Defeat still locks itself off,
+  because two defeat mods running at once break each other. If that mod is installed but switched off in its own menu, DeD Defeat's
+  settings (Downed instead of killed) now offer an override for it (for example **"Override: ignore SexLab Defeat"**), shown only
+  while that mod is installed. Turn it on only
+  when the other mod is really off: with both active, things will break.
+
+Please send `DeDDowned.log`, `DeDService.log` and `Papyrus.0.log` with any bug report.
+
 ## v0.6.5 — Strings Attached
 
 Ropes that matter in DeD Defeat (struggle free, or face more turns and a sale), new rings for spanking and posing, a hand-off to

@@ -4,7 +4,10 @@
 #include "Preview.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
+#include <format>
 #include <nlohmann/json.hpp>
 
 #include "Phantasm_API.h"
@@ -45,6 +48,43 @@ namespace DeD
 				}
 			} catch (...) {}
 			return 0;
+		}
+
+		// S448: what an NPC's body overlay layers hold now (RaceMenu "Body [Ovl#]" / "[SOvl#]" and the face / hands / feet
+		// ones): how many, which carry a texture other than the blank one, culled or not. Game thread.
+		void LogOverlays(std::uint32_t a_actor, const char* a_why)
+		{
+			auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actor);
+			auto* root = actor ? actor->Get3D(false) : nullptr;
+			if (!root) {
+				SKSE::log::info("[DeDService][PREVIEW] OVERLAYS {:08X} ({}): no 3D loaded (S448).", a_actor, a_why);
+				return;
+			}
+			int layers = 0, inked = 0, culled = 0;
+			std::string list;
+			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geom) -> RE::BSVisit::BSVisitControl {
+				const char* nm = a_geom ? a_geom->name.c_str() : nullptr;
+				if (!nm || (!std::strstr(nm, "[Ovl") && !std::strstr(nm, "[SOvl"))) return RE::BSVisit::BSVisitControl::kContinue;
+				++layers;
+				const char* tex = "";
+				if (auto* lsp = a_geom->lightingShaderProp_cast()) {
+					if (auto* mat = static_cast<RE::BSLightingShaderMaterialBase*>(lsp->GetBaseMaterial()); mat && mat->textureSet) {
+						const char* t = mat->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);
+						tex = t ? t : "";
+					}
+				}
+				std::string low = tex;
+				std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				const bool blank = low.empty() || low.find("default.dds") != std::string::npos;
+				if (a_geom->GetAppCulled()) ++culled;
+				if (!blank) {
+					++inked;
+					if (list.size() < 600) list += std::format(" [{}={}{}]", nm, tex, a_geom->GetAppCulled() ? " CULLED" : "");
+				}
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+			SKSE::log::info("[DeDService][PREVIEW] OVERLAYS {:08X} ({}): {} overlay layer(s), {} with a mark, {} culled{} (S448).",
+				a_actor, a_why, layers, inked, culled, list);
 		}
 
 		float Num(const json& a_j, const char* a_k, float a_def)
@@ -123,6 +163,7 @@ namespace DeD
 			m_view = v;
 			m_actor = actor;
 			SKSE::log::info("[DeDService][PREVIEW] view {} opened on {:08X} at {}x{} (waiting for its first frame).", v, actor, w, h);
+			if (actor != 0x14) SKSE::GetTaskInterface()->AddTask([actor]() { LogOverlays(actor, "view opened"); });   // S448
 		} else if (op == "close") {
 			if (m_view) {
 				api->CloseView(m_view);
@@ -152,10 +193,16 @@ namespace DeD
 
 	void Preview::Refresh(std::uint32_t a_formId)
 	{
-		std::lock_guard lk(m_mx);
-		if (!m_api || !m_view || (a_formId && a_formId != m_actor)) return;
-		Api(m_api)->Refresh(m_view);
-		SKSE::log::info("[DeDService][PREVIEW] view {} refreshed (look changed).", m_view);
+		std::uint32_t actor = 0;
+		{
+			std::lock_guard lk(m_mx);
+			if (!m_api || !m_view || (a_formId && a_formId != m_actor)) return;
+			Api(m_api)->Refresh(m_view);
+			actor = m_actor;
+			SKSE::log::info("[DeDService][PREVIEW] view {} refreshed (look changed).", m_view);
+		}
+		// S448: an NPC's mark that does not show - is it on the live body at all? (game thread, after SlaveTats' change)
+		if (actor && actor != 0x14) SKSE::GetTaskInterface()->AddTask([actor]() { LogOverlays(actor, "after a look change"); });
 	}
 
 	void Preview::Dress(std::uint32_t a_actor, std::vector<std::uint32_t> a_items, bool a_on)
@@ -189,6 +236,9 @@ namespace DeD
 				std::lock_guard lk(m_mx);
 				api = m_api;
 				shown = m_view && m_actor == a_actor;
+				// S448c: undressed before the picture exists -> its first frame redraws the actor (else it shows the armour)
+				if (!shown && !a_on) m_undressedNoView = a_actor;
+				else if (m_undressedNoView == a_actor) m_undressedNoView = 0;
 			}
 			const char* how = "no view";
 			if (api && shown) {
@@ -207,9 +257,33 @@ namespace DeD
 		});
 	}
 
+	// S448c: the actor's 3D rebuilt for the picture, as the Undress switch does (Phantasm RebuildActor3D, else a view Refresh).
+	void Preview::Rebuild(std::uint32_t a_actor, const char* a_why)
+	{
+		SKSE::GetTaskInterface()->AddUITask([this, a_actor, a_why]() {
+			const void* api = nullptr;
+			{
+				std::lock_guard lk(m_mx);
+				api = m_api;
+			}
+			if (!api) return;
+			const auto* a = Api(api);
+			const bool hasRebuild = a->size >= offsetof(PA::Interface1, RebuildActor3D) + sizeof(a->RebuildActor3D) && a->RebuildActor3D;
+			const char* how = "refreshed";
+			if (hasRebuild && a->RebuildActor3D(a_actor, "ded") == PA::Result::Ok) {
+				how = "rebuilt";
+			} else {
+				std::lock_guard lk(m_mx);
+				if (m_view) a->Refresh(m_view);
+			}
+			SKSE::log::info("[DeDService][PREVIEW] {:08X} {} for the picture ({}) (S448c).", a_actor, how, a_why);
+		});
+	}
+
 	void Preview::OnGameLoad()
 	{
 		std::lock_guard lk(m_mx);
+		m_undressedNoView = 0;   // S448c
 		m_view = 0;   // Phantasm ends every view with "game-load" itself
 		m_actor = 0;
 	}
@@ -219,11 +293,17 @@ namespace DeD
 		const auto* e = static_cast<const PA::Event*>(a_event);
 		auto* self = static_cast<Preview*>(a_user);
 		if (!e || !self || e->kind == PA::EventKind::Reply) return;
+		std::uint32_t redraw = 0;   // S448c
 		{
 			std::lock_guard lk(self->m_mx);
 			if (e->view != self->m_view) return;   // match by view id, never by slot
 			if (e->kind == PA::EventKind::Ended) { self->m_view = 0; self->m_actor = 0; }
+			if (e->kind == PA::EventKind::Shown && self->m_undressedNoView && self->m_undressedNoView == self->m_actor) {
+				redraw = self->m_undressedNoView;
+				self->m_undressedNoView = 0;
+			}
 		}
+		if (redraw) self->Rebuild(redraw, "undressed before the picture opened");
 		json j{ { "view", e->view }, { "state", KindName(e->kind) }, { "reason", e->reason ? e->reason : "" } };
 		if (e->kind == PA::EventKind::Shown) {
 			j["url"] = e->imageUrl ? e->imageUrl : "";
