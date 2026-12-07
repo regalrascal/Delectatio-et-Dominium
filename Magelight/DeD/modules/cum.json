@@ -2,7 +2,8 @@
   "schema": 2,
   "id": "cum",
   "name": "Cum Management",
-  "requires": "SkyrimNet_BakaIntegration.esp",
+  "requires": "DeD_Cum.esp",
+  "panelScript": "SNBaka_CumDetectionModule",
   "panel": {
     "tagline": "status and settings",
     "order": 40,

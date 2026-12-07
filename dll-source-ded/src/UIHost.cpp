@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "UIHost.h"
+#include "ModuleBridge.h"   // S457 L4
 #include "ModuleRegistry.h"
 #include "PanelHost.h"
 #include "PanelFlags.h"
@@ -265,6 +266,17 @@ namespace DeD
 	bool UIHost::SetHandler(const char* a_module, DeDUI::PickFn a_pick, DeDUI::ClosedFn a_closed, void* a_user)
 	{
 		if (!a_module || !ModuleRegistry::GetSingleton().IsInstalled(a_module)) return false;
+		if (ModuleBridge::Serves(a_module)) {
+			SKSE::log::info("[DeDService][UI] view handler for '{}' from another DLL refused -- the framework bridge serves "
+				"this module (descriptor panelScript) (S457 L4).", a_module);
+			return false;
+		}
+		return SetHandlerOwn(a_module, a_pick, a_closed, a_user);
+	}
+
+	bool UIHost::SetHandlerOwn(const char* a_module, DeDUI::PickFn a_pick, DeDUI::ClosedFn a_closed, void* a_user)
+	{
+		if (!a_module || !ModuleRegistry::GetSingleton().IsInstalled(a_module)) return false;
 		std::lock_guard lk(m_mx);
 		for (auto& h : m_handlers) {
 			if (h.module == a_module) {
@@ -350,6 +362,13 @@ namespace DeD
 	{
 		std::lock_guard lk(m_mx);
 		return m_available && a_module && a_view && Find(a_module, a_view) != nullptr;
+	}
+
+	bool UIHost::ViewReady(const char* a_module, const char* a_view)
+	{
+		std::lock_guard lk(m_mx);
+		View* v = (a_module && a_view) ? Find(a_module, a_view) : nullptr;
+		return m_available && v && v->domReady;
 	}
 
 	bool UIHost::Interop(const char* a_module, const char* a_view, const char* a_channel, const std::string& a_text)

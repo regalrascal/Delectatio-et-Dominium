@@ -135,6 +135,14 @@ EndFunction
 ; this returns without touching anything on them (female path byte-identical). Idempotent and
 ; belt-and-braces: a MISSED rollback here is self-healing — the next StartScene on the same victim
 ; traces PREVIOUS-OVERRIDE-UNROLLED and rolls forward.
+; S458 creature: does SexLab have a creature scene for these actors? False without SexLab.
+Bool Function HasCreatureScene(Actor[] akActors) Global
+    If !_Plugin()
+        Return False
+    EndIf
+    Return SNBaka_SexLabBridge.HasCreatureScene(akActors)
+EndFunction
+
 Function ClearVictimOverride(Actor akVictim) Global
     If !akVictim
         Debug.Trace("[SNBakaSL] L2 rollback SKIPPED: no actor at the scene-end hook")

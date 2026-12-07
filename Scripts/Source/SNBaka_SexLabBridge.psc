@@ -166,7 +166,7 @@ Int Function StartScene(Actor[] akActors, Actor akVictim, Actor akAggressor, Str
     ; picking blind and frequently fails to start at all. GetCreatureAnimationsByActorsTags is the
     ; public, documented creature-aware equivalent (same official pattern SexLabFramework's own
     ; QuickStart() uses internally to decide between the two).
-    If SkyrimNet_BakaIntegration._AnyCreatureIn(akActors)
+    If _AnyCreatureIn(akActors)   ; S457 L7: a local copy (was Baka's)
         If intTags != ""
             anims = sl.GetCreatureAnimationsByActorsTags(akActors.Length, akActors, intTags, SkyrimNet_BakaSL._ExcludeTags(position, intensity), False)
             If !(anims && anims.Length > 0)
@@ -197,7 +197,7 @@ Int Function StartScene(Actor[] akActors, Actor akVictim, Actor akAggressor, Str
     ; accepted visual tradeoff (female-authored skeletons on male frames) is on record; jank feeds
     ; the M2M tag-curation ledger item, not a rollback.
     Bool l2Applied = False
-    If akVictim && SkyrimNet_BakaIntegration._SexOf(akVictim) != 1
+    If akVictim && _SexOf(akVictim) != 1   ; S457 L7: a local copy (was Baka's)
         ; [L2c — P+ runtime fence] unknown (0) or ruled-out (2) → override OFF (fail-safe default).
         ; OStim never reaches this code (the caller's backend selector routes BakaSL.StartScene only
         ; at backend==1), so the version fence is the only guard needed here. If a future path adds
@@ -227,4 +227,48 @@ Int Function StartScene(Actor[] akActors, Actor akVictim, Actor akAggressor, Str
         Debug.Trace("[SNBakaSL] L2 rollback EXECUTED (start-failed): ClearForcedSex(" + akVictim.GetDisplayName() + ") tid=" + tid)
     EndIf
     Return tid
+EndFunction
+
+; S457 L7 (module separation): Baka's two pure helpers, copied verbatim so this Framework bridge calls no module script.
+; S458 creature: does SexLab have a creature scene for these actors? (the lookup StartScene falls back to)
+Bool Function HasCreatureScene(Actor[] akActors) Global
+    SexLabFramework sl = _SL()
+    If !sl
+        Return False
+    EndIf
+    sslBaseAnimation[] anims = sl.GetCreatureAnimationsByActors(akActors.Length, akActors)
+    Return anims && anims.Length > 0
+EndFunction
+
+Bool Function _AnyCreatureIn(Actor[] akActors) Global
+    Keyword kwNPC = Game.GetFormFromFile(0x00013794, "Skyrim.esm") as Keyword
+    If !kwNPC
+        Return False
+    EndIf
+    Int i = 0
+    While i < akActors.Length
+        If akActors[i]
+            Int sk = DeDService.SkeletonClass(akActors[i])   ; S458 creature: the skeleton rule first
+            If sk == 0 || (sk < 0 && !akActors[i].HasKeyword(kwNPC))
+                Return True
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
+Int Function _SexOf(Actor akActor) Global
+    If !akActor
+        Return -1
+    EndIf
+    ActorBase bse = akActor.GetLeveledActorBase()
+    If !bse
+        ; Non-leveled actors (uniques, the player) can return None here -- fall back to the editor
+        ; base, which for them IS the real record.
+        bse = akActor.GetActorBase()
+    EndIf
+    If !bse
+        Return -1
+    EndIf
+    Return bse.GetSex()
 EndFunction

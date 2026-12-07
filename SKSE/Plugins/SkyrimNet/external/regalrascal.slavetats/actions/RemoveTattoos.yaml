@@ -22,8 +22,8 @@ description: |
   CONSEQUENCES:
   - The degradation tattoo sets are removed from the target's skin
 
-questEditorId: SkyrimNet_BakaIntegration
-scriptName: SkyrimNet_BakaIntegration
+questEditorId: DeD_SlaveTatsHost
+scriptName: DeD_SlaveTatsHost
 executionFunctionName: RemoveTattoos_Execute
 
 parameterMapping:

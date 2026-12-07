@@ -3,6 +3,8 @@
   "id": "slavetats",
   "name": "SlaveTats",
   "requires": "SlaveTats.esp",
+  "panelScript": "SNBaka_SlaveTatsModule",
+  "panelOnLoad": true,
   "panel": {
     "tagline": "ink and marks",
     "order": 30,
@@ -39,5 +41,40 @@
       ],
       "captureEscape": true
     }
-  ]
+  ],
+  "director": {
+    "group": "SlaveTats",
+    "executor": {
+      "plugin": "DeD_SlaveTats.esp",
+      "quest": "0x800",
+      "script": "DeD_SlaveTatsHost"
+    },
+    "actions": [
+      {
+        "action": "ForceTattoo",
+        "label": "Force Tattoo",
+        "fn": "ApplyTattoo_Execute",
+        "target": "required",
+        "downed": true
+      },
+      {
+        "action": "AskTattoo",
+        "label": "Ask to Tattoo",
+        "fn": "AskTattoo_Execute",
+        "target": "required"
+      },
+      {
+        "action": "ApplyMakeup",
+        "label": "Apply Makeup",
+        "fn": "ApplyMakeup_Execute",
+        "target": "required"
+      },
+      {
+        "action": "RemoveTattoos",
+        "label": "Remove Tattoos",
+        "fn": "RemoveTattoos_Execute",
+        "target": "required"
+      }
+    ]
+  }
 }

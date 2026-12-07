@@ -1,6 +1,9 @@
 #include "PCH.h"
+#include "Skeleton.h"   // S458
 #include "Utf8Safe.h"   // S380 A2
 #include "PanelHost.h"
+#include "ModuleBridge.h"   // S457 L4
+#include "Director.h"       // S457 Director Mode
 
 #include <atomic>   // S363 F10
 #include <chrono>
@@ -67,7 +70,7 @@ namespace DeD
 				auto* a = skyrim_cast<RE::Actor*>(refr);
 				if (!Usable(a) || a->IsPlayerRef() || (a->IsDead() && !a->IsBleedingOut())) return RE::BSContainer::ForEachResult::kContinue;   // S378 Usable
 				// S369 Y6: a follower / pet creature is never the fallback pick (a dog at your heels blocked the menu)
-				if (a->IsPlayerTeammate() && !a->HasKeywordString("ActorTypeNPC")) return RE::BSContainer::ForEachResult::kContinue;
+				if (a->IsPlayerTeammate() && !DeD::IsPerson(a)) return RE::BSContainer::ForEachResult::kContinue;   // S458
 				const auto  p  = a->GetPosition();
 				const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
 				const float sq = dx * dx + dy * dy + dz * dz;
@@ -116,7 +119,7 @@ namespace DeD
 		{
 			if (!a_actor) return {};
 			auto flags = PanelFlags::GetSingleton().FlagsOf(a_actor->GetFormID());
-			if (!a_actor->HasKeywordString("ActorTypeNPC")) flags.emplace_back("creature");
+			if (!DeD::IsPerson(a_actor)) flags.emplace_back("creature");   // S458 the skeleton rule
 			if (a_actor->IsInCombat()) flags.emplace_back("in_combat");
 			std::sort(flags.begin(), flags.end());
 			flags.erase(std::unique(flags.begin(), flags.end()), flags.end());
@@ -227,7 +230,8 @@ namespace DeD
 	const std::vector<std::string>& PanelHost::Listeners()
 	{
 		static const std::vector<std::string> l{ "ded_req", "ded_act", "ded_set", "ded_close", "ded_view", "ded_retarget",   // S369 W2
-			"ded_ready" };   // S373 Z3
+			"ded_ready",     // S373 Z3
+			"ded_director" };   // S457 Director Mode
 		return l;
 	}
 
@@ -377,6 +381,7 @@ namespace DeD
 		for (const auto& m : reg.Absent()) absent.push_back(ModuleJson(m));
 		ctx["modules"] = installed;
 		ctx["absent"]  = absent;
+		ctx["director"] = Director::CtxBlock();   // S457: {"on"} = the Director button shows
 
 		{
 			std::lock_guard lk(m_mx);
@@ -433,6 +438,17 @@ namespace DeD
 	}
 
 	bool PanelHost::SetHandler(const char* a_module, DeDUI::PanelFn a_fn, void* a_user)
+	{
+		if (!a_module || !ModuleRegistry::GetSingleton().IsInstalled(a_module)) return false;
+		if (ModuleBridge::Serves(a_module)) {
+			SKSE::log::info("[DeDService][PANEL] panel handler for '{}' from another DLL refused -- the framework bridge serves "
+				"this module (descriptor panelScript) (S457 L4).", a_module);
+			return false;
+		}
+		return SetHandlerOwn(a_module, a_fn, a_user);
+	}
+
+	bool PanelHost::SetHandlerOwn(const char* a_module, DeDUI::PanelFn a_fn, void* a_user)
 	{
 		if (!a_module || !ModuleRegistry::GetSingleton().IsInstalled(a_module)) return false;
 		std::lock_guard lk(m_mx);
@@ -544,6 +560,10 @@ namespace DeD
 	{
 		if (a_listener == "ded_view") {   // T2 (S330): the live preview pane talks to the Phantasm client directly
 			Preview::GetSingleton().OnPage(a_payload);
+			return;
+		}
+		if (a_listener == "ded_director") {   // S457 Director Mode: the engine has its own protocol (Director.cpp)
+			Director::OnPage(a_payload);
 			return;
 		}
 		if (a_listener == "ded_ready") {   // S373 Z3: the page's listeners are up (a fresh load or a reload)

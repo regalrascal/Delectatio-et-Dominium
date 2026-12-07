@@ -2,7 +2,7 @@
    may tattoo them. Context from SNBaka_SlaveTatsModule._AskToTattoo: npcId (FormID), playerId (FormID), playerName, rank (the
    NPC's relationship rank toward the player, -4..4), marks (how many marks from DeD the NPC wears now), declines (how often the
    NPC has refused before), daysSinceDecline (game days since the last refusal, -1 = never).
-   Read by question id: answer -> accept / refuse. A failed answer falls back to asking in conversation (CommandTattoo).
+   Read by question id: answer -> accept / refuse. A failed answer falls back to asking in conversation (a yes is AgreeTattoo; S470).
    LLM-facing; DRAFT at the user's pen (register 137). #}
 {% set npc = formid_to_uuid(npcId) %}
 {% set player = formid_to_uuid(playerId) %}

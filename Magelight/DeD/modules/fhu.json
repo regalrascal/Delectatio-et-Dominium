@@ -3,6 +3,7 @@
   "id": "fhu",
   "name": "Fill Her Up",
   "requires": "sr_FillHerUp.esp",
+  "panelScript": "SNBaka_FHUInflationModule",
   "panel": {
     "tagline": "inflation status and settings",
     "order": 50,

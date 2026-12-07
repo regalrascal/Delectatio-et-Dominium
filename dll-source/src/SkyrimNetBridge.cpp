@@ -78,13 +78,14 @@ namespace {
             "Command or savor a display FROM the target  -  they perform, you watch and react. "
             "Flirt to make them put on a teasing display for you, or have them show off their body "
             "(ShowOffBody); or sit yourself down on their lap (SitOnLap). Also the tattoo-marking "
-            "members: ApplyTattoo (brand a DOWNED target), CommandTattoo (a standing target you "
-            "dominate takes your chosen mark), MarkPlayer (an NPC marks the player as owned), "
+            "members: ForceTattoo (ink a DOWNED target by force), AskTattoo (ask a standing character, "
+            "the player included, to wear your mark; they may refuse), AgreeTattoo (the player asked to "
+            "tattoo YOU and you agree), TattooPlayer (an NPC marks the player without asking), "
             "RemoveTattoos (strip the marks you applied). Always a target being addressed, "
             "commanded, or marked. If YOU are the one showing your body or dancing, that is the "
             "Pose category (SNGS_Pose), not this one. To use any of these, select THIS category "
             "(SNBaka_Display) with your intent; the specific action (Flirt, ShowOffBody, SitOnLap, "
-            "ApplyTattoo, CommandTattoo, MarkPlayer, RemoveTattoos) is chosen from it next.",
+            "ForceTattoo, AskTattoo, AgreeTattoo, TattooPlayer, RemoveTattoos) is chosen from it next.",   // S470
             [](RE::Actor* a) { return NotInCombat(a); });
 
         // Confirmed live bug: this description used to also claim "escalate on a downed victim,
@@ -129,6 +130,13 @@ namespace {
         // history still carries pre-163 'ACTION: SNGS_Pose PARAMS {...}' exemplars
         // the model reads as few-shots; the description now repudiates that shape
         // explicitly instead of only forbidding the bare name. 27-name list intact.
+        // S458 (rule 16): SNGS_Pose belongs to GS Poses, whose DLL registers it; Baka registers it only when GS Poses is
+        // absent (Baka's own pose actions use the category too).
+        if (auto* dh = RE::TESDataHandler::GetSingleton(); dh && dh->LookupModByName("SkyrimNet_AnimationsGS.esp")) {
+            SKSE::log::info("SNGS_Pose: GS Poses is installed and registers it - Baka does not (S458).");
+            return;
+        }
+        SKSE::log::info("SNGS_Pose: GS Poses is absent - Baka registers it for its own pose actions (S458).");
         RegisterOne("SNGS_Pose",
             "Pose, dance, stretch, show off  -  express a mood through your body, on your own OR because "
             "someone asked to watch: they watch, you dance (PoseDance, PoseDanceSexy for dancing, twerking, "

@@ -1,4 +1,4 @@
-name: ApplyTattoo
+name: ForceTattoo
 description: |
   The initiator marks the DOWNED target with a degrading tattoo — ownership
   signs, degrading words, or shame symbols tattooed onto their skin. 
@@ -22,8 +22,8 @@ description: |
   - A degradation tattoo set appears on the target's skin
   - Persists until removed (Remove Tattoos) or the module's cleanup
 
-questEditorId: SkyrimNet_BakaIntegration
-scriptName: SkyrimNet_BakaIntegration
+questEditorId: DeD_SlaveTatsHost
+scriptName: DeD_SlaveTatsHost
 executionFunctionName: ApplyTattoo_Execute
 
 parameterMapping:

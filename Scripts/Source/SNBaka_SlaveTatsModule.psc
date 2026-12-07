@@ -142,7 +142,7 @@ EndFunction
 String Function _ToLower(String asText) Global
     ; S316: native (SNBakaUI.ToLowerAscii); the Papyrus loop below is unreachable fallback text kept for reference.
     If asText != ""
-        Return SNBakaUI.ToLowerAscii(asText)
+        Return DeDService.ToLowerAscii(asText)
     EndIf
     Int n = StringUtil.GetLength(asText)
     String result = ""
@@ -201,7 +201,7 @@ EndFunction
 ; auto-whitelists; (2) everything else rides the keyword screen.
 Bool Function MaleMayWear(String asSection, String asName) Global
     ; S316: the same screen in native code (SNBakaUI.STMaleMayWear, identical word list and the "tither" rule).
-    Return SNBakaUI.STMaleMayWear(asSection, asName)
+    Return DeDService.STMaleMayWear(asSection, asName)
     String sec = _ToLower(asSection)
     If StringUtil.Find(sec, "gay - ") == 0 || sec == "femboy"
         Return True
@@ -554,7 +554,7 @@ String Function _ResolveAreaFor(String asSection, String asName) Global
         Return result
     EndIf
     ; S316: the native pack index answers first; the cache walk stays as the fallback.
-    result = SNBakaUI.STArea(asSection, asName)
+    result = DeDService.STArea(asSection, asName)
     If result != ""
         Return result
     EndIf
@@ -1282,7 +1282,7 @@ String Function CuratedPackText(Actor akTarget, Int aiMaxLen = 2400, String asMe
                         line = line + "; "
                     EndIf
                     line = line + names[j]
-                    String dsc = SNBakaUI.STDescription(sections[i], names[j])   ; S326
+                    String dsc = DeDService.STDescription(sections[i], names[j])   ; S326
                     If dsc != ""
                         line = line + " (" + dsc + ")"
                     EndIf
@@ -1324,7 +1324,7 @@ String Function CuratedAppliedText(Actor akTarget) Global
                 out = out + "; "
             EndIf
             out = out + p[0] + "/" + p[1]
-            String dsc = SNBakaUI.STDescription(p[0], p[1])   ; S326
+            String dsc = DeDService.STDescription(p[0], p[1])   ; S326
             If dsc != ""
                 out = out + " (" + dsc + ")"
             EndIf
@@ -1430,7 +1430,7 @@ String[] Function GetSections() Global
     EndIf
     ; S316: the native pack index (read from the pack files) answers first; the cache walk below is
     ; the fallback when the native scan finds nothing (e.g. an unusual install layout).
-    String[] nat = SNBakaUI.STSections()
+    String[] nat = DeDService.STSections()
     If nat.Length > 0
         Return nat
     EndIf
@@ -1518,14 +1518,15 @@ Function OpenSetMenu() Global
         Debug.Notification("SlaveTats is not installed - nothing to pick from.")
         Return
     EndIf
-    If !SNBakaUI.IsAvailable()
-        Debug.Notification("SlaveTats menu: Magelight UI / DeD menus not ready.")
-        Return
-    EndIf
     RefreshPacks()
     ; REV-79 menu-path sentinel (?5): OpenSetMenu was silent on the MCM path.
     Debug.Trace("[SNBaka.ST] Picker: open path=MCM sections=" + StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.ST.SectionCount", -1))
-    SNBakaUI.ShowSlaveTatsMenu(BuildMenuJSON())
+    ; S457 L4: the module's own picker view, opened by DeDService (picks come back to ViewPick).
+    If !DeDService.OpenModuleView("slavetats", "picker", "snbaka_open_slavetats", BuildMenuJSON(), True)
+        Debug.Trace("[DeD_ST] set menu: the picker view is not available -- S457 L4")
+        Debug.Notification("SlaveTats menu: Magelight UI / DeD menus not ready.")
+        Return
+    EndIf
     ; REV-85c ?5 rider (picker defect, view-render class): the REV-79 sentinel fires
     ; BEFORE the show call, so the log could not distinguish "show issued" from
     ; "view actually became visible" ? a silently-dead view leg (the stale-DLL case)
@@ -1556,15 +1557,11 @@ EndFunction
 ; picker could actually open (SlaveTats installed + PrismaUI/DLL ready) --
 ; callers degrade to their auto-apply leg when False.
 Bool Function PickerAvailable() Global
-    Return Installed() && SNBakaUI.IsAvailable()
+    Return Installed() && (DeDService.PanelAvailable() || DeDService.PanelModuleInstalled("slavetats"))   ; S457 L4
 EndFunction
 
 Function OpenPickerFor(Actor akTarget, Actor akCaster = None) Global
     If !akTarget
-        Return
-    EndIf
-    If !SNBakaUI.IsAvailable()
-        Debug.Notification("SlaveTats menu: Magelight UI / DeD menus not ready.")
         Return
     EndIf
     If !Installed()
@@ -1582,7 +1579,20 @@ Function OpenPickerFor(Actor akTarget, Actor akCaster = None) Global
     EndIf
     ; REV-79 menu-path sentinel (?5): OpenPickerFor was silent on the event path.
     Debug.Trace("[SNBaka.ST] Picker: open path=event sections=" + StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.ST.SectionCount", -1))
-    SNBakaUI.ShowSlaveTatsMenu(BuildPickerJSON(akTarget))
+    ; S457 L4: the panel's SlaveTats section in picker mode, else the module's own picker view (both through DeDService).
+    Bool opened = False
+    If DeDService.PanelAvailable() && DeDService.PanelModuleInstalled("slavetats")
+        opened = DeDService.OpenPanelAtMode("slavetats", "tattoo", "picker", akTarget)
+    EndIf
+    If !opened
+        opened = DeDService.OpenModuleView("slavetats", "picker", "snbaka_open_slavetats", BuildPickerJSON(akTarget), True)
+    EndIf
+    Debug.Trace("[DeD_ST] picker for " + akTarget.GetDisplayName() + " opened=" + opened + " -- S457 L4")
+    If !opened
+        StorageUtil.SetFormValue(Game.GetPlayer(), "SNBaka.ST.PickerTarget", None)
+        Debug.Notification("SlaveTats menu: Magelight UI / DeD menus not ready.")
+        Return
+    EndIf
     ; REV-85c ?5 rider (picker defect): POST-show trace, same as the MCM path ?
     ; proves the event leg ran to the bridge call (see OpenSetMenu note above).
     Debug.Trace("[SNBaka.ST] Picker: show issued path=event (post-call)")
@@ -1667,7 +1677,7 @@ String[] Function GetSetNames(String asSection) Global
         Return result
     EndIf
     ; S316: native pack index first (see GetSections).
-    String[] nat = SNBakaUI.STNames(asSection)
+    String[] nat = DeDService.STNames(asSection)
     If nat.Length > 0
         Return nat
     EndIf
@@ -1794,6 +1804,76 @@ String Function _DedAllVisibleMarks(Actor akTarget) Global
     Return out
 EndFunction
 
+; S459 (a user: "VM overstressed", 123 calls hung on IsDead in GetDedMarks): the OTHER branch of get_ded_marks and
+; get_ded_marks_any used to walk every loaded actor with frame-synced calls on every bio render. One scan of the
+; subject's cell now serves every render in that cell for 10 s (the subject's own marks stay fresh per render), and
+; only one scan runs at a time: a call that finds one running uses the last result (or none). The cell's living
+; adults come from one native call (DeDService.STCellPeers). Kept: SNBaka.ST.Peer.* on None.
+Function _PeerScan(Actor akSubject) Global
+    Cell c = akSubject.GetParentCell()
+    If !c
+        Return
+    EndIf
+    Float now = Utility.GetCurrentRealTime()
+    Float at = StorageUtil.GetFloatValue(None, "SNBaka.ST.Peer.RT", -1000.0)
+    If at > now
+        at = -1000.0    ; a stamp from an earlier game session
+    EndIf
+    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") == c && now - at < 10.0
+        Return
+    EndIf
+    Float busy = StorageUtil.GetFloatValue(None, "SNBaka.ST.Peer.Busy", -1000.0)
+    If busy <= now && now - busy < 30.0
+        Debug.Trace("[SNBaka.ST] marks scan already running - this call uses the last result (S459)")
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.ST.Peer.Busy", now)
+    Actor[] peers = DeDService.STCellPeers(akSubject)
+    Actor fAll = None
+    String mAll = ""
+    Actor fAny = None
+    Int n = 0
+    If peers
+        n = peers.Length
+    EndIf
+    Int i = 0
+    While i < n && (!fAll || !fAny)
+        Actor a = peers[i]
+        If a
+            If !fAll
+                String m = _DedAllVisibleMarks(a)
+                If m != ""
+                    fAll = a
+                    mAll = m
+                EndIf
+            EndIf
+            If !fAny && _DedFirstVisibleMark(a) != ""
+                fAny = a
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    StorageUtil.SetFormValue(None, "SNBaka.ST.Peer.Cell", c)
+    If fAll
+        StorageUtil.SetFormValue(None, "SNBaka.ST.Peer.All", fAll)
+        StorageUtil.SetStringValue(None, "SNBaka.ST.Peer.AllName", fAll.GetDisplayName())
+    Else
+        StorageUtil.UnsetFormValue(None, "SNBaka.ST.Peer.All")
+        StorageUtil.UnsetStringValue(None, "SNBaka.ST.Peer.AllName")
+    EndIf
+    StorageUtil.SetStringValue(None, "SNBaka.ST.Peer.AllMarks", mAll)
+    If fAny
+        StorageUtil.SetFormValue(None, "SNBaka.ST.Peer.Any", fAny)
+        StorageUtil.SetStringValue(None, "SNBaka.ST.Peer.AnyName", fAny.GetDisplayName())
+    Else
+        StorageUtil.UnsetFormValue(None, "SNBaka.ST.Peer.Any")
+        StorageUtil.UnsetStringValue(None, "SNBaka.ST.Peer.AnyName")
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.ST.Peer.RT", Utility.GetCurrentRealTime())
+    StorageUtil.UnsetFloatValue(None, "SNBaka.ST.Peer.Busy")
+    Debug.Trace("[SNBaka.ST] marks scan: " + n + " in the cell, " + (Utility.GetCurrentRealTime() - now) + " s, first marked " + fAll + " / " + fAny + " (S459)")
+EndFunction
+
 ; get_ded_marks: bio-lane facts for the subject. SELF branch: the
 ; subject's own visible marks. OTHER branch: visible marks on actors
 ; in the subject's cell. SlaveTats absent / nothing visible ->
@@ -1823,36 +1903,32 @@ String Function GetDedMarks(Actor akActor) Global
     If !akActor.GetParentCell()
         Return "{\"present\": false}"
     EndIf
-    Actor[] all = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
-    Int i = 0
-    Int nAll = all.Length
-    String out = "{\"present\": false}"
-    While i < nAll
-        Actor a = all[i]
-        If a && a != akActor && !a.IsDead() && !a.IsChild() && a.GetParentCell() == akActor.GetParentCell()
-            String m = _DedAllVisibleMarks(a)
-            If m != ""
-                String nm = a.GetDisplayName()
-                If nm == ""
-                    nm = "the marked person"
-                EndIf
-                String[] parts = StringUtil.Split(m, "~")
-                Int j = 0
-                out = "{\"present\": true, \"self\": false, \"wearer\": \"" + nm + "\", \"marks\": ["
-                While j < parts.Length
-                    String[] q = StringUtil.Split(parts[j], "|")
-                    out += "{\"section\": \"" + q[0] + "\", \"name\": \"" + q[1] + "\", \"area\": \"" + q[2] + "\", \"description\": \"" + _JEsc(DescriptionOfWorn(q[0], q[1])) + "\"}"
-                    If j < parts.Length - 1
-                        out += ","
-                    EndIf
-                    j += 1
-                EndWhile
-                Return out + "]}"
-            EndIf
+    ; S459: one cached scan per cell (_PeerScan), no per-actor walk here
+    _PeerScan(akActor)
+    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") != akActor.GetParentCell()
+        Return "{\"present\": false}"
+    EndIf
+    Form pf = StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.All")
+    String pm = StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.AllMarks", "")
+    If !pf || pf == akActor || pm == ""
+        Return "{\"present\": false}"
+    EndIf
+    String pn = StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.AllName", "")
+    If pn == ""
+        pn = "the marked person"
+    EndIf
+    String[] parts = StringUtil.Split(pm, "~")
+    Int j = 0
+    String pout = "{\"present\": true, \"self\": false, \"wearer\": \"" + pn + "\", \"marks\": ["
+    While j < parts.Length
+        String[] q = StringUtil.Split(parts[j], "|")
+        pout += "{\"section\": \"" + q[0] + "\", \"name\": \"" + q[1] + "\", \"area\": \"" + q[2] + "\", \"description\": \"" + _JEsc(DescriptionOfWorn(q[0], q[1])) + "\"}"
+        If j < parts.Length - 1
+            pout += ","
         EndIf
-        i += 1
+        j += 1
     EndWhile
-    Return out
+    Return pout + "]}"
 EndFunction
 
 ; get_ded_marks_any: the witness-eligibility read (the 132b minimal
@@ -1873,22 +1949,20 @@ String Function GetDedMarksAny(Actor akObserver) Global
     If !akObserver.GetParentCell()
         Return "{\"any\": false}"
     EndIf
-    Actor[] all = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
-    Int i = 0
-    While i < all.Length
-        Actor a = all[i]
-        If a && a != akObserver && !a.IsDead() && !a.IsChild() && a.GetParentCell() == akObserver.GetParentCell()
-            If _DedFirstVisibleMark(a) != ""
-                String nearest = a.GetDisplayName()
-                If nearest == ""
-                    nearest = "the marked person"
-                EndIf
-                Return "{\"any\": true, \"nearest\": \"" + nearest + "\"}"
-            EndIf
-        EndIf
-        i += 1
-    EndWhile
-    Return "{\"any\": false}"
+    ; S459: one cached scan per cell (_PeerScan), no per-actor walk here
+    _PeerScan(akObserver)
+    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") != akObserver.GetParentCell()
+        Return "{\"any\": false}"
+    EndIf
+    Form pf = StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Any")
+    If !pf || pf == akObserver
+        Return "{\"any\": false}"
+    EndIf
+    String nearest = StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.AnyName", "")
+    If nearest == ""
+        nearest = "the marked person"
+    EndIf
+    Return "{\"any\": true, \"nearest\": \"" + nearest + "\"}"
 EndFunction
 
 ; ------------------------------------------------------------------
@@ -2018,11 +2092,11 @@ Function ScanPacks(String asWhy) Global
     ; S316: the native index (read from the pack files) is what every DeD listing reads. SlaveTats'
     ; own cache (its apply calls read it) is rebuilt only when the pack files changed since the last
     ; rebuild - the slow part on SlaveTats SE.
-    Int nNative = SNBakaUI.STScan()
+    Int nNative = DeDService.STScan()
     Bool rebuilt = False
-    If SNBakaUI.STCacheStale()
+    If DeDService.STCacheStale()
         RefreshPacks()
-        SNBakaUI.STCacheBuilt()
+        DeDService.STCacheBuilt()
         rebuilt = True
     EndIf
     StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.ST.SectionCount", nNative)
@@ -2060,7 +2134,51 @@ Function ScanPacks(String asWhy) Global
     Debug.Trace("[SNBaka.ST] pack scan (" + asWhy + "): " + now.Length + " packs (native index " + nNative + ", SlaveTats cache rebuilt " + rebuilt + ") in " + took + "s; added " + added + " " + addedText + "; removed " + removed + " " + removedText + "(settings of removed packs are kept)")
 EndFunction
 
+; S457 L4: a pick from the module's own picker view, delivered by DeDService's bridge: "slot;section;name"
+; (slot "picker" = the actor-bound picker, else an event set slot). "cancel" = no change.
+Function ViewPick(String asView, String asPayload) Global
+    Debug.Trace("[DeD_ST] view pick " + asView + ": " + asPayload + " -- S457 L4")
+    Int a = StringUtil.Find(asPayload, ";")
+    If asPayload == "cancel" || a < 0
+        StorageUtil.SetFormValue(Game.GetPlayer(), "SNBaka.ST.PickerTarget", None)
+        Return
+    EndIf
+    String rest = StringUtil.Substring(asPayload, a + 1)
+    Int b = StringUtil.Find(rest, ";")
+    If b < 0
+        StorageUtil.SetFormValue(Game.GetPlayer(), "SNBaka.ST.PickerTarget", None)
+        Return
+    EndIf
+    String slot = StringUtil.Substring(asPayload, 0, a)
+    String sec = StringUtil.Substring(rest, 0, b)
+    String nm = StringUtil.Substring(rest, b + 1)
+    Int c = StringUtil.Find(nm, ";")
+    If c >= 0
+        nm = StringUtil.Substring(nm, 0, c)
+    EndIf
+    If slot == "picker"
+        PickerChoice(sec, nm)
+    Else
+        SetChoice(slot, sec, nm)
+    EndIf
+EndFunction
+
+; S457 L4: the picker view was left without a pick (Escape, toggle key).
+Function ViewClosed(String asView) Global
+    Debug.Trace("[DeD_ST] view " + asView + " closed without a pick -- S457 L4")
+    StorageUtil.SetFormValue(Game.GetPlayer(), "SNBaka.ST.PickerTarget", None)
+EndFunction
+
 Function OnGameLoaded() Global
+    ; S457 L4: DeDService's bridge calls this on every load (descriptor panelOnLoad); an installed Baka DLL still calls it
+    ; as well, so a second call within 10 real seconds is skipped.
+    Float now = Utility.GetCurrentRealTime()
+    Float last = StorageUtil.GetFloatValue(None, "DeD.ST.LoadScanRT", -100.0)
+    If now - last >= 0.0 && now - last < 10.0
+        Debug.Trace("[DeD_ST] game loaded: pack scan already ran " + (now - last) + " s ago - skipped -- S457 L4")
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(None, "DeD.ST.LoadScanRT", now)
     Debug.Trace("[SNBaka.ST] game loaded - automatic pack scan (leg 5)")
     _TryOffAll("game load")   ; T2: nothing tried on survives a load
     _Redress("game load")
@@ -2070,7 +2188,7 @@ EndFunction
 ; ------------------------------------------------------------------
 ; THE SLAVETATS SECTION OF THE COMBINED DeD PANEL (spec 5.4, 17, 18)
 ; ------------------------------------------------------------------
-; The Baka DLL (framework) holds the panel handler for module "slavetats" and calls PanelMsg for
+; DeDService's framework bridge (S457 L4; formerly the Baka DLL) holds the panel handler for "slavetats" and calls PanelMsg for
 ; every request / action / setting / close; this script answers through DeDService.PanelPush and
 ; DeDService.PanelSettingResult. Display text is placeholder (register entry 60). ASCII.
 ; Tabs: tattoo, makeup (pack -> design -> colour adds to the queue), worn (tap to remove; Remove All).
@@ -2081,7 +2199,7 @@ EndFunction
 ; ------------------------------------------------------------------
 
 String Function _JEsc(String s) Global
-    If StringUtil.Find(s, "\"") < 0 && StringUtil.Find(s, "\\") < 0
+    If StringUtil.Find(s, "\"") < 0 && StringUtil.Find(s, "\\") < 0 && StringUtil.Find(s, "\n") < 0 && StringUtil.Find(s, "\t") < 0
         Return s
     EndIf
     String o = ""
@@ -2090,9 +2208,12 @@ String Function _JEsc(String s) Global
     While i < n
         String c = StringUtil.GetNthChar(s, i)
         If c == "\"" || c == "\\"
-            o += "\\"
+            o += "\\" + c
+        ElseIf c == "\n" || c == "\t"   ; S470: a line break or tab inside a JSON string breaks the context
+            o += " "
+        Else
+            o += c
         EndIf
-        o += c
         i += 1
     EndWhile
     Return o
@@ -2160,7 +2281,7 @@ Bool Function _BoundUnwilling(Actor ak) Global
     Return ak && ak != Game.GetPlayer() && !_IsDowned(ak) && !_Agreed(ak) && _ArmsBound(ak)
 EndFunction
 
-; CommandTattoo's willing route: the NPC has agreed (their own action fired). The agreement covers one
+; AgreeTattoo's willing route (S470; was CommandTattoo's): the NPC has agreed (their own action fired, or the S448 ask). The agreement covers one
 ; sitting: it is used up by Apply and lapses after 5 minutes.
 Function OpenWillingFor(Actor akNpc, Actor akCaster = None) Global
     If !akNpc
@@ -2169,7 +2290,7 @@ Function OpenWillingFor(Actor akNpc, Actor akCaster = None) Global
     Actor p = Game.GetPlayer()
     StorageUtil.SetFormValue(p, "SNBaka.ST.Agreed", akNpc)
     StorageUtil.SetFloatValue(p, "SNBaka.ST.AgreedAt", Utility.GetCurrentRealTime())
-    Debug.Trace("[SNBaka.ST][PANEL] " + akNpc.GetDisplayName() + " agreed to be marked (CommandTattoo) - opening the willing menu")
+    Debug.Trace("[SNBaka.ST][PANEL] " + akNpc.GetDisplayName() + " agreed to be marked (AgreeTattoo / the ask) - opening the willing menu -- S470")
     ; S448: the DeD menu opens on the NPC's Tattoo tab by itself (the NPC is the subject, not the player).
     StorageUtil.UnsetIntValue(p, "SNBaka.ST.P.Self")
     StorageUtil.SetStringValue(p, "SNBaka.ST.P.Tab", "tattoo")
@@ -2230,10 +2351,10 @@ Function _AskToTattoo(Actor akNpc) Global
     String ctx = "{\"npcId\":" + _UDec(akNpc.GetFormID()) + ",\"playerId\":20,\"playerName\":" + _Q(p.GetDisplayName()) \
         + ",\"rank\":" + akNpc.GetRelationshipRank(p) + ",\"marks\":" + marks + ",\"declines\":" + declines + ",\"daysSinceDecline\":" + days + "}"
     Debug.Notification("You ask " + akNpc.GetDisplayName() + " whether you may tattoo them.")   ; S448 draft (register 137)
-    Quest host = Game.GetFormFromFile(0x000D62, "SkyrimNet_BakaIntegration.esp") as Quest
+    Quest host = DeDService.ModuleHost("slavetats") as Quest   ; S457: the module's own host (was Baka's quest)
     Int sent = 0
     If host
-        sent = SkyrimNetApi.SendCustomDecisionToLLM("ded_slavetats/tattoo_request", ctx, host, "SkyrimNet_BakaIntegration", "OnTattooAskDecision")
+        sent = SkyrimNetApi.SendCustomDecisionToLLM("ded_slavetats/tattoo_request", ctx, host, "DeD_SlaveTatsHost", "OnTattooAskDecision")
     EndIf
     Debug.Trace("[SNBaka.ST] S448 ask to tattoo SENT=" + sent + " npc=" + akNpc.GetDisplayName() + " ctx=" + ctx)
     If sent != 1
@@ -2241,17 +2362,17 @@ Function _AskToTattoo(Actor akNpc) Global
     EndIf
 EndFunction
 
-; No decision model (or it failed): the question is put to the NPC in conversation; a yes comes back through CommandTattoo
+; No decision model (or it failed): the question is put to the NPC in conversation; a yes comes back through AgreeTattoo (S470)
 ; (the NPC agreeing opens their tattoo menu).
 Function _AskInConversation(Actor akNpc, String asWhy) Global
     Actor p = Game.GetPlayer()
     StorageUtil.UnsetFormValue(p, "SNBaka.ST.AskNpc")
-    Debug.Trace("[SNBaka.ST] S448 ask to tattoo FALLBACK (" + asWhy + "): asked in conversation, " + akNpc.GetDisplayName() + " answers through CommandTattoo")
+    Debug.Trace("[SNBaka.ST] S448 ask to tattoo FALLBACK (" + asWhy + "): asked in conversation, " + akNpc.GetDisplayName() + " answers through AgreeTattoo")
     SkyrimNetApi.DirectNarration("*" + p.GetDisplayName() + " asks " + akNpc.GetDisplayName() + " whether " + p.GetDisplayName() \
         + " may tattoo them.*", akNpc, p)   ; S448 draft (register 137)
 EndFunction
 
-; The decision's answer (from SkyrimNet_BakaIntegration.OnTattooAskDecision).
+; The decision's answer (from DeD_SlaveTatsHost.OnTattooAskDecision; S457).
 Function OnAskAnswer(String asAnswer, String asResultJson, Int aiSuccess) Global
     Actor p = Game.GetPlayer()
     Actor npc = StorageUtil.GetFormValue(p, "SNBaka.ST.AskNpc", None) as Actor
@@ -2572,7 +2693,7 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
             String de = StorageUtil.StringListGet(None, "SNBaka.ST.DescQueue", di)
             Int db = StringUtil.Find(de, "|")
             If db > 0
-                SNBakaUI.STSkipDescription(StringUtil.Substring(de, 0, db), StringUtil.Substring(de, db + 1))
+                DeDService.STSkipDescription(StringUtil.Substring(de, 0, db), StringUtil.Substring(de, db + 1))
             EndIf
             StorageUtil.StringListRemoveAt(None, "SNBaka.ST.DescQueue", di)
         ElseIf asPick == "dskipall"
@@ -2582,7 +2703,7 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
                 String se = StorageUtil.StringListGet(None, "SNBaka.ST.DescQueue", dk)
                 Int sb = StringUtil.Find(se, "|")
                 If sb > 0
-                    SNBakaUI.STSkipDescription(StringUtil.Substring(se, 0, sb), StringUtil.Substring(se, sb + 1))
+                    DeDService.STSkipDescription(StringUtil.Substring(se, 0, sb), StringUtil.Substring(se, sb + 1))
                 EndIf
                 dk += 1
             EndWhile
@@ -2859,7 +2980,7 @@ String Function _PanelMainJson(Actor akTarget) Global
                 q += 1
             EndWhile
             ; S321: the pack tiles are built natively (fast, and immune to Papyrus' case pooling).
-            String packItems = SNBakaUI.STPackItemsJson(tab, StorageUtil.StringListToArray(p, "SNBaka.ST.Off." + method),                 StorageUtil.StringListToArray(p, "SNBaka.ST.StyleMakeup"), StorageUtil.StringListToArray(p, "SNBaka.ST.StyleTattoo"))
+            String packItems = DeDService.STPackItemsJson(tab, StorageUtil.StringListToArray(p, "SNBaka.ST.Off." + method),                 StorageUtil.StringListToArray(p, "SNBaka.ST.StyleMakeup"), StorageUtil.StringListToArray(p, "SNBaka.ST.StyleTattoo"))
             If packItems != ""
                 If items != ""
                     items += ","
@@ -2965,7 +3086,7 @@ EndFunction
 String Function _PanelSettingsJson() Global
     Actor p = Game.GetPlayer()
     ; S321: built natively (see SNBakaUI.STSettingsJson); the Papyrus body below is unreachable reference text.
-    Return SNBakaUI.STSettingsJson(StorageUtil.StringListToArray(p, "SNBaka.ST.Off.forced"), StorageUtil.StringListToArray(p, "SNBaka.ST.Off.voluntary"),         StorageUtil.StringListToArray(p, "SNBaka.ST.StyleMakeup"), StorageUtil.StringListToArray(p, "SNBaka.ST.StyleTattoo"),         StorageUtil.GetIntValue(p, "SNBaka.ST.Observe", 1) == 1, StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientPct", 35), StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientNarr", 0) == 1, \
+    Return DeDService.STSettingsJson(StorageUtil.StringListToArray(p, "SNBaka.ST.Off.forced"), StorageUtil.StringListToArray(p, "SNBaka.ST.Off.voluntary"),         StorageUtil.StringListToArray(p, "SNBaka.ST.StyleMakeup"), StorageUtil.StringListToArray(p, "SNBaka.ST.StyleTattoo"),         StorageUtil.GetIntValue(p, "SNBaka.ST.Observe", 1) == 1, StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientPct", 35), StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientNarr", 0) == 1, \
         StorageUtil.GetIntValue(p, "SNBaka.ST.Enabled", 1) == 1, _ColorPalette().Find(StorageUtil.GetIntValue(p, "SNBaka.ST.DefaultColor", 0)), \
         StorageUtil.GetIntValue(p, "SNBaka.ST.RemoveOnRelease", 1) == 1, StorageUtil.GetFloatValue(p, "SNBaka.ST.AmbientFloor", 600.0), \
         StorageUtil.GetIntValue(p, "SNBaka.ST.AskDesc", 0) == 1, StorageUtil.GetIntValue(p, "SNBaka.ST.AutoDesc", 1) == 1)
@@ -3114,7 +3235,7 @@ EndFunction
 ; The text SkyrimNet sees for a design: the custom description, else the automatic one (the shared file
 ; Data/SKSE/Plugins/DeD/TattooDescriptions.json, read natively), else 'name' (pack) as before.
 String Function DescriptionOf(String asSection, String asName) Global
-    String d = SNBakaUI.STDescription(asSection, asName)
+    String d = DeDService.STDescription(asSection, asName)
     If d != ""
         Return d
     EndIf
@@ -3124,7 +3245,7 @@ EndFunction
 ; The panel's edit row for one design. The id carries section and name, so the Baka DLL saves the text itself (never
 ; through Papyrus, which pools strings case-insensitively) and then forwards the act here to re-push.
 String Function _DescEditItem(String asSection, String asName) Global
-    Return "{\"id\":" + _Q("desc|" + asSection + "|" + asName) + ",\"input\":true,\"label\":\"Description\",\"value\":" + _Q(SNBakaUI.STCustomDescription(asSection, asName)) + ",\"placeholder\":" + _Q(DescriptionOf(asSection, asName)) + ",\"button\":\"Save\",\"stay\":true}"
+    Return "{\"id\":" + _Q("desc|" + asSection + "|" + asName) + ",\"input\":true,\"label\":\"Description\",\"value\":" + _Q(DeDService.STCustomDescription(asSection, asName)) + ",\"placeholder\":" + _Q(DescriptionOf(asSection, asName)) + ",\"button\":\"Save\",\"stay\":true}"
 EndFunction
 
 ; ------------------------------------------------------------------
@@ -3133,12 +3254,12 @@ EndFunction
 ; With "Automatic Descriptions" on (SNBaka.ST.AutoDesc, default on), a design that is applied, or worn and seen, and has
 ; no description yet is queued natively; one at a time its texture facts (SNBakaUI, TattooVision.cpp) go to SkyrimNet
 ; through ded_tattoo_describe, and the answer is saved as the design's automatic description in the shared file. The
-; callback is hosted on the framework's MCM quest (DeD_MCM.OnTattooDescribed), so no module needs another.
+; callback is hosted on the module's own host quest (DeD_SlaveTatsHost.OnTattooDescribed, S457 L5).
 Function _AutoDescribe(String asSection, String asName) Global
     If StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.ST.AutoDesc", 1) != 1
         Return
     EndIf
-    If SNBakaUI.STAutoDescribeQueue(asSection, asName)
+    If DeDService.STAutoDescribeQueue(asSection, asName)
         Debug.Trace("[SNBaka.ST] auto description queued: '" + asName + "' (" + asSection + ") -- S329")
     EndIf
     _AutoDescribeKick()
@@ -3148,23 +3269,23 @@ Function _AutoDescribeKick() Global
     If StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.ST.AutoDesc", 1) != 1
         Return
     EndIf
-    String ctx = SNBakaUI.STAutoDescribeNext()
+    String ctx = DeDService.STAutoDescribeNext()
     If ctx == ""
         Return
     EndIf
-    Quest host = Game.GetFormFromFile(0x800, "DeD_Framework.esp") as Quest
+    Quest host = DeDService.ModuleHost("slavetats") as Quest   ; S457 L5: the module's own host answers
     Int sent = 0
     If host
-        sent = SkyrimNetApi.SendCustomPromptToLLM("ded_tattoo_describe", "", ctx, host, "DeD_MCM", "OnTattooDescribed")
+        sent = SkyrimNetApi.SendCustomPromptToLLM("ded_tattoo_describe", "", ctx, host, "DeD_SlaveTatsHost", "OnTattooDescribed")
     EndIf
     Debug.Trace("[SNBaka.ST] auto description ASK sent=" + sent + " ctx=" + ctx + " -- S329")
     If sent != 1
-        SNBakaUI.STAutoDescribeDone("", 0)
+        DeDService.STAutoDescribeDone("", 0)
     EndIf
 EndFunction
 
 Function OnAutoDescribed(String asResponse, Int aiSuccess) Global
-    Bool saved = SNBakaUI.STAutoDescribeDone(asResponse, aiSuccess)
+    Bool saved = DeDService.STAutoDescribeDone(asResponse, aiSuccess)
     Debug.Trace("[SNBaka.ST] auto description ANSWER success=" + aiSuccess + " saved=" + saved + ": " + asResponse + " -- S329")
     _AutoDescribeKick()
 EndFunction
@@ -3210,7 +3331,7 @@ String Function _WornForeignJoined(Actor akSubject) Global
     Return out
 EndFunction
 
-; S386: SlaveTats activated a mark on someone (its SlaveTats-added event, forwarded by DeD_MCM). A mark this module
+; S386: SlaveTats activated a mark on someone (its SlaveTats-added event, forwarded by DeD_SlaveTatsHost). A mark this module
 ; applied itself, or one the tattoo menu is only trying on, is not "another mod's". Anything else is queued for a
 ; description like a mark applied outside the menu (with "Ask for Descriptions" on) and for an automatic description.
 Function OnForeignApplied(String asSection, String asName, Actor akTarget) Global
@@ -3257,7 +3378,7 @@ Function _QueueDescription(String asSection, String asName, String asMode) Globa
     If StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.ST.AskDesc", 0) != 1
         Return
     EndIf
-    If !SNBakaUI.STNeedsDescription(asSection, asName)
+    If !DeDService.STNeedsDescription(asSection, asName)
         Return
     EndIf
     If StorageUtil.StringListFind(None, "SNBaka.ST.DescQueue", asSection + "|" + asName) >= 0
@@ -3283,7 +3404,7 @@ Bool Function _QueueNeedsDescription() Global
         Int a = StringUtil.Find(e, "|")
         String rest = StringUtil.Substring(e, a + 1)
         Int b = StringUtil.Find(rest, "|")
-        If SNBakaUI.STNeedsDescription(StringUtil.Substring(e, 0, a), StringUtil.Substring(rest, 0, b))
+        If DeDService.STNeedsDescription(StringUtil.Substring(e, 0, a), StringUtil.Substring(rest, 0, b))
             Return True
         EndIf
         i += 1

@@ -707,6 +707,7 @@ bool DeDPanelClient::ShowSpankRing(const std::string& json) noexcept {
         names += "\"" + JsonEscape(a->GetDisplayFullName()) + "\"";
     }
     const bool you = json.find("\"you\":true") != std::string::npos;
+    const bool click = json.find("\"click\":true") != std::string::npos;   // S469: opened by the power, no held key
     if (ids.empty()) {
         SKSE::log::warn("[SNBaka][RING] no partner resolved - not opened.");
         return false;
@@ -714,13 +715,14 @@ bool DeDPanelClient::ShowSpankRing(const std::string& json) noexcept {
     s_ringIds = ids;
     s_ringYou = you;
     s_ringOpen = true;
-    const auto script = std::format("window.snbaka_open_ring('{{\"names\":[{}],\"you\":{}}}')", names, you ? "true" : "false");
+    const auto script = std::format("window.snbaka_open_ring('{{\"names\":[{}],\"you\":{},\"click\":{}}}')", names, you ? "true" : "false",
+        click ? "true" : "false");
     if (!EnsureUI() || !s_ui->OpenView(kModuleId, kRingView, script.c_str(), DeDUI::kOpenFocus)) {
         s_ringOpen = false;
         SKSE::log::warn("[SNBaka][RING] OpenView {}.{} failed - no ring (S418).", kModuleId, kRingView);
         return false;
     }
-    SKSE::log::info("[SNBaka][RING] opened with {} partner(s), you slice {} (S418).", ids.size(), you);
+    SKSE::log::info("[SNBaka][RING] opened with {} partner(s), you slice {}, click mode {} (S418 / S469).", ids.size(), you, click);
     return true;
 }
 

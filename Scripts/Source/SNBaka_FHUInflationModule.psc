@@ -145,7 +145,7 @@ EndFunction
 ;
 ; REV-96: MOVED BODY of the motherboard's OnFHUStartSignal event (zero-arg handler --
 ; sr.inflater.start is a parameterless broadcast; the rev-63 4-slot shape is retired).
-Function HandleFHUStartSignal(SkyrimNet_BakaIntegration akHost) Global
+Function HandleFHUStartSignal(DeD_FHUHost akHost) Global
     If akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()
         akHost._Log("[SNBaka] OnFHUStartSignal: sr.inflater.start received -- immediate level poll")
         PollLevels(akHost)
@@ -157,7 +157,7 @@ EndFunction
 ; capture point mid-REV-149: fires once at true scene start; payload 2-push
 ; PushInt(thread_id), PushBool(HasPlayer), same shape as the proven HookStageEnd).
 ; Capture-only: this module NEVER drives FHU inflation.
-Function HandleSceneStartSL(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Global
+Function HandleSceneStartSL(DeD_FHUHost akHost, Int aiThreadID) Global
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
     EndIf
@@ -195,7 +195,7 @@ EndFunction
 
 ; ---- REV-149 (a): CAPTURE CLEARED at SL scene end ----
 ; Armed as OnSLAnimationEnd (HookAnimationEnd -- the capture/clear bracket ruling).
-Function HandleSceneEndSL(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Global
+Function HandleSceneEndSL(DeD_FHUHost akHost, Int aiThreadID) Global
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
     EndIf
@@ -234,7 +234,7 @@ EndFunction
 ; baselined actors and deflates (progressive writes) are unchanged. The
 ; arm-time seed pass keeps baseline-only semantics so a stale inflated actor
 ; never fires a boot cue.
-Function PollLevels(SkyrimNet_BakaIntegration akHost, Bool abSeedPass = False) Global
+Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False) Global
     ; S365 leg 1 (audit F1/F2/F3): the poll now tracks the TOTAL load (FHU's amount = vaginal + anal, plus oral --
     ; FHU's own belly morph is amount + oral on one scale, sr_inflateQuest.ApplyBellyMorphs), writes the three
     ; per-orifice caches EVERY pass (F1: they were never written, so the orifice word and every full deflate were
@@ -307,7 +307,7 @@ EndFunction
 
 ; S365 leg 1 (F3): FHU's absorb broadcast (sr_inflateQuest.AbsorptionQueued, sent right before its absorb threads
 ; run). Vaginal / anal drops within 30 s of it are quiet absorption, not an expel.
-Function HandleFHUAbsorbSignal(SkyrimNet_BakaIntegration akHost) Global
+Function HandleFHUAbsorbSignal(DeD_FHUHost akHost) Global
     If akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()
         StorageUtil.SetFloatValue(None, "SNBaka.FHU.AbsorbRT", _FHUNow())
         akHost._Log("[SNBaka] FHU absorb signal: sr.inflater.absorb received -- drops in the next 30s are absorption (S365 F3)")
@@ -319,7 +319,7 @@ EndFunction
 ; anal rise in the same poll is the digestion transfer (DigestOral moves oral into the anal pool) -- both silent;
 ; (b) inside the absorb window: vaginal / anal drops are absorption -- silent. Any remaining fill wins over drops
 ; (the instant cue, orifice = the largest fill); else the largest drop is the expel cue. Wording rule 3b-ii stands.
-Function _FireChange(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afLast, Float afCur, \
+Function _FireChange(DeD_FHUHost akHost, Actor akActor, Float afLast, Float afCur, \
         Float afLastV, Float afCurV, Float afLastA, Float afCurA, Float afLastO, Float afCurO, \
         Bool abDigestOn = False, Bool abAbsorbWin = False) Global
     String sId = akActor.GetFormID()
@@ -464,7 +464,7 @@ EndFunction
 ; cum.* type (womb/bowels/stomach per the user-quoted template). Template
 ; fixed fields are USER-QUOTED (REV-136 ruling (d)): register-cited, no
 ; approval loop on them; the canned lines are sec.7 DRAFTs (rev-149).
-Function _CheckCreatureAmbient(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afCur, Float afCurV, Float afCurA, Float afCurO) Global
+Function _CheckCreatureAmbient(DeD_FHUHost akHost, Actor akActor, Float afCur, Float afCurV, Float afCurA, Float afCurO) Global
     String kFlag = "SNBaka.FHUCreatureFired." + akActor.GetFormID()
     If afCur <= 0.001
         If StorageUtil.GetIntValue(None, kFlag, 0) != 0
@@ -559,7 +559,7 @@ Float Function _FHUMaxInflation() Global
     Return 6.0
 EndFunction
 
-Function _CheckAmbientExpose(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afCur) Global
+Function _CheckAmbientExpose(DeD_FHUHost akHost, Actor akActor, Float afCur) Global
     String sId = akActor.GetFormID()
     String kNext  = "SNBaka.FHU.AmbNext." + sId
     String kStart = "SNBaka.FHU.AmbStart." + sId
@@ -623,7 +623,7 @@ EndFunction
 ; conversation (P2 trigger-bus semantics per the REV-134a restore --
 ; RegisterEvent is the load-bearing emission, NO cue yaml, same as
 ; sdb_cum_ambient).
-Function _AmbientFire(SkyrimNet_BakaIntegration akHost, Actor akActor, Float afCur, Float afHeavyFloor, Float afNow, String asNextKey) Global
+Function _AmbientFire(DeD_FHUHost akHost, Actor akActor, Float afCur, Float afHeavyFloor, Float afNow, String asNextKey) Global
     ; Source resolution (the REV-149 creature-ambient resolver, reused):
     ; 0 indeterminate / 1 human / 2 creature. Indeterminate SKIPS cleanly.
     ; REV-161 4.4: MCM cadence key (read live per fire; default 60s).
@@ -743,7 +743,7 @@ EndFunction
 ;   SNBaka.FHU.OStimGuardNoted           double-fire guard session sentinel
 ; Armed presence-gated on the motherboard (OStim.esp installed; absent esp =
 ; event never sent = listener idle, the 0171 convention).
-Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName, String asSceneID, Float afThreadID, Form akSender) Global
+Function HandleOStimOrgasm(DeD_FHUHost akHost, String asEventName, String asSceneID, Float afThreadID, Form akSender) Global
     ; S365 leg 3 REWRITE (audit F4-F7, spec 7.2 / 7.3 / 7.5). Amount + time = FHU's own SexLab separate-orgasm path.
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
@@ -781,32 +781,23 @@ Function HandleOStimOrgasm(SkyrimNet_BakaIntegration akHost, String asEventName,
         Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " has no schlong and FHU's female-female cum is off -- no fill (S365 leg 3)")
         Return
     EndIf
-    ; orifice resolution (the 0.18 chain): the cummer is the actor of vaginalsex / analsex, the target of blowjob /
-    ; deepthroat (OStim action files: "the one with the penis").
-    Int iVagIndex = OMetadata.FindActionForActor(asSceneID, iCummerIndex, "vaginalsex")
-    Int iAnalIndex = OMetadata.FindActionForActor(asSceneID, iCummerIndex, "analsex")
-    Int iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "blowjob")
-    If iOralIndex == -1
-        iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "deepthroat")
+    ; S468: the climax scene first, then the thread's last sex scene (a climax idle carries no sex action).
+    Int res = _ResolveOStimFill(asSceneID, iCummerIndex, actors.Length)
+    If res < 0
+        String sLast = StorageUtil.GetStringValue(None, "DeD.OStim.SexScene." + tid, "")
+        If sLast != "" && sLast != asSceneID
+            res = _ResolveOStimFill(sLast, iCummerIndex, actors.Length)
+            If res >= 0
+                Debug.Trace("[SNBaka] OStim climax: no sex action in " + asSceneID + " - the last sex scene " + sLast + " decides the fill -- S468")
+            EndIf
+        EndIf
     EndIf
-    Int iPool = 0    ; FHU's pool bits: 1 vaginal, 2 anal, 4 oral
-    Int iCummedIndex = -1
-    If iVagIndex != -1
-        iPool = Math.LogicalOr(iPool, 1)
-        iCummedIndex = OMetadata.GetActionTarget(asSceneID, iVagIndex)
-    EndIf
-    If iAnalIndex != -1
-        iPool = Math.LogicalOr(iPool, 2)
-        iCummedIndex = OMetadata.GetActionTarget(asSceneID, iAnalIndex)
-    EndIf
-    If iOralIndex != -1
-        iPool = Math.LogicalOr(iPool, 4)
-        iCummedIndex = OMetadata.GetActionActor(asSceneID, iOralIndex)
-    EndIf
-    If iCummedIndex < 0 || iCummedIndex >= actors.Length || iPool == 0
+    If res < 0
         Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " -- no penetration / oral action in " + asSceneID + ", no fill")
         Return
     EndIf
+    Int iPool = res / 1000
+    Int iCummedIndex = res % 1000
     Actor cummed = actors[iCummedIndex]
     If !cummed || cummed == cummer
         Return
@@ -920,7 +911,7 @@ EndFunction
 
 ; F7: OStim thread start -- capture each actor's arousal tier (pre-scene, the REV-149 rule) and consent (the OStim
 ; "aggressive" scene tag: schlong-less actors in it are non-consensual). The actor list is kept for the thread end.
-Function HandleOStimThreadStart(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Global
+Function HandleOStimThreadStart(DeD_FHUHost akHost, Int aiThreadID) Global
     If !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed())
         Return
     EndIf
@@ -950,7 +941,7 @@ Function HandleOStimThreadStart(SkyrimNet_BakaIntegration akHost, Int aiThreadID
 EndFunction
 
 ; Thread end: FHU's own scene-end oral-overflow resolution (FHUSexlabEnd's last step) + the context keeps 60 s.
-Function HandleOStimThreadEnd(SkyrimNet_BakaIntegration akHost, Int aiThreadID) Global
+Function HandleOStimThreadEnd(DeD_FHUHost akHost, Int aiThreadID) Global
     String k = "SNBaka.FHU.OThread." + aiThreadID
     Int n = StorageUtil.FormListCount(None, k)
     If n <= 0
@@ -975,7 +966,7 @@ EndFunction
 
 ; F5: FHU's inflation thread sends the callback (Form actor, Float startVag, Float startAn, Float startOral) when the
 ; player's fill finishes -- FHU's PlayerInflationDone, for the OStim source.
-Function HandleFHUPlayerInflated(SkyrimNet_BakaIntegration akHost, Form akActor, Float afVag, Float afAn, Float afOr) Global
+Function HandleFHUPlayerInflated(DeD_FHUHost akHost, Form akActor, Float afVag, Float afAn, Float afOr) Global
     If (akActor as Actor) != Game.GetPlayer()
         Return
     EndIf
@@ -1149,7 +1140,7 @@ EndFunction
 ; only inside an open window; no read can surface null. Documented
 ; in-code per the 3.5 mandate.
 ; ------------------------------------------------------------------
-Function ArmDecorators(SkyrimNet_BakaIntegration akHost) Global
+Function ArmDecorators(DeD_FHUHost akHost) Global
     Int rcFacts = SkyrimNetApi.RegisterDecorator("get_ded_inflation", "SNBaka_FHUInflationModule", "GetDedInflation")
     Int rcAny = SkyrimNetApi.RegisterDecorator("get_ded_inflation_any", "SNBaka_FHUInflationModule", "GetDedInflationAny")
     ; host pointer cache (the SNBaka.CumWearer form-pointer precedent) so
@@ -1167,7 +1158,7 @@ EndFunction
 ; Band floors as absolute amounts (MCM percent x maxInflation; defaults
 ; 30/60 when the host pointer is unavailable - the null contract).
 Float Function _AmbNoticeFloor() Global
-    SkyrimNet_BakaIntegration host = StorageUtil.GetFormValue(None, "SNBaka.FHU.Host", None) as SkyrimNet_BakaIntegration
+    DeD_FHUHost host = StorageUtil.GetFormValue(None, "SNBaka.FHU.Host", None) as DeD_FHUHost
     Int pct = 30
     If host
         pct = host.iFHUAmbientNoticeBand
@@ -1176,7 +1167,7 @@ Float Function _AmbNoticeFloor() Global
 EndFunction
 
 Float Function _AmbHeavyFloor() Global
-    SkyrimNet_BakaIntegration host = StorageUtil.GetFormValue(None, "SNBaka.FHU.Host", None) as SkyrimNet_BakaIntegration
+    DeD_FHUHost host = StorageUtil.GetFormValue(None, "SNBaka.FHU.Host", None) as DeD_FHUHost
     Int pct = 60
     If host
         pct = host.iFHUAmbientHeavyBand
@@ -1217,6 +1208,16 @@ EndFunction
 ; get_ded_inflation: bio-lane facts for the subject (self branch when the
 ; subject is in band; otherwise the nearest in-band inflated actor in the
 ; subject's cell). FHU absent / nothing in band -> {"present": false}.
+; S461: one trace a minute at most - how long FHU's inflated list is when the inflation decorators walk it.
+Function _S461Note(Int n) Global
+    Float now = Utility.GetCurrentRealTime()
+    Float last = StorageUtil.GetFloatValue(None, "SNBaka.FHU.S461Said", -1000.0)
+    If last > now || now - last >= 60.0
+        StorageUtil.SetFloatValue(None, "SNBaka.FHU.S461Said", now)
+        Debug.Trace("[SNBaka] inflation decorators: " + n + " on FHU's list, fullness read first (S461)")
+    EndIf
+EndFunction
+
 String Function GetDedInflation(Actor akActor) Global
     If !Installed()
         Return "{\"present\": false}"
@@ -1236,7 +1237,8 @@ String Function GetDedInflation(Actor akActor) Global
         If amt >= fNotice
             Return _InflationFactsJson(akActor, True, amt, fHeavy, now)
         EndIf
-        If !akActor.GetParentCell()
+        Cell here = akActor.GetParentCell()
+        If !here
             Return "{\"present\": false}"
         EndIf
         Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
@@ -1245,9 +1247,9 @@ String Function GetDedInflation(Actor akActor) Global
         Float bestDist = -1.0
         While i < n
             Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
-            If a && a != akActor && a.GetParentCell() == akActor.GetParentCell() && !a.IsDead()
-                Float amtA = _Fullness(a)
-                If amtA >= fNotice
+            ; S461: the free fullness read first; the frame-synced checks only for actors full enough
+            If a && a != akActor && _Fullness(a) >= fNotice
+                If a.GetParentCell() == here && !a.IsDead()
                     Float d = a.GetDistance(akActor)
                     If bestDist < 0.0 || d < bestDist
                         best = a
@@ -1257,6 +1259,7 @@ String Function GetDedInflation(Actor akActor) Global
             EndIf
             i += 1
         EndWhile
+        _S461Note(n)
         If best
             Float amtBest = _Fullness(best)
             Return _InflationFactsJson(best, False, amtBest, fHeavy, now)
@@ -1286,17 +1289,20 @@ String Function GetDedInflationAny(Actor akObserver) Global
         EndIf
         Return "{\"any\": true, \"nearest\": \"" + selfNm + "\"}"
     EndIf
-    If !akObserver.GetParentCell()
+    Cell here = akObserver.GetParentCell()
+    If !here
         Return "{\"any\": false}"
     EndIf
     Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    _S461Note(n)
     Int i = 0
     Actor best = None
     Float bestDist = -1.0
     While i < n
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
-        If a && a != akObserver && a.GetParentCell() == akObserver.GetParentCell() && !a.IsDead()
-            If _Fullness(a) >= fNotice
+        ; S461: the free fullness read first; the frame-synced checks only for actors full enough
+        If a && a != akObserver && _Fullness(a) >= fNotice
+            If a.GetParentCell() == here && !a.IsDead()
                 Float d = a.GetDistance(akObserver)
                 If bestDist < 0.0 || d < bestDist
                     best = a
@@ -1325,8 +1331,8 @@ EndFunction
 ; Display text is placeholder (register entry 60). ASCII.
 ; ------------------------------------------------------------------
 
-SkyrimNet_BakaIntegration Function _PanelHost() Global
-    Return Game.GetFormFromFile(0x000D62, "SkyrimNet_BakaIntegration.esp") as SkyrimNet_BakaIntegration
+DeD_FHUHost Function _PanelHost() Global   ; S457: the FHU module's own host (was Baka's quest)
+    Return DeDService.ModuleHost("fhu") as DeD_FHUHost
 EndFunction
 
 String Function _PQ(String s) Global
@@ -1383,7 +1389,7 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
 EndFunction
 
 ; ------------------------------------------------------------------
-; S367 - editable reaction lines (the Reactions tabs). Player text from SNBakaUI.ModText("fhu", key) (saved by the
+; S367 - editable reaction lines (the Reactions tabs). Player text from DeDService.ModText("fhu", key) (saved by the
 ; Baka DLL bridge, Data/SKSE/Plugins/DeD/ModuleTexts.json), else the default below. {name} = the character's name;
 ; a line of just "-" is left out. Defaults are drafts (register entry 100).
 ; ------------------------------------------------------------------
@@ -1430,7 +1436,7 @@ String Function _DefaultLine(String asKey) Global
 EndFunction
 
 String Function _RawLine(String asKey) Global
-    String v = SNBakaUI.ModText("fhu", asKey)
+    String v = DeDService.ModText("fhu", asKey)
     If v != ""
         Return v
     EndIf
@@ -1469,7 +1475,7 @@ EndFunction
 
 ; One edit row per key (+ a Default tile when edited). Edit rows render above the tiles in the panel.
 String Function _EditRow(String asKey, String asLabel) Global
-    String cust = SNBakaUI.ModText("fhu", asKey)
+    String cust = DeDService.ModText("fhu", asKey)
     String lbl = asLabel
     String val = _DefaultLine(asKey)
     If cust != ""
@@ -1480,7 +1486,7 @@ String Function _EditRow(String asKey, String asLabel) Global
 EndFunction
 
 String Function _ResetTile(String asKey, String asLabel) Global
-    If SNBakaUI.ModText("fhu", asKey) == ""
+    If DeDService.ModText("fhu", asKey) == ""
         Return ""
     EndIf
     Return ",{\"id\":" + _PQ("textreset|" + asKey) + ",\"label\":" + _PQ("Default: " + asLabel) + ",\"stay\":true}"
@@ -1609,7 +1615,7 @@ String Function _PanelMainJson(Actor akTarget) Global
 EndFunction
 
 String Function _PanelSettingsJson() Global
-    SkyrimNet_BakaIntegration h = _PanelHost()
+    DeD_FHUHost h = _PanelHost()
     If !h
         Return "{\"module\":\"fhu\",\"section\":\"settings\",\"settings\":[]}"
     EndIf
@@ -1629,7 +1635,7 @@ EndFunction
 
 ; asValue is the raw JSON value from the page: true / false / 35. Same writes as the MCM page.
 Function _PanelSetting(String asKey, String asValue) Global
-    SkyrimNet_BakaIntegration h = _PanelHost()
+    DeD_FHUHost h = _PanelHost()
     Bool ok = h != None
     If ok
         If asKey == "aware"
@@ -1694,7 +1700,7 @@ Function _EmitFill(String asType, String asDesc, Actor akA) Global
 EndFunction
 
 ; Runs on the host's mod event stack.
-Function HandleFHUCueLater(SkyrimNet_BakaIntegration akHost, String asType, String asDesc, Form akForm) Global
+Function HandleFHUCueLater(DeD_FHUHost akHost, String asType, String asDesc, Form akForm) Global
     Actor a = akForm as Actor
     If !a
         Return
@@ -1715,4 +1721,58 @@ Function _Emit(String asType, String asDesc, Actor akA, Actor akB) Global
         Return
     EndIf
     SkyrimNetApi.RegisterEvent(asType, asDesc, akA, akB)
+EndFunction
+
+; S468: the orifice resolution of HandleOStimOrgasm on one scene: pool bits x 1000 + the receiver's index; -1 = none.
+Int Function _ResolveOStimFill(String asSceneID, Int iCummerIndex, Int aiActors) Global
+    ; (moved from HandleOStimOrgasm) orifice resolution (the 0.18 chain): the cummer is the actor of vaginalsex / analsex, the target of blowjob /
+    ; deepthroat (OStim action files: "the one with the penis").
+    Int iVagIndex = OMetadata.FindActionForActor(asSceneID, iCummerIndex, "vaginalsex")
+    Int iAnalIndex = OMetadata.FindActionForActor(asSceneID, iCummerIndex, "analsex")
+    Int iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "blowjob")
+    If iOralIndex == -1
+        iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "deepthroat")
+    EndIf
+    Int iPool = 0    ; FHU's pool bits: 1 vaginal, 2 anal, 4 oral
+    Int iCummedIndex = -1
+    If iVagIndex != -1
+        iPool = Math.LogicalOr(iPool, 1)
+        iCummedIndex = OMetadata.GetActionTarget(asSceneID, iVagIndex)
+    EndIf
+    If iAnalIndex != -1
+        iPool = Math.LogicalOr(iPool, 2)
+        iCummedIndex = OMetadata.GetActionTarget(asSceneID, iAnalIndex)
+    EndIf
+    If iOralIndex != -1
+        iPool = Math.LogicalOr(iPool, 4)
+        iCummedIndex = OMetadata.GetActionActor(asSceneID, iOralIndex)
+    EndIf
+    If iCummedIndex < 0 || iCummedIndex >= aiActors || iPool == 0
+        Return -1
+    EndIf
+    Return iPool * 1000 + iCummedIndex
+EndFunction
+
+; S468: the thread's last scene with a sex action (OStim's scene change), for a climax in a scene without one (a
+; climax idle). StorageUtil DeD.OStim.SexScene.<thread>; cleared at the thread's start. Both the Fill and the Cum
+; modules keep it (neither needs the other).
+Function RememberSexScene(Int aiThreadID) Global
+    String sc = OThread.GetScene(aiThreadID)
+    Actor[] acts = OThread.GetActors(aiThreadID)
+    If sc == "" || !acts
+        Return
+    EndIf
+    Int i = 0
+    While i < acts.Length
+        If OMetadata.FindActionForActor(sc, i, "vaginalsex") != -1 || OMetadata.FindActionForActor(sc, i, "analsex") != -1 \
+            || OMetadata.FindActionForTarget(sc, i, "blowjob") != -1 || OMetadata.FindActionForTarget(sc, i, "deepthroat") != -1
+            StorageUtil.SetStringValue(None, "DeD.OStim.SexScene." + aiThreadID, sc)
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function ForgetSexScene(Int aiThreadID) Global
+    StorageUtil.UnsetStringValue(None, "DeD.OStim.SexScene." + aiThreadID)
 EndFunction

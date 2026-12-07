@@ -5,12 +5,12 @@ description: |
   slave auction. Use when a slaver, bandit, or opportunist wants to PROFIT from the defeated rather
   than keep, kill, or free them ("you'll fetch a good price", "off to the block with you").
 
-  Requires the Simple Slavery Plus Plus mod for the player to actually be sent to the auction; if it
-  isn't installed this is just narrative. (Only the player can be auctioned; for a defeated NPC it is
-  played out in narration.)
+  Sends the player to a slave auction mod (Simple Slavery Plus Plus or SkyrimNet Slave Auction, as the
+  user set it). Only the player can be auctioned; for a defeated NPC it is played out in narration.
 
   CONSEQUENCES:
-  - The fight ends and the player is handed to the Simple Slavery auction (if installed).
+  - The fight ends and the player is handed to the slave auction. If the auction refuses (busy), the
+    sale is off and the player stays where they are.
   - A clean way to resolve a defeat into an enslavement storyline instead of resuming combat.
 
 questEditorId: SkyrimNet_BakaIntegration
@@ -31,6 +31,13 @@ customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
       - decoratorName: "get_ded_encounter_role"
+        arguments: ["currentActor"]
+        comparisonOperator: "is_empty"
+        expectedValue: ""
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_ded_pair_trade"   # S451: DeD Defeat who with whom
         arguments: ["currentActor"]
         comparisonOperator: "is_empty"
         expectedValue: ""

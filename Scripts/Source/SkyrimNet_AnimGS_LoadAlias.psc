@@ -8,12 +8,27 @@
 ; Doubles as the rev-24 2a probe: the unconditional boot sentinel below proves the alias fires.
 Scriptname SkyrimNet_AnimGS_LoadAlias extends ReferenceAlias
 
+; S465: until S465 this script never bound (the esp listed it as a quest script; S464). The load work runs on every load
+; (OnPlayerLoadGame) and when the alias starts (OnInit: a new game, or DeD_MCM's restart of the quest on a save whose alias
+; never filled).
 Event OnPlayerLoadGame()
-    ; Unconditional probe sentinel (ruleset §5) — fires on EVERY load, so the next session's
-    ; log read settles "does the alias fire reliably across save-load and cold boot" with one grep.
-    Debug.Trace("[SNAnimGS] load alias: OnPlayerLoadGame fired (probe, rev-24 2a)")
+    _LoadHook("load")
+EndEvent
+
+Event OnInit()
+    _LoadHook("alias start")
+EndEvent
+
+Function _LoadHook(String asWhy)
+    Debug.Trace("[SNAnimGS] load alias: " + asWhy + " -- S465")
+    SkyrimNet_AnimationsGS gs = Game.GetFormFromFile(0xD61, "SkyrimNet_AnimationsGS.esp") as SkyrimNet_AnimationsGS
+    If gs
+        gs.RegisterWithFramework(asWhy)   ; S457 L7
+        gs.SweepPoseCalm(asWhy)           ; S458 calm guard: a calm whose pose is gone is released
+        gs.KickPoseSweep()                ; S458 calm guard: listed posers still time out
+    EndIf
     If StorageUtil.GetIntValue(None, "GSAnim.Muse", 0) == 1
         StorageUtil.SetIntValue(None, "GSAnim.Muse", 0)
-        Debug.Trace("[SNAnimGS] muse session scope: reset to OFF on load (alias) — toggle is session-scoped (rev-24 Option A ruling)")
+        Debug.Trace("[SNAnimGS] muse session scope: reset to OFF (" + asWhy + ", alias) - the toggle is session-scoped (rev-24 Option A)")
     EndIf
-EndEvent
+EndFunction

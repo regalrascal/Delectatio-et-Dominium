@@ -1,7 +1,8 @@
 # S374 (DeD Downed spec 27): hidden from a DeD party defeat's roster (get_ded_encounter_role is empty; S380 A3), entry DownedAct_EnslaveFollower
 name: EnslaveFollower
 description: |
-  An NPC drags the player's DEFEATED FOLLOWER away into slavery (Follower Slavery Mod). Use when a
+  An NPC drags the player's DEFEATED FOLLOWER away into slavery (Follower Slavery Mod, or sold at the
+  SkyrimNet Slave Auction, as the user set it). Use when a
   slaver, bandit, or opportunist claims a helpless follower as property while the player cannot stop
   it — the captor becomes (or arranges) the follower's new master.
 
@@ -12,8 +13,8 @@ description: |
     able to intervene, this action will refuse.
 
   CONSEQUENCES:
-  - The follower is removed from the player's party and enslaved through the Follower Slavery Mod's
-    own questline. This is a lasting change until they are rescued/freed through that mod.
+  - The follower is removed from the player's party: enslaved through the Follower Slavery Mod's own
+    questline, or caged at the Slave Auction, where the player can still go and bid for them.
   - The fight over the follower is resolved — the captor stops fighting to claim their prize.
 
 questEditorId: SkyrimNet_BakaIntegration
@@ -34,6 +35,13 @@ customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
       - decoratorName: "get_ded_encounter_role"
+        arguments: ["currentActor"]
+        comparisonOperator: "is_empty"
+        expectedValue: ""
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_ded_pair_trade"   # S451: DeD Defeat who with whom
         arguments: ["currentActor"]
         comparisonOperator: "is_empty"
         expectedValue: ""

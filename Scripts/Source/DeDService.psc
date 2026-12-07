@@ -104,10 +104,23 @@ bool function PanicRelease(Actor akActor) global native
 ; "victor", "party", "third" or "". While an actor is "party", RecoverActor / ReleaseActor refuse it (the encounter lock).
 ; S381 AE6: the aggression in the actor's own record (0 unaggressive .. 3 frenzied; -1 = none)
 int function GetRecordAggression(Actor akActor) global native
+; S458: True for a person, False for a creature - the race's skeleton decides where it is certain (the game's human / beast
+; skeleton = a person, the giant skeleton = a creature), else the ActorTypeNPC keyword. DeD Defeat uses the same rule.
+bool function IsPerson(Actor akActor) global native
+; S458: the skeleton's verdict alone: 1 = a person (the game's human / beast skeleton), 0 = a creature (the giant skeleton),
+; -1 = the skeleton does not decide.
+int function SkeletonClass(Actor akActor) global native
 string function GetDownKind(Actor akActor) global native
 string function GetEncounterRole(Actor akActor) global native
 ; S409: True when DeDService.dll has registered the SkyrimNet decorator get_ded_encounter_role itself
 bool function IsRoleDecoratorNative() global native
+; S451: DeD Defeat's who with whom (DeDDowned's settings). DefeatPairAllowed: may akDoer do asLane (sex, harass, strip,
+; tattoo, makeup, tie, trade, execute, threaten, rob) to akReceiver. DefeatLaneOpen: may akDoer do it to anyone at all.
+; True whenever DeD Defeat is absent or off, for the player as the doer, and for creatures. IsPairDecoratorNative: True
+; when DeDService.dll registered the decorators get_ded_pair_sex / _harass / _tie / _trade itself.
+bool function DefeatPairAllowed(string asLane, Actor akDoer, Actor akReceiver) global native
+bool function DefeatLaneOpen(Actor akDoer, string asLane) global native
+bool function IsPairDecoratorNative() global native
 function ScenePacifyBegin(Actor akActor) global native
 function ScenePacifyEnd(Actor akActor) global native
 function SetRestrained(Actor akActor, bool abOn, string asSource) global native
@@ -152,3 +165,78 @@ float function GetPlaySeconds() global native
 ; S413: pushes the end of every running effect of akSpell on akActor out to afRemainSec from now; returns how many.
 ; Never casts and never shortens.
 int function HoldEffect(Actor akActor, Spell akSpell, float afRemainSec) global native
+
+; S453: the button mash - a struggle game for the player (alternate LT / RT on a gamepad, the triggers on VR controllers,
+; A / D on the keyboard) with the Shattered Chains HUD (Baka's Magelight view "struggle"). The game is StruggleLab's, by
+; its author, used with their permission. MashStart: a token > 0 = started; -1 no HUD, -2 one is running, -3 not in a
+; game. The level gap (the opponent's level minus the player's side) and strength (1.0 = normal, 0 = off) scale it.
+int function MashStart(int aiBasePresses, float afSeconds, int aiLevelGap, float afStrength) global native
+; 0 running, 1 the player won, 2 time ran out, 3 cancelled, -4 unknown token. A result is handed out once.
+int function MashPoll(int aiToken) global native
+function MashCancel(int aiToken) global native
+; True while the input in use is a gamepad or a VR controller (Auto picks the button mash then).
+bool function MashPreferred() global native
+bool function MashAvailable() global native
+
+; ---------- S457 the module registry (module separation, ruling D5) ----------
+; A module's host quest registers on its OnInit and its alias's OnPlayerLoadGame (DeD_ModuleHost / DeD_ModuleLoadAlias),
+; naming its services (comma list). Others ask HasService / ServiceHost instead of reading another module's plugin. In memory only.
+bool function RegisterModule(string asModuleID, Form akHost, string asServicesCsv) global native
+Form function ModuleHost(string asModuleID) global native
+bool function ModuleActive(string asModuleID) global native
+string[] function ModuleIDs() global native   ; the registered modules' ids, sorted
+function SetService(string asService, bool abOn, Form akHost) global native
+bool function HasService(string asService) global native
+Form function ServiceHost(string asService) global native
+
+; ---------- S457 L4 the SlaveTats module natives (module separation; moved from the Baka DLL) ----------
+; Read SlaveTats' pack files natively, the tattoo descriptions and the editable module texts
+; (Data/SKSE/Plugins/DeD/ModuleTexts.json; ModText returns "" when the player wrote no text).
+Int Function STScan() Global Native
+String[] Function STSections() Global Native
+String[] Function STNames(String asSection) Global Native
+String Function STArea(String asSection, String asName) Global Native
+Bool Function STMaleMayWear(String asSection, String asName) Global Native
+String Function ToLowerAscii(String asText) Global Native
+Bool Function STCacheStale() Global Native
+Function STCacheBuilt() Global Native
+; S459: the living adults in akSubject's cell among the loaded actors (for get_ded_marks); at most 64.
+Actor[] Function STCellPeers(Actor akSubject) Global Native
+String Function STSettingsJson(String[] akOffForced, String[] akOffVoluntary, String[] akStyleMakeup, String[] akStyleTattoo, Bool abObserve, Int aiPct, Bool abNarr, Bool abEnabled, Int aiColorIndex, Bool abRelease, Float afAmbientFloor, Bool abAskDesc, Bool abAutoDesc) Global Native
+String Function STPackItemsJson(String asStyle, String[] akOff, String[] akStyleMakeup, String[] akStyleTattoo) Global Native
+String Function STDescription(String asSection, String asName) Global Native
+String Function STCustomDescription(String asSection, String asName) Global Native
+Bool Function STSetDescription(String asSection, String asName, String asText) Global Native
+String Function ModText(String asModule, String asKey) Global Native
+Bool Function STNeedsDescription(String asSection, String asName) Global Native
+Bool Function STSkipDescription(String asSection, String asName) Global Native
+Bool Function STAutoDescribeQueue(String asSection, String asName) Global Native
+String Function STAutoDescribeNext() Global Native
+Bool Function STAutoDescribeDone(String asResponse, Int aiSuccess) Global Native
+
+; ---------- S457 L4 the framework bridge for Papyrus-only modules ----------
+; A module whose descriptor names a panelScript is served by DeDService: panel messages go to <panelScript>.PanelMsg,
+; picks from its own views to <panelScript>.ViewPick(view, payload), a view left without a pick to ViewClosed(view).
+; OpenModuleView shows one of the module's own views and runs window.<asJsFn>('<asJson>') in it (False = no such view).
+bool function OpenModuleView(string asModule, string asView, string asJsFn, string asJson, bool abPause) global native
+; OpenPanelAt with a mode ("picker" = the actor-bound tattoo picker).
+bool function OpenPanelAtMode(string asModule, string asTab, string asMode, Actor akTarget) global native
+
+; S457 Director Mode spike (spec section 8): fire one action the Director way. aiMode 0 = SkyrimNet's lane, target by
+; name; 1 = by SkyrimNet UUID; 2 = by FormID hex; 3 = the action's executor. Console: cgf "DeDService.DirectorTest" ...
+Bool Function DirectorTest(String asAction, Actor akSubject, Actor akTarget, Int aiMode) Global Native
+
+; S467 (S466: a directed hug refused by Baka's player-target policy; the AI's own picks overruled the direction). The
+; Director marks each direction it executes. DirectorDirected: akSubject's direction executed in the last 3 s - the
+; action running now is the directed one (a module admits it past its consent gates). DirectorHolds: akA or akB has been in
+; a direction in the last 15 s (S467b) and this is not the directed pair (akB None = a solo action, always held) - a module
+; refuses its own action then.
+Bool Function DirectorDirected(Actor akSubject) Global Native
+Bool Function DirectorHolds(Actor akA, Actor akB) Global Native
+
+; S467: the game's own message box with up to a few buttons (asButtons split on "|"). Returns False when nothing was
+; queued. The answer arrives as the mod event "DeD_Ask": strArg = asTag, numArg = the button index (0 = the first; -1 =
+; the box could not be made). Any module may ask; pick a tag of your own.
+Bool Function AskChoice(String asTag, String asBody, String asButtons) Global Native
+; S467b: the same answer, polled: -9 = not answered yet, else the button index (-1 = no box). Each answer is read once.
+Int Function AskAnswer(String asTag) Global Native

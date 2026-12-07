@@ -1,0 +1,18 @@
+# S456 (docs/specs/ded-slave-auction-and-fsm-awareness-spec.md B3): drafts (register 142)
+name: "ded_fsm_sold_on"
+description: "A slave the player once travelled with has been sold to a new master through the Follower Slavery Mod (S456)."
+
+eventCriteria:
+  eventType: "ded_fsm_sold_on"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ target }} has been sold to a new master{% if originator %}, {{ originator }}{% endif %}. Whoever is near reacts to it, in character.
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 5

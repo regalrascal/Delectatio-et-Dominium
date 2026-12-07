@@ -37,3 +37,10 @@ eligibilityRules:
         expectedValue: ""
     logicalOperator: "AND"
     required: true
+  - conditions:
+      - decoratorName: "get_ded_pair_tie"   # S451: DeD Defeat who with whom
+        arguments: ["currentActor"]
+        comparisonOperator: "is_empty"
+        expectedValue: ""
+    logicalOperator: "AND"
+    required: true

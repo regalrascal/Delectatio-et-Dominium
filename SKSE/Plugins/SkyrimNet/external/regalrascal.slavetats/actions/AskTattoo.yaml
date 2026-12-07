@@ -1,0 +1,45 @@
+name: AskTattoo
+description: |
+  The initiator asks another character to let the initiator ink a tattoo - the
+  initiator's own mark - onto their skin. The other character may say no.
+
+  WHEN A CHARACTER WOULD DO THIS:
+  - Asking a lover, servant, pet or cowed rival to wear your mark
+  - Offering to tattoo someone, or asking to "mark their skin", to "give them a
+    tattoo" or to "brand them with my mark"
+  - Asking the player to let you tattoo them (the player is asked and answers)
+
+  NOT THIS ACTION:
+  - The player asked to tattoo YOU and you agree: that is AgreeTattoo
+  - Marking the player without asking: that is TattooPlayer
+  - Inking a downed, defeated character by force: that is ForceTattoo
+
+  CONSEQUENCES:
+  - If the other character agrees, the tattoo appears on their skin and stays
+    until removed
+  - Anyone who sees it can react to the specific mark
+
+questEditorId: DeD_SlaveTatsHost
+scriptName: DeD_SlaveTatsHost
+executionFunctionName: CommandTattoo_Execute
+
+parameterMapping:
+  - type: speaker
+    name: akInitiator
+    description: The character asking to tattoo the target.
+  - type: dynamic
+    name: akTarget
+    description: The standing character asked to wear the mark (may be the player).
+  - type: dynamic
+    name: asSection
+    description: Suggested tattoo pack section (non-binding hint to the scene director).
+  - type: dynamic
+    name: asName
+    description: Suggested tattoo name within that section (non-binding hint).
+  - type: dynamic
+    name: asColor
+    description: "Ignored when the director chooses - the mark is inked black."
+
+enabled: true
+defaultPriority: 2
+customCategory: SNBaka_Display

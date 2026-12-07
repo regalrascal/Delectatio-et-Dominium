@@ -1,5 +1,74 @@
 # Changelog
 
+## v0.6.7 — Director's Cut
+
+Tell anyone nearby what to do, and they do it: Director Mode puts the scene in your hands. DeD is also cut into cleaner
+modules, DeD Defeat learns who may do what to whom, VR players can be defeated too, and a long list of fixes keeps the
+script engine calm.
+**Upgrading:** run the installer again and choose **Replace**. There is a new installer option (**Cum**) and three new small
+plugins (**DeD_Cum.esp**, **DeD_FHU.esp**, **DeD_SlaveTats.esp**, ESL-flagged, installed with their modules): make sure they
+are enabled in your plugin list. Saves carry over; a module arms itself on the first load.
+
+**Director Mode**
+- **Direct any action:** open the DeD menu's **Director** (the button at the foot of the menu, or its own key in the MCM's DeD
+  keys) and pick an action, who does it, to whom, and why. The one who acts gets the thought behind it, then does it. Baka
+  Interactions, GS Poses and SlaveTats actions are listed, sorted into categories.
+- **The Director overrules settings** where it can (distance, combat, the target-sex filter, cooldowns, "NPCs May Target
+  You": your direction is the consent). When something still stops an action, a message names it, for example "Director: Ronja
+  can't do that: someone is busy with another Baka action."
+- **Knock down first:** an action that needs a downed target can knock the target down first (on by default), and **Knock
+  Down** puts anyone on the ground for a short while. Only directed actions reach someone knocked down this way.
+  **Include downed actions** shows the actions for downed targets.
+- **Ask to Tattoo** (SlaveTats) is a Director action too.
+
+**Asking first**
+- **"NPCs May Target You" has a middle level, Ask first:** NPCs may choose you, and a box asks you before each action starts:
+  **Allow**, **Refuse** (you say no, and they hear it) or **Refuse silently**. Every module uses the same box.
+- **Ask to tattoo and Agree to tattoo** (SlaveTats) are now two separate actions. Someone who asks to tattoo you gets the box
+  first, every time; someone you ask agrees in their own words, and their tattoo menu opens. Someone you ask from the menu no
+  longer opens it twice.
+- **No SexLab requests in the middle of an action:** for 15 seconds after a Baka action starts, the two people in it can't pick
+  a SkyrimNet-SexLab Integration sex start (or its punish, comfort or undress actions) as a reaction. Setting **Hold SexLab
+  Starts** (Baka Interactions > General, on by default); turn it off if it gets in the way.
+
+**DeD Defeat**
+- **Who with whom:** new settings decide, by sex, who may do what to whom after a fight: those who beat you to you and your
+  companions, your companions to beaten enemies, and anyone to a beaten enemy, for each kind of act (such as sex, groping,
+  tying up or selling). What you do yourself is never limited.
+- **VR:** DeD Defeat now runs on Skyrim VR 1.4.15 (thanks to **unitek1** for the port; not yet tested in-house, reports
+  welcome).
+- **The button mash:** a struggle can be a button mash instead of the flash game (LT / RT on a gamepad, A / D on the
+  keyboard), automatic when you play with a gamepad. Setting **Struggle Game**. From **StruggleLab**, with its authors'
+  permission (MIT).
+- **Level scaling:** struggles are easier against a weaker opponent and harder against a stronger one (setting **Level
+  Scaling**, 0-200 %).
+- **SkyrimNet Slave Auction:** a sale can take you, or a beaten companion, to the slave auction when that mod is installed
+  (settings **Where they sell you** and **Where companions go**). Follower Slavery Mod sales are known to the people involved
+  (triggers, and optional bio updates).
+- **Creatures:** creatures that beat you may start scenes when creature scenes are installed (on by default); with no
+  struggle animation for that creature, the struggle runs without one. The wait after a creature defeat counts only quiet time.
+- **Lingering harm never kills after a down:** poisons, damage over time from spells and enchantments, and harmful foods can no
+  longer kill you or your companions once the fight has ended in a down.
+
+**Everything else**
+- **The DeD power in a sex scene** opens the spank ring: click a partner to spank them; click the middle or press Escape to
+  cancel.
+- **OStim:** a finish fills and marks even when the last animation was a climax idle; DeD's self-test no longer makes
+  OStimNet narrate a climax at the start of the next scene.
+- **Tattoos chosen by the AI** work again (the list of designs never reached it), and when SlaveTats refuses a design, up to
+  three others are tried.
+- **A kiss with you in first person** switches to third person; the camera stays yours.
+- **Hotkeys from the DeD menu:** the menu's Settings have a Hotkeys group (the menu, spank, pose ring and Director keys).
+- **Every Daedric mode** (Sanguine, Sheogorath, Mephala, Molag Bal) now defaults to one action opportunity every 60 seconds.
+  Saves keep a slider you moved.
+- **Script engine load:** the tattoo marks lookup, the nearby furniture lookup and the state reads no longer pile up in the
+  script engine ("VM overstressed" reports). GS Poses' calm can no longer get stuck on someone.
+- **Cleaner modules:** Cum, FHU Inflation and SlaveTats each run from their own plugin and install and uninstall on their own;
+  nothing requires another module.
+- **The in-game self-test** (MCM) checks more of the framework and every installed module.
+
+Please send `DeDDowned.log`, `DeDService.log` and `Papyrus.0.log` with any bug report.
+
 ## v0.6.6 — Consent and Constraint
 
 Ask before you ink, or don't need to: tattoos by request or by restraint, a drugged meal nobody sees coming, and a way past DeD

@@ -3,6 +3,7 @@
   "id": "gs-poses",
   "name": "GS Poses",
   "requires": "SkyrimNet_AnimationsGS.esp",
+  "retiredPowers": ["0xD63"],
   "panel": {
     "tagline": "have them strike a pose",
     "order": 20,
@@ -49,5 +50,100 @@
       ],
       "captureEscape": true
     }
-  ]
+  ],
+  "director": {
+    "group": "GS Poses",
+    "executor": {
+      "plugin": "SkyrimNet_AnimationsGS.esp",
+      "quest": "0xD61",
+      "script": "SkyrimNet_AnimationsGS"
+    },
+    "actions": [
+      {
+        "action": "PoseDance",
+        "label": "Dance",
+        "fn": "PoseDance_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseDanceSexy",
+        "label": "Dance Sexy",
+        "fn": "PoseDanceSexy_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseGroundIdle",
+        "label": "Ground Idle",
+        "fn": "PoseGroundIdle_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseGroundSexy",
+        "label": "Ground Sexy",
+        "fn": "PoseGroundSexy_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseIdle",
+        "label": "Idle",
+        "fn": "PoseIdle_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PosePlead",
+        "label": "Plead",
+        "fn": "PosePlead_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PosePresent",
+        "label": "Present",
+        "fn": "PosePresent_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseSeduce",
+        "label": "Seduce",
+        "fn": "PoseSeduce_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseSelfTouch",
+        "label": "Self Touch",
+        "fn": "PoseSelftouch_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "StopPosing",
+        "label": "Stop Posing",
+        "fn": "StopPosing_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseStretch",
+        "label": "Stretch",
+        "fn": "PoseStretch_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "PoseSubmission",
+        "label": "Submission",
+        "fn": "PoseSubmission_Execute",
+        "subject": "npc_or_player"
+      },
+      {
+        "action": "CommandStopPose",
+        "label": "Tell to Stop Posing",
+        "fn": "CommandStopPose_Execute",
+        "target": "required",
+        "allowInScene": true
+      },
+      {
+        "action": "PoseWorkout",
+        "label": "Workout",
+        "fn": "PoseWorkout_Execute",
+        "subject": "npc_or_player"
+      }
+    ]
+  }
 }

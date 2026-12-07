@@ -16,7 +16,9 @@
 // one-shot Acheron migration (spec 14: player controls here, SNAcheron.* keys by DeD_MCM). Log: SKSE\DeDDowned.log.
 // ASCII only.
 #include "PCH.h"
+#include "Skeleton.h"   // S458
 #include "Utf8Safe.h"   // S380 A2
+#include "DeDPairing.h"   // S451: who with whom
 
 #include <atomic>
 #include <chrono>
@@ -109,7 +111,7 @@ namespace
 
 	float Health(RE::Actor* a_actor) { return a_actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth); }
 
-	bool IsHumanoid(RE::Actor* a_actor) { return a_actor && a_actor->HasKeywordString("ActorTypeNPC"); }
+	bool IsHumanoid(RE::Actor* a_actor) { return DeD::IsPerson(a_actor); }   // S458: the skeleton rule (Skeleton.h), else ActorTypeNPC
 
 	// S363 H1 (test 3: Ronja back up at full health ~25 ms after every down): a protected / essential actor in the
 	// engine's own bleedout gets up - healed - as soon as its combat ends, and DeD stops a downed actor's combat. The
@@ -430,6 +432,125 @@ namespace
 		}
 	}
 
+	// ---- S463 lingering harm (a user: downed by a Falmer, back up, then dead of poison; user: "consider magic effects and
+	// other damage types from items or foods"). F4 ended such effects only at the moment of a down; whatever landed during
+	// the down (the down absorbs the damage, the effect stays) resumed when the person stood, and a lethal tick with no
+	// fresh attacker took the vanilla "fall, trap" path. Now the harm ends again when a down ends, the party has a 12 s
+	// stand guard, rolling damage never kills the party nor finishes a downed person, and for anyone else the effect's
+	// caster counts as the attacker.
+	// Harm: an active effect - not an ability, a disease or DeD's own - flagged hostile or detrimental that works on health
+	// (a value / dual value / peak value modifier, an absorb, a scripted effect): poisons, spell and enchantment damage over
+	// time, a cloak's ticks, harmful foods and ingredients (self-cast).
+	bool IsHarm(RE::ActiveEffect* a_e)
+	{
+		const auto* b = a_e ? a_e->GetBaseObject() : nullptr;
+		if (!b || !(b->IsDetrimental() || b->IsHostile())) return false;
+		if (auto* sp = a_e->spell) {
+			const auto t = sp->GetSpellType();
+			if (t == RE::MagicSystem::SpellType::kAbility || t == RE::MagicSystem::SpellType::kDisease) return false;
+			if (const auto* f = sp->GetFile(0); f && !_stricmp(std::string(f->GetFilename()).c_str(), "DeD_Framework.esp")) return false;
+		}
+		using A = RE::EffectSetting::Archetype;
+		const auto arch = b->GetArchetype();
+		const bool onHealth = b->data.primaryAV == RE::ActorValue::kHealth ||
+			(arch == A::kDualValueModifier && b->data.secondaryAV == RE::ActorValue::kHealth);
+		return onHealth && (arch == A::kValueModifier || arch == A::kDualValueModifier || arch == A::kPeakValueModifier ||
+			arch == A::kAbsorb || arch == A::kScript);
+	}
+
+	std::string HarmName(RE::ActiveEffect* a_e)
+	{
+		const char* n = a_e && a_e->spell ? a_e->spell->GetFullName() : nullptr;
+		if (!n || !*n) n = a_e && a_e->GetBaseObject() ? a_e->GetBaseObject()->GetFullName() : nullptr;
+		return (n && *n) ? n : "an unnamed effect";
+	}
+
+	// the first harm working on the actor: its caster (the actor itself for a food; none for some scripted harm) and name.
+	// Reads only (callable from the damage path); ending effects goes through QueueDispelHarm.
+	bool HarmOn(RE::Actor* a_actor, RE::Actor** a_caster = nullptr, std::string* a_what = nullptr)
+	{
+		auto* mt = a_actor ? a_actor->AsMagicTarget() : nullptr;
+		if (!mt) return false;
+		bool found = false;
+		mt->VisitActiveEffects([&](RE::ActiveEffect* a_e) {
+			if (!IsHarm(a_e)) return RE::BSContainer::ForEachResult::kContinue;
+			found = true;
+			if (a_caster) {
+				auto c = a_e->caster.get();
+				*a_caster = c ? c.get() : nullptr;
+			}
+			if (a_what) *a_what = HarmName(a_e);
+			return RE::BSContainer::ForEachResult::kStop;
+		});
+		return found;
+	}
+
+	// ends every harm on the actor (main thread); the count, and their names in a_names
+	int DispelHarm(RE::Actor* a_actor, std::string* a_names = nullptr)
+	{
+		auto* mt = a_actor ? a_actor->AsMagicTarget() : nullptr;
+		if (!mt) return 0;
+		std::vector<RE::ActiveEffect*> harm;
+		mt->VisitActiveEffects([&](RE::ActiveEffect* a_e) {
+			if (IsHarm(a_e)) harm.push_back(a_e);
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		for (auto* e : harm) {
+			if (a_names && a_names->size() < 160) *a_names += (a_names->empty() ? "" : ", ") + HarmName(e);
+			e->Dispel(true);
+		}
+		return static_cast<int>(harm.size());
+	}
+
+	void QueueDispelHarm(std::uint32_t a_id, const char* a_why)
+	{
+		const std::string why = a_why;
+		SKSE::GetTaskInterface()->AddTask([a_id, why]() {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			if (!a || a->IsDead()) return;
+			std::string names;
+			if (const int n = DispelHarm(a, &names); n > 0)
+				SKSE::log::info("{} DISPEL {}: {} harmful effect(s) on health ended ({}): {} (S463).", kTag, Name(a), n, why, names);
+		});
+	}
+
+	// the 12 s stand guard: the player or a companion just up from a down
+	std::mutex                               g_standMx;
+	std::unordered_map<std::uint32_t, float> g_standUntil;
+
+	void ArmStandGuard(RE::Actor* a_actor, const char* a_why)
+	{
+		if (!a_actor) return;
+		{
+			std::lock_guard lk(g_standMx);
+			g_standUntil[a_actor->GetFormID()] = Now() + 12.0f;
+		}
+		SKSE::log::info("{} STAND-GUARD {}: up ({}) - nothing takes them below 1 health for 12 s (S463).", kTag, Name(a_actor), a_why);
+	}
+
+	bool StandGuard(std::uint32_t a_id)
+	{
+		std::lock_guard lk(g_standMx);
+		const auto it = g_standUntil.find(a_id);
+		return it != g_standUntil.end() && Now() < it->second;
+	}
+
+	// a blow (TESHitEvent) landed on the actor within a_window seconds - lingering ticks raise no hit
+	bool FreshHit(std::uint32_t a_id, float a_window)
+	{
+		std::lock_guard lk(g_hitMx);
+		const auto it = g_lastHit.find(a_id);
+		return it != g_lastHit.end() && Now() - it->second.at <= a_window;
+	}
+
+	// the end of a down: the harm ends again; the party gets the stand guard
+	void DownEnded(RE::Actor* a_actor, const char* a_why)
+	{
+		if (!a_actor || a_actor->IsDead()) return;
+		QueueDispelHarm(a_actor->GetFormID(), a_why);
+		if (a_actor->IsPlayerRef() || IsCompanion(a_actor)) ArmStandGuard(a_actor, a_why);
+	}
+
 	// ---- settings (leg 3): per save in DeDService; keys shared by the panel section ----
 	struct SettingDef
 	{
@@ -445,8 +566,16 @@ namespace
 		int         need = 0;        // outcome owner: 0 DeD Downed, 1 Baka, 2 Baka + SexLab / OStim, 3 Baka + SlaveTats,
 		                             // 4 Baka + Simple Slavery++, 5 Baka + Follower Slavery (S371);
 		                             // S448: 6 SexLab Defeat, 7 ODefeat, 8 Naked Defeat loaded (the row shows only then)
+		                             // S456: 9 Baka + Slave Auction, 10 = 4 or 9 (sell), 11 = 5 or 9 (enslave)
 		bool        info = false;    // shown only (greyed), never set
+		const char* const* choices = nullptr;   // S451: a choice row (labels, nullptr-ended; the stored value = the index)
 	};
+	// S451 (user: "every encounter lane getting a gender setting option"; layout B): who with whom. Drafts (register 140).
+	// The order is DeDPairing::kMask's.
+	const char* const kPairChoices[] = { "Anyone", "Women as targets", "Men as targets", "Men as the doers", "Women as the doers",
+		"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women", nullptr };
+	const char* const kLaneChoices[] = { "As above", "Anyone", "Women as targets", "Men as targets", "Men as the doers", "Women as the doers",
+		"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women", nullptr };
 	// Labels and descriptions are placeholders (register entry 74).
 	const SettingDef kSettings[] = {
 		{ "module.on", "Downed instead of killed", "DeD Defeat is on", "The master switch. Off: killing blows kill as in the plain game, everyone DeD holds down is released, and Baka uses its own downed handling until you switch it back on.", true, 0, 1, 1, "", 1 },   // S384 (draft)
@@ -500,8 +629,9 @@ namespace
 		{ "out.execute", "What victors may do", "Execute", "They kill the person. On you this is death.", false, 0, 4, 1, "", 0, true, 1 },
 		// S371 (slavery hand-offs spec 7.1): how often a victor picks each (the selection chance); shown only when the mod
 		// is installed. Drafts (register entry 103).
-		{ "out.sell", "What victors may do", "Sell into slavery", "They tie you up, then haul you off to a slave auction (Simple Slavery Plus Plus). Only ever you, never a companion.", false, 0, 4, 1, "", 1, true, 4 },
-		{ "out.enslave", "What victors may do", "Take a companion as a slave", "They tie up one of your downed companions, then take them away as a slave (Follower Slavery Mod).", false, 0, 4, 1, "", 1, true, 5 },
+		// S456: either destination mod; which one is Baka's setting (Where they sell you / Where companions go). Drafts (register 142).
+		{ "out.sell", "What victors may do", "Sell into slavery", "They tie you up, then haul you off to a slave auction. Which auction is set in Baka's settings (Where they sell you).", false, 0, 4, 1, "", 1, true, 10 },
+		{ "out.enslave", "What victors may do", "Take a companion as a slave", "They tie up one of your downed companions, then take them away as a slave. Where they go is set in Baka's settings (Where companions go).", false, 0, 4, 1, "", 1, true, 11 },
 		// S432 (user: "Make the chance lower", "It should be completely de-activatable in settings"): half the weight of the other
 		// outcomes at the same level; Never = off altogether, and whoever is bound by it at that moment is freed. Drafts (register 128).
 		{ "out.tie", "What victors may do", "Tie up", "They bind the person hand and foot. Less likely than the other outcomes at the same level. Bound yourself, tap left and right in turn to work the knots loose. Never: off altogether, and it frees you at once.", false, 0, 4, 1, "", 1, true, 1 },
@@ -569,6 +699,18 @@ namespace
 		// is gone from the settings and from the companions' choices; only the Downed test still plays it.
 		{ "spoils.execute", "Companions and beaten enemies", "Finish them", "Kill the beaten enemy where they lie.", false, 0, 4, 1, "", 0, true, 1 },
 		{ "spoils.leave", "Companions and beaten enemies", "Leave them", "Leave the beaten enemy alone (always possible).", false, 1, 4, 1, "", 2, true, 0 },
+		// S451: who with whom (drafts, register 140). pair.all = a pairing index; each lane 0 = As above, else index + 1.
+		{ "pair.all", "Who with whom", "Everyone", "Who may do what to whom after a fight, by sex: those who beat you to you and your companions, your companions to beaten enemies, and anyone to a beaten enemy. Each kind of act below follows this unless set otherwise. What you do yourself is never limited. Creatures follow the Creatures settings.", false, 0, 10, 1, "", 0, false, 0, false, kPairChoices },
+		{ "pair.sex", "Who with whom", "Sex", "Sex scenes, and the struggle before one.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.harass", "Who with whom", "Harassment and groping", "Rough handling, groping, pinning, kissing and choking.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.strip", "Who with whom", "Strip", "Taking someone's clothes and armour.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.tattoo", "Who with whom", "Tattoo", "Marking someone with a tattoo.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.makeup", "Who with whom", "Force makeup", "Painting someone's face.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.tie", "Who with whom", "Tie up and capture", "Binding someone, or taking them captive.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.trade", "Who with whom", "Sell or enslave", "Selling someone at a slave auction, or taking a companion as a slave.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.execute", "Who with whom", "Execute", "Killing someone where they lie.", false, 0, 11, 1, "", 1, false, 0, false, kLaneChoices },
+		{ "pair.threaten", "Who with whom", "Threaten", "Threats and taunts.", false, 0, 11, 1, "", 1, false, 0, false, kLaneChoices },
+		{ "pair.rob", "Who with whom", "Robbery", "Going through someone's belongings.", false, 0, 11, 1, "", 1, false, 0, false, kLaneChoices },
 	};
 	constexpr const char* kSpokenGroup = "Spoken lines";
 
@@ -677,6 +819,64 @@ namespace
 			if (auto* fac = DomFaction(f); fac && a_actor->IsInFaction(fac)) return true;
 		return false;
 	}
+	// ---- S456 DeD and SkyrimNet Slave Auction (docs/specs/ded-slave-auction-and-fsm-awareness-spec.md). Called by name
+	// and form id only: no requirement. A3.1 / A3.2: its captives, its house actors and anyone in its hall are its own.
+	constexpr auto kSA = "skyrimnet_SlaveAuction.esp";
+	constexpr auto kSASample = "skyrimnet_SlaveAuction_EntryDefeat.esp";
+	constexpr auto kSASampleLabel = "Slave Auction: Defeat";
+	constexpr RE::FormID kSAHall = 0x800, kSAStaff = 0x802, kSABuyer = 0x815, kSALiberator = 0x816, kSACaptive = 0x817;
+
+	bool SAHandsOff(RE::Actor* a_actor)
+	{
+		if (!a_actor || !HasPlugin(kSA)) return false;
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) return false;
+		if (auto* cell = a_actor->GetParentCell(); cell && cell == dh->LookupForm<RE::TESObjectCELL>(kSAHall, kSA)) return true;
+		for (const auto f : { kSACaptive, kSAStaff, kSABuyer, kSALiberator })
+			if (auto* fac = dh->LookupForm<RE::TESFaction>(f, kSA); fac && a_actor->IsInFaction(fac)) return true;
+		return false;
+	}
+
+	// A3.3: its defeat sample counts as another defeat mod only while its own switch ("Sold when defeated") is on. DeD
+	// reads the sample's JSON (PapyrusUtil format, {"int":{"enabled":1}}); a missing file means on (the sample's
+	// default). Read at most every 10 s; never written.
+	bool g_saSampleOn = false;
+	bool SASampleOn()
+	{
+		static float lastRead = -100.0f;
+		static bool  last = false;
+		static bool  first = true;
+		const float  now = static_cast<float>(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		if (!first && now - lastRead < 10.0f) return last;
+		lastRead = now;
+		bool on = false;
+		std::string how = "not installed";
+		if (HasPlugin(kSASample)) {
+			on = true;
+			how = "no settings.json (its default: on)";
+			std::ifstream in("Data/SKSE/Plugins/skyrimnet_SlaveAuction_EntryDefeat/settings.json");
+			if (in) {
+				try {
+					const auto j = nlohmann::json::parse(in, nullptr, true, true);
+					int v = 1;
+					if (j.contains("int") && j["int"].is_object())
+						for (const auto& [k, val] : j["int"].items())
+							if (!_stricmp(k.c_str(), "enabled") && val.is_number()) v = val.get<int>();
+					on = v == 1;
+					how = std::format("enabled={} in its settings.json", v);
+				} catch (...) {
+					how = "settings.json unreadable (taken as on)";
+				}
+			}
+		}
+		if (first || on != last)
+			SKSE::log::info("{} SLAVE AUCTION sample: {} - {} (S456 A3.3).", kTag, on ? "on" : "off", how);
+		first = false;
+		last = on;
+		g_saSampleOn = on;
+		return on;
+	}
+
 	std::string g_otherDefeat;
 	bool        g_otherDefeatLooked = false;
 
@@ -693,6 +893,11 @@ namespace
 	// The other defeat mods that make DeD Defeat stand aside: installed, and not overridden in the settings (S448).
 	const std::string& OtherDefeatMods()
 	{
+		static bool saWas = false;
+		if (const bool sa = SASampleOn(); sa != saWas) {   // S456 A3.3: its switch was flipped in its own menu
+			saWas = sa;
+			g_otherDefeatLooked = false;
+		}
 		if (!g_otherDefeatLooked) {
 			g_otherDefeatLooked = true;
 			g_otherDefeat.clear();
@@ -702,9 +907,27 @@ namespace
 				auto& into = Setting(o.setting) >= 0.5f ? g_otherOverridden : g_otherDefeat;
 				if (into.find(o.label) == std::string::npos) into += (into.empty() ? "" : ", ") + std::string(o.label);
 			}
+			if (saWas) g_otherDefeat += (g_otherDefeat.empty() ? "" : ", ") + std::string(kSASampleLabel);   // S456: no override, its own switch
 			SKSE::log::info("{} OTHER DEFEAT MODS: standing aside for [{}]; ignored (the player's safety-lock override) [{}] (S448b).", kTag, g_otherDefeat, g_otherOverridden);
+			if (saWas)
+				SKSE::log::info("{} OTHER DEFEAT MODS: standing aside for [{}] (enabled=1 in its settings.json) (S456).", kTag, kSASampleLabel);
 		}
 		return g_otherDefeat;
+	}
+
+	// S456 A3.3 (user: "so they aren't at a loss for why it's not working"): the way back to DeD Defeat. Drafts (register 142).
+	std::string StandAsideHow()
+	{
+		const auto& others = OtherDefeatMods();
+		if (g_saSampleOn && others == kSASampleLabel)
+			return "DeD Defeat is not running: Slave Auction's defeat sample is on, and only one defeat mod can run. To use DeD Defeat, open "
+				   "Mod Configuration > Slave Auction: Defeat and turn off 'Sold when defeated', then load a save.";
+		std::string t = std::format("{} is also installed. Two defeat mods catch the same blows and break each other's scenes, so DeD Defeat "
+			"catches none while it is. To use DeD Defeat, disable it, or override this safety lock in DeD Defeat's settings if it is switched "
+			"off in its own menu.", others);
+		if (g_saSampleOn)
+			t += " For Slave Auction: Defeat, open Mod Configuration > Slave Auction: Defeat and turn off 'Sold when defeated', then load a save.";
+		return t;
 	}
 
 	Lethal Decide(RE::Actor* a_victim, RE::Actor* a_attacker, float a_hp, const char* a_via)
@@ -721,6 +944,10 @@ namespace
 		if (DomHandsOff(a_victim)) {   // S436 B2 / B3: DOM's people, and DOM's killing blow on the original, are DOM's
 			if (g_api->GetPhase(id) != DeDDowned::Phase::None) g_api->Release(id);
 			SKSE::log::info("{} DOM HANDS-OFF: {} is DOM's - the blow is not caught (B2/B3, S436).", kTag, Name(a_victim));
+			return Lethal::Kill;
+		}
+		if (g_api->GetPhase(id) == DeDDowned::Phase::None && SAHandsOff(a_victim)) {   // S456 A3.1 / A3.2
+			SKSE::log::info("{} SLAVE AUCTION HANDS-OFF: {} is the auction's (its captive, its house, or in its hall) - the blow is not caught (S456).", kTag, Name(a_victim));
 			return Lethal::Kill;
 		}
 		const auto phase = g_api->GetPhase(id);
@@ -843,6 +1070,17 @@ namespace
 		const float hp = Health(a_victim);
 		if (hp > 0.0f) return;
 		if (DecidedRecently(a_victim->GetFormID())) return;   // S363: the pre-damage catch already decided this blow
+		// S463: rolling damage the pre-damage catch did not see never kills the party either
+		if ((a_victim->IsPlayerRef() || IsCompanion(a_victim)) && OtherDefeatMods().empty() && !FreshHit(a_victim->GetFormID(), 0.75f)) {
+			std::string what;
+			if (HarmOn(a_victim, nullptr, &what)) {
+				RestoreToFloor(a_victim);
+				QueueDispelHarm(a_victim->GetFormID(), "lingering harm, backstop");
+				SKSE::log::info("{} LINGERING-HARM {}: {} took them to {:.1f} with no fresh blow -> back to 1 (H1/H2 backstop, S463).", kTag,
+					Name(a_victim), what, hp);
+				return;
+			}
+		}
 		t_inHook = true;
 		OnLethal(a_victim, a_attacker, hp);
 		t_inHook = false;
@@ -877,6 +1115,7 @@ namespace
 		if (!a_actor || !g_api || a_actor->IsDead()) return false;
 		const bool party = a_actor->IsPlayerRef() || IsCompanion(a_actor);
 		if (party && g_api->GetPhase(a_actor->GetFormID()) == DeDDowned::Phase::Downed) return true;
+		if (party && StandGuard(a_actor->GetFormID())) return true;   // S463
 		return a_actor->IsPlayerRef() && (Now() < g_afterGuardUntil || g_encounter.load());
 	}
 
@@ -1003,6 +1242,12 @@ namespace
 			});
 			return keep < 0.0f ? T::func(a_this, a_av, keep) : 0.0f;
 		}
+		// S463: for 12 s after a down ends nothing takes the player or a companion below 1 health; the harm is ended again
+		if (hp + out <= 1.0f && (a_this->IsPlayerRef() || IsCompanion(a_this)) && StandGuard(id)) {
+			SKSE::log::info("{} STAND-GUARD {}: {:.1f} damage right after getting up -> kept at 1, the harm ended (S463).", kTag, Name(a_this), -out);
+			QueueDispelHarm(id, "stand guard");
+			return keep < 0.0f ? T::func(a_this, a_av, keep) : 0.0f;
+		}
 		if (hp + out > 0.0f) return T::func(a_this, a_av, a_delta);
 		if (DiagBudget(id))
 			SKSE::log::info("{} DIAG CLAMP[{}] victim={} delta={:.1f} returns={:.1f} | {}", kTag, a_who, Name(a_this), a_delta, out,
@@ -1010,8 +1255,30 @@ namespace
 		if (!(IsHumanoid(a_this) || a_this->IsPlayerRef())) return T::func(a_this, a_av, a_delta);
 		const auto phase = g_api->GetPhase(id);
 		auto* by = RecentAttacker(a_this, 30.0f);
+		// S463: rolling damage - no blow in the last 0.75 s while harm works on health (poison, a spell or enchantment over
+		// time, a harmful food) - never kills the party and never finishes a downed person; for anyone else the harm's
+		// living caster counts as the attacker
+		RE::Actor* harmBy = nullptr;
+		std::string harmWhat;
+		if (!FreshHit(id, 0.75f) && HarmOn(a_this, &harmBy, &harmWhat)) {
+			const bool party = a_this->IsPlayerRef() || IsCompanion(a_this);
+			const int chance = a_this->IsPlayerRef() ? g_set.chancePlayer : g_set.chanceCompanion;
+			const bool standDown = a_this->IsPlayerRef() && g_api->GetSetting("state.dhlp", 0.0f) >= 0.5f;   // S371: a captivity mod
+			if ((party && chance > 0 && !standDown && OtherDefeatMods().empty()) || phase == DeDDowned::Phase::Downed) {
+				SKSE::log::info("{} LINGERING-HARM {}: {:.1f} from {} (cast by {}) would kill with no fresh blow -> kept at 1, the harm ended ({}) (S463).",
+					kTag, Name(a_this), -out, harmWhat, harmBy ? Name(harmBy) : std::string("nobody"),
+					party ? "rolling damage never kills the party" : "rolling damage never finishes a downed person");
+				MarkDecided(id);
+				QueueDispelHarm(id, "lingering harm");
+				return keep < 0.0f ? T::func(a_this, a_av, keep) : 0.0f;
+			}
+			if (!by && harmBy && harmBy != a_this && !harmBy->IsDead()) {
+				by = harmBy;
+				SKSE::log::info("{} LINGERING-HARM {}: {} cast by {} counts as their blow (S463).", kTag, Name(a_this), harmWhat, Name(by));
+			}
+		}
 		if (!by && phase == DeDDowned::Phase::None) {
-			SKSE::log::info("{} LETHAL {} with no attacker and out of combat: vanilla (fall, trap).", kTag, Name(a_this));
+			SKSE::log::info("{} LETHAL {} with no attacker and no harm from anyone: vanilla (fall, trap) (S463).", kTag, Name(a_this));
 			return T::func(a_this, a_av, a_delta);
 		}
 		MarkDecided(id);
@@ -1458,6 +1725,10 @@ namespace
 	template <class T>
 	void CallHook(const char* a_name, REL::RelocationID a_id, std::size_t a_se, std::size_t a_ae)
 	{
+		if (REL::Module::IsVR()) {   // S453 (PR #4, unitek1): the VR call-site offsets are not known
+			SKSE::log::warn("{} HOOK {} skipped on VR: call-site offset is unverified (S453).", kTag, a_name);
+			return;
+		}
 		REL::Relocation<std::uintptr_t> at{ a_id, REL::VariantOffset(a_se, a_ae, a_se) };
 		const auto op = *reinterpret_cast<const std::uint8_t*>(at.address());
 		if (op != 0xE8) {
@@ -1768,6 +2039,7 @@ namespace
 			if (x.target == a_target && x.tied) return std::max(0.0f, std::clamp(Setting("tie.sellwait"), 1.0f, 10.0f) * 60.0f - x.waited);
 		return -1.0f;
 	}
+	std::unordered_map<std::uint32_t, std::string> g_saleOut;   // S456: a companion handed over for a sale (their encounter key), until Baka reports
 	std::unordered_set<std::uint32_t> g_tieGiven;             // tied once this encounter already
 
 	bool TiedByDeD(std::uint32_t a_id)
@@ -3984,23 +4256,75 @@ namespace
 		return dh && (dh->LookupLoadedModByName(a_name) || dh->LookupLoadedLightModByName(a_name));
 	}
 
+	// S457 L7 (module separation): another DeD module is asked through DeDService's module registry (its host registered
+	// this load), never through its plugin name.
+	bool ModuleUp(const char* a_id)
+	{
+		const bool up = g_api && g_api->RegistryModuleActive && g_api->RegistryModuleActive(a_id);
+		static std::unordered_set<std::string> s_logged;   // one line per module per session (S457 sentinel)
+		if (s_logged.insert(std::string(a_id) + (up ? "+" : "-")).second)
+			SKSE::log::info("[DeDDowned] module '{}' {} in DeDService's registry (S457 L7).", a_id, up ? "active" : "not active");
+		return up;
+	}
+
 	bool NeedMet(int a_need)
 	{
-		const bool baka = HasPlugin("SkyrimNet_BakaIntegration.esp");
+		const bool baka = ModuleUp("baka");
 		switch (a_need) {
 		case 1: return baka;
 		case 2: return baka && (HasPlugin("SexLab.esm") || HasPlugin("OStim.esp"));
-		case 3: return baka && HasPlugin("SlaveTats.esp");
+		case 3: return ModuleUp("slavetats") && HasPlugin("SlaveTats.esp");   // S457 L7: the SlaveTats module, no Baka
 		case 4: return baka && HasPlugin("SimpleSlavery.esp");            // S371
 		case 5: return baka && HasPlugin("Follower Slavery Mod.esp");     // S371
 		case 6: case 7: case 8:                                            // S448: the other defeat mod is installed
 			for (const auto& o : kOtherDefeats) if (o.need == a_need && HasPlugin(o.file)) return true;
 			return false;
+		case 9: return baka && HasPlugin(kSA);                             // S456: SkyrimNet Slave Auction
+		case 10: return NeedMet(4) || NeedMet(9);                          // S456: sell - either auction
+		case 11: return NeedMet(5) || NeedMet(9);                          // S456: enslave - FSM or the auction
 		default: return true;
 		}
 	}
 
 	int Level(const char* a_setting) { return std::clamp(static_cast<int>(Setting(a_setting) + 0.5f), 0, 4); }
+
+	// S451 (user: "every encounter lane getting a gender setting option ... applied across all defeat types"; layout B):
+	// who with whom. The sex of an actor: SexLab's override (its gender faction, rank 0 male / 1 female) when they have
+	// one, else the base sex; -1 for a creature (left to the creature settings). The player as the doer is never limited.
+	int SexOf(RE::Actor* a_actor)
+	{
+		if (!a_actor) return -1;
+		if (!a_actor->IsPlayerRef() && !IsHumanoid(a_actor)) return -1;
+		static RE::TESFaction* slGender = nullptr;
+		static bool looked = false;
+		if (!looked) {
+			looked = true;
+			if (auto* dh = RE::TESDataHandler::GetSingleton()) slGender = dh->LookupForm<RE::TESFaction>(0x043A43, "SexLab.esm");
+		}
+		if (slGender && a_actor->IsInFaction(slGender)) {
+			const auto r = a_actor->GetFactionRank(slGender, a_actor->IsPlayerRef());
+			if (r == 0 || r == 1) return r;
+		}
+		auto* base = a_actor->GetActorBase();
+		return base && base->GetSex() == RE::SEX::kFemale ? 1 : 0;
+	}
+
+	int PairIndex(const char* a_lane)
+	{
+		return DeDPairing::Effective(Setting("pair.all"), Setting(std::format("pair.{}", a_lane).c_str()));
+	}
+
+	// an outcome / spoils key ("sex", "sell", "rob" ...) done by a_doer to a_receiver; a key with no lane always passes
+	bool PairOk(const char* a_key, std::uint32_t a_doer, std::uint32_t a_receiver)
+	{
+		const char* lane = DeDPairing::LaneOf(a_key);
+		if (!lane || a_doer == 0x14 || !a_receiver) return true;
+		const int ds = SexOf(RE::TESForm::LookupByID<RE::Actor>(a_doer));
+		const int rs = SexOf(RE::TESForm::LookupByID<RE::Actor>(a_receiver));
+		if (ds < 0 || rs < 0) return true;
+		return DeDPairing::Allowed(PairIndex(lane), ds, rs);
+	}
+	bool PairOk(const std::string& a_key, std::uint32_t a_doer, std::uint32_t a_receiver) { return PairOk(a_key.c_str(), a_doer, a_receiver); }
 
 	int NeedOf(const char* a_setting)
 	{
@@ -4057,6 +4381,9 @@ namespace
 		bool                              pending = false;   // a keep-going re-ask is out
 		float                             askedAt = 0.0f;
 		bool                              finished = false;
+		std::unordered_set<std::uint32_t> cand;              // S451: the targets this victor may do anything to (who with whom)
+		std::uint32_t                     forced = 0;        // S451: the target picked first (the outcomes differ per target)
+		bool                              pairNone = false;  // S451: nothing allowed on anyone - not asked
 	};
 	struct Encounter
 	{
@@ -4149,7 +4476,7 @@ namespace
 		       !g_tieGiven.contains(a_target->GetFormID()) && !g_api->IsRestrained(a_target->GetFormID());
 	}
 
-	std::string VictorCtx(std::uint32_t a_victor, bool a_again)
+	std::string VictorCtx(std::uint32_t a_victor, bool a_again, std::uint32_t a_forced = 0)
 	{
 		auto& st = g_enc.vs[a_victor];
 		st.offered = OfferedOutcomes();
@@ -4192,11 +4519,66 @@ namespace
 			st.offered.insert(st.offered.begin(), "help_up");
 			if (Level("out.threaten") > 0) st.offered.emplace_back("threaten");   // S381: a companion may still scold before helping
 		}
+		st.robAsked = !g_enc.friendly && Level("out.rob") > 0 && st.robbed.size() < g_enc.targets.size() && !NoRobberyHere(a_victor);   // S363 E5 / E6
+		// S451 (user: "I'd rather that unavailable options don't reach it at all"): per target, only what who with whom
+		// allows this victor to do to them. A target with nothing allowed is left out. When the allowed outcomes differ
+		// between the targets left, the AI picks the target first (the same decision without the outcome question), then
+		// is asked about that one target with its own outcomes.
+		std::unordered_map<std::uint32_t, std::vector<std::string>> by;
+		std::unordered_map<std::uint32_t, bool> robBy;
+		std::string refused;
+		st.cand.clear();
+		for (const auto& [key, id] : g_enc.targets) {
+			std::vector<std::string> mine;
+			bool any = g_enc.friendly;   // a friend's help_up is always there
+			for (const auto& k : st.offered) {
+				if (!PairOk(k, a_victor, id)) {
+					refused += std::format("{}:{} ", key, k);
+					continue;
+				}
+				mine.push_back(k);
+				if (k != "leave" && k != "help_up") any = true;
+			}
+			const bool robOk = PairOk("rob", a_victor, id);
+			if (st.robAsked && !robOk) refused += std::format("{}:rob ", key);
+			const bool rob = st.robAsked && robOk;
+			if (any || rob) {
+				st.cand.insert(id);
+				by[id] = std::move(mine);
+				robBy[id] = rob;
+			}
+		}
+		st.pairNone = st.cand.empty();
+		if (a_forced && !st.cand.contains(a_forced)) a_forced = 0;
+		st.forced = a_forced;
+		bool mixed = false;
+		if (!g_enc.friendly && !a_forced && st.cand.size() > 1) {
+			const auto first = *st.cand.begin();
+			for (const auto id : st.cand)
+				if (by[id] != by[first] || robBy[id] != robBy[first]) mixed = true;
+		}
+		std::vector<std::string> offerKeys = st.offered;
+		bool robOffer = st.robAsked;
+		if (a_forced) {
+			offerKeys = by[a_forced];
+			robOffer = robBy[a_forced];
+		} else if (mixed) {
+			offerKeys.clear();
+			robOffer = false;
+		} else if (!st.cand.empty()) {
+			offerKeys = by[*st.cand.begin()];
+			robOffer = robBy[*st.cand.begin()];
+		}
+		if (!refused.empty() || st.pairNone || mixed || a_forced) {
+			const std::string how = st.pairNone ? ", nothing allowed on anyone - not asked" :
+			                        a_forced    ? std::format(", asked about {:08X} alone", a_forced) :
+			                        mixed       ? std::string(", the outcomes differ - the target is asked first") : std::string();
+			SKSE::log::info("{} PAIR {:08X}: not allowed [{}] -> {} target(s) left{} (S451).", kTag, a_victor, refused, st.cand.size(), how);
+		}
 		nlohmann::json offer = nlohmann::json::object();
 		offer["threaten"] = false;   // S381: the prompts still name it
-		for (const auto& k : st.offered) offer[k] = true;
-		st.robAsked = !g_enc.friendly && Level("out.rob") > 0 && st.robbed.size() < g_enc.targets.size() && !NoRobberyHere(a_victor);   // S363 E5 / E6
-		offer["rob"] = st.robAsked;
+		for (const auto& k : offerKeys) offer[k] = true;
+		offer["rob"] = robOffer;
 		std::string done;
 		for (const auto& l : st.doneLines) done += (done.empty() ? "" : "; ") + l;
 		{
@@ -4204,6 +4586,14 @@ namespace
 			g_enc.choices.erase(a_victor);
 		}
 		nlohmann::json shuffled = g_enc.targetsJson;   // S374 AA11: no fixed "player first"
+		if (shuffled.is_array() && !st.cand.empty()) {   // S451: only the targets left (the one picked first, when it was)
+			nlohmann::json keep = nlohmann::json::array();
+			for (const auto& t : shuffled) {
+				const std::uint32_t id = t.contains("id") && t["id"].is_number_unsigned() ? t["id"].get<std::uint32_t>() : 0u;
+				if (a_forced ? id == a_forced : st.cand.contains(id)) keep.push_back(t);
+			}
+			shuffled = keep;
+		}
 		if (shuffled.is_array() && shuffled.size() > 1) {
 			std::vector<nlohmann::json> v(shuffled.begin(), shuffled.end());
 			std::shuffle(v.begin(), v.end(), g_rng);
@@ -4213,7 +4603,7 @@ namespace
 			for (auto& t : shuffled)
 				if (t.contains("id") && t["id"].is_number_unsigned()) t["bound"] = TiedByDeD(t["id"].get<std::uint32_t>());
 		return utf8safe::Dump(nlohmann::json{ { "victorId", a_victor }, { "targets", shuffled }, { "location", g_enc.location },
-			{ "offer", offer }, { "again", a_again }, { "done", done } });
+			{ "offer", offer }, { "again", a_again }, { "done", done }, { "targetonly", mixed } });   // S451: targetonly
 	}
 
 	void StoreChoice(std::uint32_t a_victor, std::string a_target, std::string a_top, std::unordered_map<std::string, float> a_probs,
@@ -4279,6 +4669,8 @@ namespace
 		if (!queued) StoreChoice(a_victor, "", "leave", {}, -1.0f, "chat fallback not queued");
 	}
 
+	std::uint32_t PickTargetFirst(std::uint32_t a_victor, const std::unordered_map<std::string, float>& a_tp, const std::string& a_choice);   // below (S451)
+
 	void AskVictor(std::uint32_t a_victor, const std::string& a_ctx)
 	{
 		if (g_testQuiet) {   // S375: the test answers (a keep-going ask -> leave)
@@ -4287,22 +4679,56 @@ namespace
 			StoreChoice(a_victor, "t0", act, { { act, 1.0f } }, 0.0f, "test (quiet)");
 			return;
 		}
+		if (g_enc.vs[a_victor].pairNone) {   // S451: who with whom allows nothing on anyone - the AI is not asked
+			StoreChoice(a_victor, "", g_enc.friendly ? "help_up" : "leave", {}, -1.0f, "who with whom: nothing allowed - not asked (S451)");
+			return;
+		}
 		// S388 B6: with "The AI decides" off the levels alone pick the act, so the AI is not asked at all (it was asked for
 		// the target and the robbery only - one call and up to 25 s of waiting per victor). The target: you by your share,
 		// the downed companions by theirs (encounter.companionshare); the robbery by its level.
 		if (!g_enc.friendly && Setting("encounter.weighted") < 0.5f) {
 			const float share = std::clamp(Setting("encounter.companionshare") / 100.0f, 0.0f, 1.0f);
+			const auto& cand = g_enc.vs[a_victor].cand;   // S451: only the targets left
+			const auto in = [&](std::uint32_t a_id) { return cand.empty() || cand.contains(a_id); };
 			int comps = 0;
 			for (const auto& [key, id] : g_enc.targets)
-				if (id != 0x14) ++comps;
+				if (id != 0x14 && in(id)) ++comps;
 			std::unordered_map<std::string, float> tp;
 			for (const auto& [key, id] : g_enc.targets)
-				tp[key] = id == 0x14 ? (comps ? 1.0f - share : 1.0f) : share / static_cast<float>(std::max(comps, 1));
+				if (in(id)) tp[key] = id == 0x14 ? (comps ? 1.0f - share : 1.0f) : share / static_cast<float>(std::max(comps, 1));
 			StoreChoice(a_victor, "", "", {}, -1.0f, "the levels alone - the AI is not asked (S388 B6)", std::move(tp));
 			return;
 		}
 		if (!PublicSendCustomDecisionToLLM) {
 			AskFallback(a_victor, a_ctx);
+			return;
+		}
+		if (a_ctx.find("\"targetonly\":true") != std::string::npos) {   // S451: the target first, then its own outcomes
+			const bool again = a_ctx.find("\"again\":true") != std::string::npos;
+			const auto next = [a_victor, again](std::unordered_map<std::string, float> a_tp, std::string a_choice, std::string a_how) {
+				SKSE::GetTaskInterface()->AddTask([a_victor, again, a_tp, a_choice, a_how]() {
+					const auto pick = PickTargetFirst(a_victor, a_tp, a_choice);
+					SKSE::log::info("{} PAIR {:08X}: target first ({}) -> {:08X}; now its own outcomes (S451).", kTag, a_victor, a_how, pick);
+					AskVictor(a_victor, VictorCtx(a_victor, again, pick));
+				});
+			};
+			const bool q = PublicSendCustomDecisionToLLM("ded_downed/victor_choice", a_ctx.c_str(), 0,
+				[next](const char*, const char* a_json, int a_success) {
+					std::unordered_map<std::string, float> tp;
+					std::string choice;
+					if (a_success == 1 && a_json) {
+						const auto j = nlohmann::json::parse(a_json, nullptr, false);
+						if (j.is_object() && j.contains("answers") && j["answers"].contains("target")) {
+							const auto& t = j["answers"]["target"];
+							choice = Lower(Trim(t.value("choice", std::string{})));
+							if (t.contains("probabilities") && t["probabilities"].is_object())
+								for (auto& [k, v] : t["probabilities"].items())
+									if (v.is_number()) tp[Lower(Trim(k))] = v.get<float>();
+						}
+					}
+					next(std::move(tp), std::move(choice), a_success == 1 ? "the AI" : "the decision failed - by the shares");
+				});
+			if (!q) next({}, "", "not queued - by the shares");
 			return;
 		}
 		const bool queued = PublicSendCustomDecisionToLLM(g_enc.friendly ? "ded_downed/companion_choice" : "ded_downed/victor_choice", a_ctx.c_str(), 0,
@@ -4346,24 +4772,20 @@ namespace
 	};
 	std::unordered_map<std::uint32_t, int> g_targetTaken;   // S374 AA11: turns given per target this encounter
 
-	Pick Roll(std::uint32_t a_victor, const VictorChoice& a_c)
+	// S374 AA11 (moved out of Roll in S451): the target from the AI's shares; S451: only among the targets left
+	std::uint32_t RollTarget(std::uint32_t a_victor, const VictorChoice& a_c)
 	{
-		auto& st = g_enc.vs[a_victor];
-		Pick p;
-		auto* va = RE::TESForm::LookupByID<RE::Actor>(a_victor);
-		const float guardMult = va && va->IsGuard() ? 0.3f : 1.0f;   // S363 E5: guards, reduced likelihoods
-		// S363 R4 (tests 6-10: every answer was threaten 0.98, sex 0.00 - a 0 can never roll): a floor for every allowed
-		// outcome, and the victor's arousal (the sla_Arousal faction rank OSL / SLA keep, 0-100) raising the scene share
-		const float floorP = std::clamp(Setting("outcome.floor") / 100.0f, 0.0f, 0.5f);
-		float arousalMult = 1.0f;
-		if (Setting("outcome.arousal") >= 0.5f && va) {
-			auto* dh = RE::TESDataHandler::GetSingleton();
-			if (auto* fa = dh ? dh->LookupForm<RE::TESFaction>(0x03FC36, "SexLabAroused.esm") : nullptr)
-				if (const auto rank = va->GetFactionRank(fa, false); rank >= 0) arousalMult = 1.0f + std::min(rank, 100) / 100.0f;
-		}
-		p.target = g_enc.targets.front().second;   // an unknown key falls back to the player
+		const auto& cand = g_enc.vs[a_victor].cand;
+		const auto in = [&](std::uint32_t a_id) { return cand.empty() || cand.contains(a_id); };
+		std::uint32_t target = g_enc.targets.front().second;   // an unknown key falls back to the player
 		for (const auto& [key, id] : g_enc.targets)
-			if (key == a_c.target) p.target = id;
+			if (key == a_c.target) target = id;
+		if (!in(target))   // S451: the pick (or the fallback) is not a target left: the first one left
+			for (const auto& [key, id] : g_enc.targets)
+				if (in(id)) {
+					target = id;
+					break;
+				}
 		if (g_enc.targets.size() > 1 && !a_c.tprobs.empty()) {   // S374 AA11: rolled like the action; D-AA7 the spread rule
 			std::vector<std::pair<std::uint32_t, float>> w;
 			float sum = 0.0f;
@@ -4375,6 +4797,7 @@ namespace
 			std::vector<std::tuple<std::string, std::uint32_t, float>> base;
 			float total = 0.0f, comp = 0.0f;
 			for (const auto& [key, id] : g_enc.targets) {
+				if (!in(id)) continue;   // S451: not a target left
 				const auto it = a_c.tprobs.find(key);
 				const float pr = std::max(it != a_c.tprobs.end() ? it->second : 0.0f, 0.02f);
 				base.emplace_back(key, id, pr);
@@ -4395,11 +4818,42 @@ namespace
 			if (lift) list += std::format("(companions lifted to {:.0f}%) ", share * 100.0f);
 			float r = std::uniform_real_distribution<float>(0.0f, sum)(g_rng);
 			for (const auto& [id, pr] : w) {
-				p.target = id;
+				target = id;
 				if ((r -= pr) <= 0.0f) break;
 			}
-			SKSE::log::info("{} ENCOUNTER target roll {:08X}: [{}] -> {:08X} (AA11).", kTag, a_victor, list, p.target);
+			SKSE::log::info("{} ENCOUNTER target roll {:08X}: [{}] -> {:08X} (AA11).", kTag, a_victor, list, target);
 		}
+		return target;
+	}
+
+	// S451: the target picked first (the outcomes differ per target): the AI's shares, else even shares over the targets left
+	std::uint32_t PickTargetFirst(std::uint32_t a_victor, const std::unordered_map<std::string, float>& a_tp, const std::string& a_choice)
+	{
+		VictorChoice c;
+		c.target = a_choice;
+		c.tprobs = a_tp;
+		if (c.tprobs.empty())
+			for (const auto& [key, id] : g_enc.targets)
+				if (g_enc.vs[a_victor].cand.contains(id)) c.tprobs[key] = 1.0f;
+		return RollTarget(a_victor, c);
+	}
+
+	Pick Roll(std::uint32_t a_victor, const VictorChoice& a_c)
+	{
+		auto& st = g_enc.vs[a_victor];
+		Pick p;
+		auto* va = RE::TESForm::LookupByID<RE::Actor>(a_victor);
+		const float guardMult = va && va->IsGuard() ? 0.3f : 1.0f;   // S363 E5: guards, reduced likelihoods
+		// S363 R4 (tests 6-10: every answer was threaten 0.98, sex 0.00 - a 0 can never roll): a floor for every allowed
+		// outcome, and the victor's arousal (the sla_Arousal faction rank OSL / SLA keep, 0-100) raising the scene share
+		const float floorP = std::clamp(Setting("outcome.floor") / 100.0f, 0.0f, 0.5f);
+		float arousalMult = 1.0f;
+		if (Setting("outcome.arousal") >= 0.5f && va) {
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (auto* fa = dh ? dh->LookupForm<RE::TESFaction>(0x03FC36, "SexLabAroused.esm") : nullptr)
+				if (const auto rank = va->GetFactionRank(fa, false); rank >= 0) arousalMult = 1.0f + std::min(rank, 100) / 100.0f;
+		}
+		p.target = st.forced ? st.forced : RollTarget(a_victor, a_c);   // S451: a target picked first stays
 		++g_targetTaken[p.target];
 		// S381 (a tester: with the weights off every victor threatened; user: "harden the settings ... both in AI driven
 		// pick mode, and mechanical, user set probability mode"): two modes, and in both the levels decide.
@@ -4416,7 +4870,12 @@ namespace
 		} else {
 			std::vector<std::pair<std::string, float>> w;
 			float sum = 0.0f;
+			std::string refused;
 			for (const auto& k : st.offered) {
+				if (!PairOk(k, a_victor, p.target)) {   // S451: who with whom
+					refused += k + " ";
+					continue;
+				}
 				const bool help = k == "help_up";
 				const int lvl = help ? 4 : Level(std::format("out.{}", k).c_str());
 				float x = 0.0f;
@@ -4434,6 +4893,8 @@ namespace
 				w.emplace_back(k, x);
 				sum += x;
 			}
+			if (!refused.empty())
+				SKSE::log::info("{} PAIR {:08X} -> {:08X}: not allowed [{}] (S451).", kTag, a_victor, p.target, refused);
 			if (sum <= 0.0f) {
 				p.action = g_enc.friendly ? "help_up" : "leave";
 				why = "nothing is allowed";
@@ -4480,8 +4941,13 @@ namespace
 			SKSE::log::info("{} ENCOUNTER roll {:08X}: {} lost the struggle with {:08X} -> threaten instead (S1).", kTag, a_victor, p.action, p.target);
 			p.action = "threaten";
 		}
+		if (!PairOk(p.action, a_victor, p.target)) {   // S451: the backstop (a fixed answer, a re-target, a fallback)
+			const std::string was = p.action;
+			p.action = (Level("out.threaten") > 0 && PairOk("threaten", a_victor, p.target)) ? "threaten" : g_enc.friendly ? "help_up" : "leave";
+			SKSE::log::info("{} PAIR {:08X} -> {:08X}: {} not allowed -> {} (S451).", kTag, a_victor, p.target, was, p.action);
+		}
 		// S381: a victor who only walks away may threaten first (the old threat turn; two an encounter at most)
-		if (p.action == "leave" && !g_enc.friendly && !g_testQuiet && g_threatTurns < 2 && Setting("speak.threaten") >= 0.5f &&
+		if (p.action == "leave" && !g_enc.friendly && !g_testQuiet && g_threatTurns < 2 && Setting("speak.threaten") >= 0.5f && PairOk("threaten", a_victor, p.target) &&
 			std::uniform_real_distribution<float>(0.0f, 1.0f)(g_rng) < kOpenChance[Level("out.threaten")]) {
 			p.action = "threaten";
 			++g_threatTurns;
@@ -4489,7 +4955,7 @@ namespace
 				kLevelName[Level("out.threaten")]);
 		}
 		std::string robWhy = "not asked";
-		if (st.robAsked && !st.robbed.contains(p.target) && (a_c.robP >= 0.0f || !g_testQuiet)) {
+		if (st.robAsked && !st.robbed.contains(p.target) && PairOk("rob", a_victor, p.target) && (a_c.robP >= 0.0f || !g_testQuiet)) {   // S451: rob
 			const int rl = Level("out.rob");
 			float pr = 0.0f;
 			if (g_testQuiet) {
@@ -4748,6 +5214,12 @@ namespace
 					}
 				}
 			}
+			if (target)   // S451: who with whom, at the turn itself (a fallback act, a second grab, a sale)
+				std::erase_if(ok, [&](RE::Actor* a) {
+					if (PairOk(t.action, a->GetFormID(), t.target)) return false;
+					SKSE::log::info("{} PAIR turn {}: {} may not {} {} - left out (S451).", kTag, g_enc.turn + 1, Name(a), t.action, Name(target));
+					return true;
+				});
 			g_turnWaiting = false;
 			if (!target || target->IsDead() || g_api->GetPhase(t.target) != DeDDowned::Phase::Downed || ok.empty()) {
 				SKSE::log::info("{} ENCOUNTER turn {} skipped (target or victors gone).", kTag, g_enc.turn + 1);
@@ -4790,6 +5262,7 @@ namespace
 			const bool robbedFirst = !g_enc.beatPrefix.empty();
 			bool opened = false;
 			if (t.action != "threaten" && t.action != "rob" && !g_enc.friendly && !g_testQuiet && Setting("speak.threaten") >= 0.5f &&
+				PairOk("threaten", ok.front()->GetFormID(), t.target) &&   // S451
 				std::uniform_real_distribution<float>(0.0f, 1.0f)(g_rng) < kOpenChance[Level("out.threaten")]) {
 				const std::string op = std::format("{} stands over the beaten {}, threatening and taunting them first.", NameOf(ok.front()), tn);
 				g_enc.beatPrefix = g_enc.beatPrefix.empty() ? op : g_enc.beatPrefix + " " + op;
@@ -4865,6 +5338,8 @@ namespace
 					else if (t.action == "enslave") HistAct(std::format("{} took {} away as a slave", vn, hv));
 				}
 				if (t.action == "enslave") {   // S371: Follower Slavery owns them from here - out of the encounter
+					for (const auto& kv : g_enc.targets)   // S456: kept, in case the buyer refuses (R-SA3)
+						if (kv.second == t.target) g_saleOut[t.target] = kv.first;
 					std::erase_if(g_enc.targets, [&](const auto& kv) { return kv.second == t.target; });
 					if (std::erase(g_enc.held, t.target)) g_api->ScenePacifyEnd(t.target);   // their scene hold ends with ours
 					SKSE::log::info("{} ENCOUNTER: {} taken as a slave - removed from the encounter (S371).", kTag, Name(target));
@@ -4889,8 +5364,8 @@ namespace
 					t.action == "sell"     ? std::format("{} sizes up the beaten {} like goods for the slave market.", vn, tn) :   // S371 draft
 					t.action == "enslave"  ? std::format("{} binds the beaten {} to take them away as a slave.", vn, tn) :         // S371 draft
 											 std::format("{} stands over the beaten {}.", vn, tn);
-				if ((t.action == "tattoo" || t.action == "makeup") && BakaPresent()) {
-					g_enc.beatWaits = true;   // S377 AC4: said once Baka reports what it applied (10 s at most)
+				if ((t.action == "tattoo" || t.action == "makeup") && ModuleUp("slavetats")) {
+					g_enc.beatWaits = true;   // S377 AC4: said once the doer reports what it applied (10 s at most); S457 L7: the SlaveTats host
 				} else if (!Beat(("speak." + t.action).c_str(), "ded_downed_beat", said(line), ok.front(), target, "a victor's turn")) {
 					threatOnly();   // S381
 				}
@@ -5182,14 +5657,17 @@ namespace
 	// ---- S363 O3 (user: a creature gets its chance at the downed party before the fade - the Acheron bridge's Baka lane;
 	// even chances per party member by default, a setting for the player's share): DeDDowned queues the picked victim
 	// in Baka's SNBaka.CreaturePounceQueue (StorageUtil) and sends SNBaka_TryCreatureOnDowned. Baka's own switches,
-	// nearby creature and chance roll decide. With creatures only (E8), the fade runs 20 s after the last creature
-	// scene ends, or 20 s after the down if nothing acts (D-O4).
+	// nearby creature and chance roll decide. With creatures only (E8), the fade runs 30 s after the last creature
+	// scene ends, or 30 s after the fight is over if nothing acts (D-O4; S458: 30 s, counted only while nobody fights).
 	struct CreatureWait
 	{
 		bool  on = false;
 		bool  saw = false;
 		float started = 0.0f, lastSend = 0.0f, lastScene = 0.0f;
 		int   sends = 0;
+		float quiet = 0.0f;         // S458: seconds counted with nobody near still fighting
+		float lastTick = 0.0f;      // S458
+		bool  fightOn = false;      // S458: the last state logged
 	} g_creature;
 
 	void PlayerHoldTick();   // below (S363 O1)
@@ -5330,10 +5808,11 @@ namespace
 			const bool downNow = pc && !pc->IsDead() && pc->AsActorState() && pc->AsActorState()->IsBleedingOut() && !g_rawHold;
 			if (downNow && !wasDown && !OtherDefeatMods().empty() && Now() - warnedAt > 600.0f) {
 				warnedAt = Now();
-				const auto text = std::format("DeD Defeat is standing aside.\n\n{} is also installed. Two defeat mods catch the same blows and break each "
+				auto text = std::format("DeD Defeat is standing aside.\n\n{} is also installed. Two defeat mods catch the same blows and break each "
 					"other's scenes, so DeD Defeat catches none while it is.\n\nTo use DeD Defeat, disable {}. If it is already switched off in its own menu, "
 					"you can override this safety lock in DeD Defeat's settings (Downed instead of killed, \"Override: ignore\"). Never override it "
 					"while the other mod is active.", OtherDefeatMods(), OtherDefeatMods());   // draft (register 124; S448b register 137)
+				if (g_saSampleOn) text = "DeD Defeat is standing aside.\n\n" + StandAsideHow();   // S456 A3.3 draft (register 142)
 				RE::DebugMessageBox(text.c_str());
 				SKSE::log::warn("{} STAND-ASIDE: you went down by another defeat mod ({}) - the warning shown (S397).", kTag, OtherDefeatMods());
 			}
@@ -5373,7 +5852,10 @@ namespace
 			if (!names.empty()) {
 				SKSE::log::warn("{} NOTICE: other defeat mods are active ({}). They catch the same killing blows as DeD Downed; "
 								"run one defeat system at a time (S386).", kTag, names);
-				if (!told) {   // draft (register 116)
+				if (g_saSampleOn && g_moduleOn) {   // S456 A3.3: once per game load (draft, register 142)
+					PapyrusNotify("DeD Defeat is off while Slave Auction: Defeat is on. See the DeD Defeat page.");
+					SKSE::log::info("{} STAND-ASIDE notice shown: Slave Auction: Defeat is on (S456).", kTag);
+				} else if (!told) {   // draft (register 116)
 					told = true;
 					PapyrusNotify(std::format("DeD Defeat: {} is also installed, so DeD Defeat is locked off. Override only if {} is switched off.", names, names).c_str());   // S448b draft (register 137)
 				}
@@ -5381,10 +5863,33 @@ namespace
 		}
 	}
 
+	// S458 (user: "the timer should only be counting if all combatants have stopped fighting (you and all your companions are
+	// down, and any 3rd party NPCs are fled or down)"): someone near (6000 units) still fights someone near who is up
+	bool FightGoesOn(RE::PlayerCharacter* a_pc)
+	{
+		bool on = false;
+		if (auto* pl = RE::ProcessLists::GetSingleton()) {
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				if (!a || a == a_pc || a->IsDead() || !a->IsInCombat()) return RE::BSContainer::ForEachResult::kContinue;
+				if (g_api->GetPhase(a->GetFormID()) != DeDDowned::Phase::None || a->GetDistance(a_pc) > 6000.0f) return RE::BSContainer::ForEachResult::kContinue;
+				const auto ct = a->GetActorRuntimeData().currentCombatTarget.get();
+				if (!ct || ct->IsDead() || ct.get() == a_pc || ct->GetDistance(a_pc) > 6000.0f) return RE::BSContainer::ForEachResult::kContinue;   // fled = far
+				if (g_api->GetPhase(ct->GetFormID()) != DeDDowned::Phase::None || g_api->IsPacified(ct->GetFormID())) return RE::BSContainer::ForEachResult::kContinue;
+				on = true;
+				return RE::BSContainer::ForEachResult::kStop;
+			});
+		}
+		return on;
+	}
+
 	void StartCreatureWait()
 	{
-		g_creature = { true, false, Now(), Now() - 100.0f, 0.0f, 0 };
-		SKSE::log::info("{} CREATURE-WAIT: creatures only - their chance, then the fade 20 s after the last scene (E8).", kTag);
+		g_creature = CreatureWait{};
+		g_creature.on = true;
+		g_creature.started = Now();
+		g_creature.lastSend = Now() - 100.0f;
+		g_creature.lastTick = Now();
+		SKSE::log::info("{} CREATURE-WAIT: creatures only - a chance every 5 s until a scene starts; the fade 30 s after the fight is over or the last scene ends (E8, S458).", kTag);
 	}
 
 	void CreatureTick()
@@ -5401,19 +5906,34 @@ namespace
 			for (const auto id : g_posed)
 				if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && IsCompanion(a) && InScene(a)) scene = true;
 		}
+		const float now = Now();
+		const float dt = std::clamp(now - g_creature.lastTick, 0.0f, 5.0f);
+		g_creature.lastTick = now;
 		if (scene) {
 			g_creature.saw = true;
-			g_creature.lastScene = Now();
+			g_creature.lastScene = now;
+			g_creature.quiet = 0.0f;   // S458: a scene restarts the clock
 			return;
 		}
-		if (!g_creature.saw && g_creature.sends < 3 && Now() - g_creature.started >= 4.0f && Now() - g_creature.lastSend >= 10.0f) {
-			CreatureChance(g_creature.sends == 0 ? "E8: creatures only" : "E8: again");
-			g_creature.lastSend = Now();
+		// S458: the clock counts only while nobody near is still fighting someone who is up
+		const bool fight = FightGoesOn(pc);
+		if (fight != g_creature.fightOn) {
+			g_creature.fightOn = fight;
+			SKSE::log::info("{} CREATURE-WAIT: {} (S458).", kTag, fight ? "the fight goes on near you - the 30 s clock waits" : "nobody near is fighting - the 30 s clock runs");
+		}
+		if (!fight) g_creature.quiet += dt;
+		// S458: a strong push - a creature chance every 5 s until a scene starts (was three, 10 s apart)
+		if (!g_creature.saw && now - g_creature.started >= 4.0f && now - g_creature.lastSend >= 5.0f) {
+			CreatureChance(g_creature.sends == 0 ? "E8: creatures only" : "E8: again (S458)");
+			g_creature.lastSend = now;
 			++g_creature.sends;
 		}
-		if (Now() - std::max(g_creature.started, g_creature.lastScene) >= 20.0f) {
+		const bool cap = now - g_creature.started >= 180.0f && now - g_creature.lastScene >= 30.0f;   // S458 safety: a fight that never ends
+		if (g_creature.quiet >= 30.0f || cap) {
 			g_creature.on = false;
-			SKSE::log::info("{} AFTER (creatures only){}: the fade (E8 / D-O4).", kTag, g_creature.saw ? " after their scenes" : " - nothing acted");
+			SKSE::log::info("{} AFTER (creatures only){}: the fade ({}; {} chance(s) offered; E8 / D-O4, S458).", kTag,
+				g_creature.saw ? " after their scenes" : " - nothing acted", cap && g_creature.quiet < 30.0f ? "the 180 s cap" : "30 s with nobody fighting",
+				g_creature.sends);
 			StartAfter(g_creature.saw, {});
 		}
 	}
@@ -5429,6 +5949,7 @@ namespace
 				if (!a || a == a_player || a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
 				if (a->IsChild()) return RE::BSContainer::ForEachResult::kContinue;   // S432: never a victor, never a target
 				if (DomHandsOff(a)) return RE::BSContainer::ForEachResult::kContinue;   // S436 B3: DOM's people take no part
+				if (SAHandsOff(a)) return RE::BSContainer::ForEachResult::kContinue;    // S456 A3.1 / A3.2: nor the auction's
 				const float d = a->GetDistance(a_player);
 				if (IsCompanion(a)) {
 					if (d <= radius) companions.push_back(a);
@@ -8574,15 +9095,16 @@ namespace
 		SKSE::log::info("{} SPOILS loot: {} hands you {} from {} (27.6).", kTag, Name(a_by), what.empty() ? "nothing" : what, Name(a_from));
 	}
 
-	void SpoilsAnswer(std::uint32_t a_c, std::string a_target, std::string a_top, std::unordered_map<std::string, float> a_probs)
+	void SpoilsAnswer(std::uint32_t a_c, std::string a_target, std::string a_top, std::unordered_map<std::string, float> a_probs,
+		std::vector<std::pair<std::string, std::uint32_t>> a_targets)   // S451: the targets of THIS companion's ask
 	{
 		g_sp.pending.erase(a_c);
 		if (PublicClearActorBusy) PublicClearActorBusy(a_c);
 		auto* c = RE::TESForm::LookupByID<RE::Actor>(a_c);
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		if (!c || c->IsDead() || !pc) return;
-		std::uint32_t tid = g_sp.targets.empty() ? 0 : g_sp.targets.front().second;
-		for (const auto& [k, id] : g_sp.targets)
+		std::uint32_t tid = a_targets.empty() ? 0 : a_targets.front().second;
+		for (const auto& [k, id] : a_targets)
 			if (k == Lower(Trim(a_target))) tid = id;
 		auto* e = tid ? RE::TESForm::LookupByID<RE::Actor>(tid) : nullptr;
 		if (!e || e->IsDead() || g_api->GetPhase(tid) != DeDDowned::Phase::Downed) {
@@ -8599,6 +9121,10 @@ namespace
 			if (!std::strcmp(k, "rob") && !g_testQuiet) continue;   // S383: never robbery on an NPC
 			if (Level(key.c_str()) <= 0 && std::strcmp(k, "leave")) continue;
 			if (!NeedMet(NeedOf(key.c_str()))) continue;
+			if (!PairOk(k, a_c, tid)) {   // S451: who with whom (the backstop; the ask offered only what is allowed)
+				list += std::format("{} not allowed ", k);
+				continue;
+			}
 			const auto it = a_probs.find(k);
 			const int lvl = Level(key.c_str());
 			float pr = it != a_probs.end() ? it->second : 0.0f;
@@ -8613,7 +9139,7 @@ namespace
 			sum += pr;
 			list += std::format("{} {:.2f} ", k, pr);
 		}
-		std::string act = a_top.empty() ? "leave" : Lower(Trim(a_top));
+		std::string act = a_top.empty() || sum <= 0.0f ? "leave" : Lower(Trim(a_top));   // S451: nothing allowed -> leave
 		if (sum > 0.0f) {
 			float r = std::uniform_real_distribution<float>(0.0f, sum)(g_rng);
 			for (const auto& [k, pr] : w) {
@@ -8638,6 +9164,139 @@ namespace
 		else if (act != "leave") {   // Baka runs it: the companion joins first (the list a victor's outcome uses), then the outcome
 			SendModEvent("DeD_DownedVictorJoin", c, "");
 			SendModEvent("DeD_CompanionSpoils", e, act);
+		}
+	}
+
+	// S451: an enemy from the AI's shares (else its pick, else by lot)
+	std::uint32_t PickFrom(const std::vector<std::pair<std::string, std::uint32_t>>& a_t, const std::string& a_choice,
+		const std::unordered_map<std::string, float>& a_p)
+	{
+		if (a_t.empty()) return 0;
+		float sum = 0.0f;
+		for (const auto& [k, id] : a_t)
+			if (const auto it = a_p.find(k); it != a_p.end()) sum += std::max(it->second, 0.0f);
+		if (sum > 0.0f) {
+			float r = std::uniform_real_distribution<float>(0.0f, sum)(g_rng);
+			std::uint32_t last = 0;
+			for (const auto& [k, id] : a_t) {
+				const auto it = a_p.find(k);
+				const float x = it != a_p.end() ? std::max(it->second, 0.0f) : 0.0f;
+				if (x <= 0.0f) continue;
+				last = id;
+				if ((r -= x) <= 0.0f) return id;
+			}
+			if (last) return last;
+		}
+		for (const auto& [k, id] : a_t)
+			if (k == a_choice) return id;
+		return a_t[std::uniform_int_distribution<std::size_t>(0, a_t.size() - 1)(g_rng)].second;
+	}
+
+	// S451 (user: "unavailable options don't reach it at all"): one companion's spoils ask. Per enemy only the outcomes who
+	// with whom allows; an enemy with nothing but leaving is not offered. When the outcomes differ between the enemies
+	// left, the AI picks the enemy first (targetonly: the same decision without the outcome question), then is asked
+	// about that enemy alone (a_forced).
+	void AskSpoils(RE::Actor* a_c, const std::vector<RE::Actor*>& a_enemies, RE::PlayerCharacter* a_pc, std::uint32_t a_forced)
+	{
+		if (!a_c || !a_pc) return;
+		const auto cid = a_c->GetFormID();
+		std::vector<std::pair<std::string, std::uint32_t>> tlist;
+		nlohmann::json targets = nlohmann::json::array();
+		std::unordered_map<std::uint32_t, std::vector<std::string>> by;
+		std::string refused;
+		for (auto* e : a_enemies) {
+			if (!e || e->IsDead() || (a_forced && e->GetFormID() != a_forced)) continue;
+			std::vector<std::string> mine;
+			bool any = false;
+			for (const char* k : kSpoils) {
+				const auto key = std::format("spoils.{}", k);
+				const bool on = (Level(key.c_str()) > 0 || !std::strcmp(k, "leave")) && NeedMet(NeedOf(key.c_str())) &&
+				                (std::strcmp(k, "rob") != 0 || g_testQuiet);   // S383: never robbery on an NPC
+				if (!on) continue;
+				if (!PairOk(k, cid, e->GetFormID())) {
+					refused += std::format("{}:{} ", NameOf(e), k);
+					continue;
+				}
+				mine.emplace_back(k);
+				if (std::strcmp(k, "leave")) any = true;
+			}
+			if (!any) continue;
+			const auto key = std::format("e{}", tlist.size());
+			tlist.emplace_back(key, e->GetFormID());
+			by[e->GetFormID()] = std::move(mine);
+			const char* n = e->GetDisplayFullName();
+			targets.push_back({ { "key", key }, { "id", e->GetFormID() }, { "name", (n && *n) ? n : "?" } });
+		}
+		if (!refused.empty())
+			SKSE::log::info("{} PAIR spoils {}: not allowed [{}] -> {} enem{} left (S451).", kTag, Name(a_c), refused, tlist.size(), tlist.size() == 1 ? "y" : "ies");
+		if (tlist.empty()) {
+			SKSE::log::info("{} SPOILS {}: who with whom allows nothing on any beaten enemy here - nothing (S451).", kTag, Name(a_c));
+			return;
+		}
+		bool mixed = false;
+		for (const auto& [k, id] : tlist)
+			if (by[id] != by[tlist.front().second]) mixed = true;
+		nlohmann::json offer = nlohmann::json::object();
+		for (const char* k : kSpoils) offer[k] = false;
+		if (!mixed)
+			for (const auto& k : by[tlist.front().second]) offer[k] = true;
+		if (mixed) SKSE::log::info("{} PAIR spoils {}: the outcomes differ between the enemies - the enemy is asked first (S451).", kTag, Name(a_c));
+		std::string loc;
+		if (auto* l = a_pc->GetCurrentLocation(); l && l->GetName()) loc = l->GetName();
+		const auto ctx = utf8safe::Dump(nlohmann::json{ { "companionId", cid }, { "targets", targets }, { "location", loc }, { "offer", offer },
+			{ "targetonly", mixed } });
+		if (g_testQuiet) {   // S375: the test answers
+			SpoilsAnswer(cid, "e0", g_testSpoils.empty() ? "leave" : g_testSpoils, { { g_testSpoils.empty() ? "leave" : g_testSpoils, 1.0f } }, tlist);
+			return;
+		}
+		if (!PublicSendCustomDecisionToLLM) return;
+		if (PublicSetActorBusy) PublicSetActorBusy(cid, "DeD: deciding about a beaten enemy");
+		g_sp.pending[cid] = Now();
+		std::vector<std::uint32_t> eids;
+		for (auto* e : a_enemies)
+			if (e) eids.push_back(e->GetFormID());
+		const bool queued = PublicSendCustomDecisionToLLM("ded_downed/companion_spoils", ctx.c_str(), 0,
+			[cid, tlist, mixed, eids](const char*, const char* a_json, int a_success) {
+				std::string target, top;
+				std::unordered_map<std::string, float> probs, tprobs;
+				if (a_success == 1 && a_json) {
+					const auto j = nlohmann::json::parse(a_json, nullptr, false);
+					if (j.is_object() && j.contains("answers")) {
+						const auto& an = j["answers"];
+						if (an.contains("target")) {
+							target = an["target"].value("choice", std::string{});
+							if (an["target"].contains("probabilities") && an["target"]["probabilities"].is_object())
+								for (auto& [k, v] : an["target"]["probabilities"].items())
+									if (v.is_number()) tprobs[Lower(Trim(k))] = v.get<float>();
+						}
+						if (an.contains("action")) {
+							top = an["action"].value("choice", std::string{});
+							if (an["action"].contains("probabilities") && an["action"]["probabilities"].is_object())
+								for (auto& [k, v] : an["action"]["probabilities"].items())
+									if (v.is_number()) probs[Lower(Trim(k))] = v.get<float>();
+						}
+					}
+				}
+				if (mixed) {   // S451: the enemy first, then its own outcomes
+					SKSE::GetTaskInterface()->AddTask([cid, tlist, target, tprobs, eids]() {
+						g_sp.pending.erase(cid);
+						if (PublicClearActorBusy) PublicClearActorBusy(cid);
+						const auto pick = PickFrom(tlist, Lower(Trim(target)), tprobs);
+						auto* c = RE::TESForm::LookupByID<RE::Actor>(cid);
+						auto* pc = RE::PlayerCharacter::GetSingleton();
+						std::vector<RE::Actor*> es;
+						for (const auto id : eids)
+							if (auto* e = RE::TESForm::LookupByID<RE::Actor>(id)) es.push_back(e);
+						SKSE::log::info("{} PAIR spoils {:08X}: enemy first -> {:08X}; now its own outcomes (S451).", kTag, cid, pick);
+						if (c && pc && !c->IsDead() && pick) AskSpoils(c, es, pc, pick);
+					});
+					return;
+				}
+				SKSE::GetTaskInterface()->AddTask([cid, target, top, probs, tlist]() { SpoilsAnswer(cid, target, top, probs, tlist); });
+			});
+		if (!queued) {
+			g_sp.pending.erase(cid);
+			if (PublicClearActorBusy) PublicClearActorBusy(cid);
 		}
 	}
 
@@ -8695,53 +9354,7 @@ namespace
 			SKSE::log::info("{} SPOILS roll {}: chance {} roll {} -> {} ({} beaten enem{} near) (27.6).", kTag, Name(c), chance, roll,
 				roll < chance ? "decides" : "no", enemies.size(), enemies.size() == 1 ? "y" : "ies");
 			if (roll >= chance) continue;
-			g_sp.targets.clear();
-			nlohmann::json targets = nlohmann::json::array();
-			for (auto* e : enemies) {
-				const auto key = std::format("e{}", g_sp.targets.size());
-				g_sp.targets.emplace_back(key, e->GetFormID());
-				const char* n = e->GetDisplayFullName();
-				targets.push_back({ { "key", key }, { "id", e->GetFormID() }, { "name", (n && *n) ? n : "?" } });
-			}
-			nlohmann::json offer = nlohmann::json::object();
-			for (const char* k : kSpoils) {
-				const auto key = std::format("spoils.{}", k);
-				offer[k] = (Level(key.c_str()) > 0 || !std::strcmp(k, "leave")) && NeedMet(NeedOf(key.c_str())) &&
-						   (std::strcmp(k, "rob") != 0 || g_testQuiet);   // S383: never robbery on an NPC
-			}
-			std::string loc;
-			if (auto* l = pc->GetCurrentLocation(); l && l->GetName()) loc = l->GetName();
-			const auto ctx = utf8safe::Dump(nlohmann::json{ { "companionId", c->GetFormID() }, { "targets", targets }, { "location", loc }, { "offer", offer } });
-			const auto cid = c->GetFormID();
-			if (g_testQuiet) {   // S375: the test answers
-				SpoilsAnswer(cid, "e0", g_testSpoils.empty() ? "leave" : g_testSpoils, { { g_testSpoils.empty() ? "leave" : g_testSpoils, 1.0f } });
-				continue;
-			}
-			if (PublicSetActorBusy) PublicSetActorBusy(cid, "DeD: deciding about a beaten enemy");
-			g_sp.pending[cid] = Now();
-			const bool queued = PublicSendCustomDecisionToLLM("ded_downed/companion_spoils", ctx.c_str(), 0,
-				[cid](const char*, const char* a_json, int a_success) {
-					std::string target, top;
-					std::unordered_map<std::string, float> probs;
-					if (a_success == 1 && a_json) {
-						const auto j = nlohmann::json::parse(a_json, nullptr, false);
-						if (j.is_object() && j.contains("answers")) {
-							const auto& an = j["answers"];
-							if (an.contains("target")) target = an["target"].value("choice", std::string{});
-							if (an.contains("action")) {
-								top = an["action"].value("choice", std::string{});
-								if (an["action"].contains("probabilities") && an["action"]["probabilities"].is_object())
-									for (auto& [k, v] : an["action"]["probabilities"].items())
-										if (v.is_number()) probs[Lower(Trim(k))] = v.get<float>();
-							}
-						}
-					}
-					SKSE::GetTaskInterface()->AddTask([cid, target, top, probs]() { SpoilsAnswer(cid, target, top, probs); });
-				});
-			if (!queued) {
-				g_sp.pending.erase(cid);
-				if (PublicClearActorBusy) PublicClearActorBusy(cid);
-			}
+			AskSpoils(c, enemies, pc, 0);   // S451: per enemy, only what who with whom allows
 		}
 	}
 
@@ -10152,21 +10765,10 @@ namespace
 
 	// S363 F4: a downed person stops taking damage that was already rolling (poison, fire, frost, shock over time): the
 	// active detrimental effects on Health are dispelled (Acheron's RemoveDamagingSpells pattern). Returns the count.
+	// S463: the same harm as everywhere else (IsHarm: magic, enchantments and foods too, not only plain detrimental effects).
 	int DispelHealthDamage(RE::Actor* a_actor)
 	{
-		auto* mt = a_actor->AsMagicTarget();
-		if (!mt) return 0;
-		int n = 0;
-		mt->VisitActiveEffects([&](RE::ActiveEffect* a_e) {
-			const auto* b = a_e ? a_e->GetBaseObject() : nullptr;
-			if (b && b->IsDetrimental() && b->data.primaryAV == RE::ActorValue::kHealth &&
-				!b->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kRecover)) {
-				a_e->Dispel(true);
-				++n;
-			}
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
-		return n;
+		return DispelHarm(a_actor);
 	}
 
 	// S363 F8: a heal is under way on the actor (potion, spell, any restore-health effect still running)
@@ -10399,6 +11001,21 @@ namespace
 				const std::string act = Lower(raw.substr(0, p1));
 				const bool ok = p1 != std::string::npos && raw.substr(p1 + 1, p2 == std::string::npos ? std::string::npos : p2 - p1 - 1) == "1";
 				const std::string detail = p2 == std::string::npos ? std::string() : raw.substr(p2 + 1);
+				if ((act == "sell" || act == "enslave") && !ok) {   // S456 R-SA3: no buyer - the sale is off, the encounter goes on
+					SKSE::log::info("{} SALE off: {} of {} - no buyer ({}) (S456).", kTag, act, Name(actor), detail.empty() ? std::string("refused") : detail);
+					if (const auto it = g_saleOut.find(actor->GetFormID()); it != g_saleOut.end()) {
+						if (g_enc.stage != Encounter::Stage::Idle && !actor->IsDead() &&
+							std::none_of(g_enc.targets.begin(), g_enc.targets.end(), [&](const auto& kv) { return kv.second == it->first; })) {
+							g_enc.targets.emplace_back(it->second, it->first);
+							SKSE::log::info("{} ENCOUNTER: {} stays in the encounter (the sale was refused) (S456).", kTag, Name(actor));
+						}
+						g_saleOut.erase(it);
+					}
+					HistAct(std::format("{} found no buyer for {}", g_enc.running && g_enc.turn < g_enc.turns.size() && !g_enc.turns[g_enc.turn].victors.empty() ?
+						NameOf(RE::TESForm::LookupByID<RE::Actor>(g_enc.turns[g_enc.turn].victors.front())) : std::string("The victor"), HistWho(actor)));   // draft (register 142)
+				} else if (act == "sell" || act == "enslave") {
+					g_saleOut.erase(actor->GetFormID());
+				}
 				const bool tieTurn = g_enc.running && g_enc.turn < g_enc.turns.size() && g_enc.turns[g_enc.turn].action == "tie" && g_enc.turns[g_enc.turn].target == actor->GetFormID();
 				if (act == "tie" && ok && actor->IsPlayerRef() && !tieTurn) {   // S432: the report came after the turn's time was up
 					SKSE::log::info("{} TIE: the report came late (the turn is over) (S432).", kTag);
@@ -10451,6 +11068,7 @@ namespace
 				return RE::BSEventNotifyControl::kContinue;
 			}
 			if (name == "ded_pacifyended") {   // S352 (spec 7.1): Recovering -> None by its timer
+				DownEnded(actor, "pacify ended");   // S463
 				const auto id = actor->GetFormID();
 				const bool wasEnemy = PartyEnemy(id);   // S386: before the set forgets them
 				g_hostileAtDown.erase(id);
@@ -10574,6 +11192,7 @@ namespace
 						actor->IsPlayerRef() ? ", controls off" : "");
 				}
 			} else if (name == "ded_recovering") {
+				DownEnded(actor, "recovering");   // S463: the harm that landed during the down ends with it
 				// S346 (D-A62 / D-A63, spec 19.1): no Recovering for the player or companions (companions stay pacified
 				// only inside an encounter window). Until the "after" transition exists (4c) the player simply stands.
 				const bool player = actor->IsPlayerRef();
@@ -10625,6 +11244,7 @@ namespace
 					}
 				}
 			} else if (name == "ded_recovered" || name == "ded_timeskipcleared") {
+				DownEnded(actor, name == "ded_recovered" ? "recovered" : "time skip");   // S463
 				if (name == "ded_recovered" && g_encounter.load() && IsCompanion(actor) && !actor->IsDead() &&
 					RoleOf(actor->GetFormID()) == "party" && !g_ownRecover && g_redowns < 6) {   // S374 AA1
 					++g_redowns;
@@ -10780,7 +11400,7 @@ namespace
 		using nlohmann::json;
 		json groups = json::array();
 		for (const auto& d : kSettings) {
-			if (d.need >= 6 && d.need <= 8 && !NeedMet(d.need)) continue;   // S448: that defeat mod is not installed
+			if (d.need >= 4 && !NeedMet(d.need)) continue;   // S448: that defeat mod is not installed; S456: nor a sale's destination
 			if (groups.empty() || groups.back()["group"] != d.group) {
 				groups.push_back({ { "group", d.group }, { "settings", json::array() } });
 				if (!std::strcmp(d.group, kSpokenGroup)) {   // S363 V3: folded by default
@@ -10790,7 +11410,13 @@ namespace
 			}
 			const float v = Setting(d.key);
 			json row{ { "key", d.key }, { "label", d.label }, { "desc", d.desc } };
-			if (d.toggle) {
+			if (d.choices) {   // S451
+				row["type"] = "choice";
+				row["value"] = std::to_string(static_cast<int>(v + 0.5f));
+				json opts = json::array();
+				for (int i = 0; d.choices[i]; ++i) opts.push_back({ { "value", std::to_string(i) }, { "label", d.choices[i] } });
+				row["options"] = opts;
+			} else if (d.toggle) {
 				row["type"] = "toggle";
 				row["value"] = v >= 0.5f;
 			} else {
@@ -10911,6 +11537,8 @@ namespace
 			out["notice"] = { { "title", "DeD Defeat is off" }, { "text", "Acheron is switched on. Turn off Acheron's Enabled option in its MCM, then save and reload; or remove Acheron after the Prepare to Remove Acheron button in the DeD MCM." } };
 		else if (!Active())
 			out["notice"] = { { "title", "DeD Defeat is off" }, { "text", "DeD Defeat could not start (see DeDDowned.log)." } };
+		else if (!OtherDefeatMods().empty())   // S456 A3.3 (drafts, register 142)
+			out["notice"] = { { "title", "DeD Defeat is standing aside" }, { "text", StandAsideHow() } };
 		else if (items.empty())
 			out["notice"] = { { "title", "Nobody is down" }, { "text", "People you or others beat are listed here while they are down or too hurt to fight." } };
 		return utf8safe::Dump(out);
@@ -11049,6 +11677,23 @@ namespace
 		SKSE::log::info("{} WOUNDED-IDLE list: {} idle(s).", kTag, n);
 	}
 
+	// S453 (PR #4, unitek1): a VR vtable slot must hold committed, executable code before it is hooked
+	bool ValidVRHookTarget(REL::VariantID a_vtable, std::size_t a_slot)
+	{
+		REL::Relocation<std::uintptr_t> table{ a_vtable };
+		const auto slot = table.address() + sizeof(std::uintptr_t) * a_slot;
+		MEMORY_BASIC_INFORMATION info{};
+		if (!::VirtualQuery(reinterpret_cast<const void*>(slot), &info, sizeof(info)) ||
+			info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+			slot + sizeof(std::uintptr_t) > reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize) return false;
+		const auto target = *reinterpret_cast<const std::uintptr_t*>(slot);
+		if (!::VirtualQuery(reinterpret_cast<const void*>(target), &info, sizeof(info)) ||
+			info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+		const auto protection = info.Protect & 0xFF;
+		return protection == PAGE_EXECUTE || protection == PAGE_EXECUTE_READ ||
+		       protection == PAGE_EXECUTE_READWRITE || protection == PAGE_EXECUTE_WRITECOPY;
+	}
+
 	void Arm()
 	{
 		auto* data = RE::TESDataHandler::GetSingleton();
@@ -11066,10 +11711,36 @@ namespace
 		if (acheron)
 			SKSE::log::warn("{} Acheron is installed: DeD Downed stays off while Acheron's own Enabled toggle is on (D-A58; "
 			                "DeD_MCM reports the toggle each reload).", kTag);
-		if (REL::Module::IsVR()) {
-			g_api->SetModuleArmed(false);
-			SKSE::log::warn("{} VR: hooks unavailable (indexes unverified), lethal-blow conversion off.", kTag);
-			return;
+		// S453 (PR #4, unitek1, tested on VR 1.4.15): VR's Actor virtuals sit 2 slots later (CommonLibSSE-NG's
+		// RelocateVirtual pairs agree); TESNPC::Activate is the same slot. Any other VR runtime, or a slot that is not
+		// executable code, leaves the module disarmed as before.
+		const bool vr = REL::Module::IsVR();
+		const std::size_t healthDamageSlot = vr ? 0x106 : 0x104;
+		const std::size_t combatUpdateSlot = vr ? 0xE6 : 0xE4;
+		const std::size_t playerUpdateSlot = vr ? 0xAF : 0xAD;
+		const std::size_t clampDamageSlot = vr ? 0x129 : 0x127;
+		const std::size_t drinkPotionSlot = vr ? 0x111 : 0x10F;
+		if (vr) {
+			const auto version = REL::Module::get().version();
+			if (version != REL::Version{ 1, 4, 15, 0 }) {
+				g_api->SetModuleArmed(false);
+				SKSE::log::warn("{} VR hooks disabled: unsupported runtime {} (S453).", kTag, version.string());
+				return;
+			}
+			if (!ValidVRHookTarget(RE::VTABLE_Character[0], healthDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], healthDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], combatUpdateSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], clampDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], clampDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], drinkPotionSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], drinkPotionSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], playerUpdateSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_TESNPC[0], 0x37)) {
+				g_api->SetModuleArmed(false);
+				SKSE::log::warn("{} VR hooks disabled: target validation failed; no vtable hooks installed (S453).", kTag);
+				return;
+			}
+			SKSE::log::info("{} VR 1.4.15: VR vtable slots checked, arming (S453; detection / spell-hit call sites stay off).", kTag);
 		}
 		g_slFaction = RE::TESForm::LookupByEditorID<RE::TESFaction>("SexLabAnimatingFaction");
 		g_brawlQuest = RE::TESForm::LookupByEditorID<RE::TESQuest>("DGIntimidateQuest");   // S374 27.5
@@ -11080,10 +11751,10 @@ namespace
 		SKSE::log::info("{} scene factions: SexLab={} OStim={}; follower faction={}.", kTag, g_slFaction != nullptr,
 			g_osFaction != nullptr, g_followerFaction != nullptr);
 
-		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], 0x104);
-		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], 0x104);
-		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], 0xE4);
-		if (!REL::Module::IsVR()) {   // S374 AA5
+		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], healthDamageSlot);
+		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], healthDamageSlot);
+		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], combatUpdateSlot);
+		if (!vr) {   // S374 AA5
 			REL::Relocation<std::uintptr_t> tpsVtbl{ RE::VTABLE_ThirdPersonState[0] };
 			g_tpsUpdate = reinterpret_cast<CamUpdateFn>(*reinterpret_cast<std::uintptr_t*>(tpsVtbl.address() + 8 * 0x3));
 			Hook<BleedoutCamUpdate>("AA5 BleedoutCameraState::Update", RE::VTABLE_BleedoutCameraState[0], 0x3);
@@ -11092,11 +11763,11 @@ namespace
 			idm->AddEventSink<RE::InputEvent*>(&g_inputSink);
 			SKSE::log::info("{} INPUT sink registered: the crawl and the camera read the keys, sticks and mouse while you are down (AA5).", kTag);
 		}
-		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], 0x127);
-		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], 0x127);
-		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], 0x10F);
-		Hook<DrinkPlayer>("S363 G2 PlayerCharacter::DrinkPotion", RE::VTABLE_PlayerCharacter[0], 0x10F);
-		Hook<PlayerUpdate>("H4 PlayerCharacter::Update", RE::VTABLE_PlayerCharacter[0], 0xAD);
+		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], clampDamageSlot);
+		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], clampDamageSlot);
+		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], drinkPotionSlot);
+		Hook<DrinkPlayer>("S363 G2 PlayerCharacter::DrinkPotion", RE::VTABLE_PlayerCharacter[0], drinkPotionSlot);
+		Hook<PlayerUpdate>("H4 PlayerCharacter::Update", RE::VTABLE_PlayerCharacter[0], playerUpdateSlot);
 		Hook<ActivateNPC>("H5 TESNPC::Activate", RE::VTABLE_TESNPC[0], 0x37);
 		SKSE::AllocTrampoline(64);   // S363 L2: Acheron's call sites (DoDetect, DoesMagicHitApply)
 		CallHook<DetectHook>("L2 DoDetect", REL::RelocationID(41659, 42742), 0x526, 0x67B);

@@ -1,8 +1,12 @@
 // Downed -- see Downed.h. DeD Downed A3b leg 1 (S338).
 #include "PCH.h"
+#include "Skeleton.h"   // S458
 #include "Downed.h"
+#include "Registry.h"   // S457 L7
 
 #include "EventPump.h"
+#include "DeDPairing.h"   // S451
+#include <atomic>
 
 #include <algorithm>
 #include <string_view>
@@ -591,6 +595,61 @@ namespace DeD
 		for (const auto id : cleared) Send("DeD_TimeSkipCleared", id, a_why);
 	}
 
+	// S451 (user: "every encounter lane getting a gender setting option ... applied across all defeat types"): who with
+	// whom for Baka's downed actions on a beaten enemy (NPC on NPC). DeDDowned.dll asks for this API at load; without it,
+	// or with DeD Defeat switched off, everything passes. The sex: SexLab's override (its gender faction) when the actor
+	// has one, else the base sex; creatures pass (the creature settings decide them). The player as the doer passes.
+	std::atomic_bool g_downedAsked{ false };   // DeDDowned_RequestApi was called
+
+	namespace
+	{
+		int SexOf(RE::Actor* a_actor)
+		{
+			if (!a_actor) return -1;
+			if (!a_actor->IsPlayerRef() && !DeD::IsPerson(a_actor)) return -1;   // S458 the skeleton rule
+			static RE::TESFaction* slGender = nullptr;
+			static std::atomic_bool looked{ false };
+			if (!looked.exchange(true))
+				if (auto* dh = RE::TESDataHandler::GetSingleton()) slGender = dh->LookupForm<RE::TESFaction>(0x043A43, "SexLab.esm");
+			if (slGender && a_actor->IsInFaction(slGender)) {
+				const auto r = a_actor->GetFactionRank(slGender, a_actor->IsPlayerRef());
+				if (r == 0 || r == 1) return r;
+			}
+			auto* base = a_actor->GetActorBase();
+			return base && base->GetSex() == RE::SEX::kFemale ? 1 : 0;
+		}
+	}
+
+	bool Downed::PairAllowed(const std::string& a_lane, RE::Actor* a_doer, RE::Actor* a_receiver) const
+	{
+		if (!g_downedAsked.load() || GetSetting("module.on", 1.0f) < 0.5f) return true;
+		if (!DeDPairing::IsLane(a_lane.c_str()) || !a_doer || !a_receiver || a_doer->IsPlayerRef()) return true;
+		const int ds = SexOf(a_doer), rs = SexOf(a_receiver);
+		if (ds < 0 || rs < 0) return true;
+		const int idx = DeDPairing::Effective(GetSetting("pair.all", 0.0f), GetSetting("pair." + a_lane, DeDPairing::LaneDefault(a_lane.c_str())));
+		const bool ok = DeDPairing::Allowed(idx, ds, rs);
+		if (!ok)
+			SKSE::log::info("[DeDService][DOWNED] PAIR {} {:08X} -> {:08X}: not allowed ({}) (S451).", a_lane, a_doer->GetFormID(), a_receiver->GetFormID(),
+				DeDPairing::Name(idx));
+		return ok;
+	}
+
+	bool Downed::LaneOpen(RE::Actor* a_doer, const std::string& a_lane) const
+	{
+		if (!g_downedAsked.load() || GetSetting("module.on", 1.0f) < 0.5f) return true;
+		if (!DeDPairing::IsLane(a_lane.c_str()) || !a_doer || a_doer->IsPlayerRef()) return true;
+		const int ds = SexOf(a_doer);
+		if (ds < 0) return true;
+		const int idx = DeDPairing::Effective(GetSetting("pair.all", 0.0f), GetSetting("pair." + a_lane, DeDPairing::LaneDefault(a_lane.c_str())));
+		if (DeDPairing::AnyReceiver(idx, ds)) return true;
+		{   // closed for this doer - unless a down DeD Defeat does not govern (a Baka down, another mod's) lies about
+			std::lock_guard lk(m_mx);
+			for (const auto& [id, kind] : m_kinds)
+				if (kind != "party" && kind != "enemy" && kind != "bystander") return true;
+		}
+		return false;
+	}
+
 	float Downed::GetSetting(const std::string& a_key, float a_default) const
 	{
 		std::lock_guard lk(m_mx);
@@ -1096,6 +1155,7 @@ namespace DeD
 		void A_GetEncounterRole(std::uint32_t a, char* b, std::uint32_t n) { Copy(Downed::GetSingleton().GetEncounterRole(a), b, n); }
 		void A_ClearRoster() { Downed::GetSingleton().ClearRoster(); }
 		void A_HoldTimer(std::uint32_t a, bool h) { Downed::GetSingleton().HoldTimer(a, h); }   // S381 AE4
+		bool A_RegistryModuleActive(const char* m) { return m && Registry::GetSingleton().ModuleActive(m); }   // S457 L7
 
 		const DeDDowned::Api1 kApi1{
 			DeDDowned::kApiVersion1,
@@ -1111,7 +1171,8 @@ namespace DeD
 			A_HealingGivenRecently,
 			A_GivenPotion,
 			A_SetDownKind, A_GetDownKind, A_SetEncounterRole, A_GetEncounterRole, A_ClearRoster,   // S374
-			A_HoldTimer   // S381 AE4
+			A_HoldTimer,   // S381 AE4
+			A_RegistryModuleActive   // S457 L7
 		};
 	}
 
@@ -1120,5 +1181,6 @@ namespace DeD
 
 extern "C" __declspec(dllexport) const void* DeDDowned_RequestApi(std::uint32_t a_version)
 {
+	if (a_version <= DeDDowned::kApiVersion1) DeD::g_downedAsked = true;   // S451: DeDDowned.dll is here
 	return a_version <= DeDDowned::kApiVersion1 ? DeD::Downed::Api() : nullptr;
 }

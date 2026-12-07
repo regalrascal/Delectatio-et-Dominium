@@ -10,10 +10,8 @@ namespace {
     // customCategory: SNGS_Pose; a GS-only install has no Baka DLL, so without this
     // fallback their category def would be an orphan (the vanish-from-menu prediction,
     // R2/FILE_STRUCTURE).
-    bool BakaIntegrationPresent() {
-        auto* dh = RE::TESDataHandler::GetSingleton();
-        return dh && dh->LookupForm<RE::TESQuest>(0x000D62, "SkyrimNet_BakaIntegration.esp") != nullptr;
-    }
+    // S458 (rule 16): SNGS_Pose belongs to GS Poses - this DLL registers it on every install; the Baka DLL registers it
+    // only when GS Poses is absent (its own pose actions use the category too). The esp probe above is retired.
 
     // Same shape as the Baka DLL's RegisterOne (dll-source/src/SkyrimNetBridge.cpp) -
     // kept local so this bridge carries no Baka-side state (factions, predicates).
@@ -33,25 +31,18 @@ namespace {
 }
 
 void SkyrimNetBridge::Init() {
-    if (BakaIntegrationPresent()) {
-        // Per-reason sentinel: the common case on a unified install - stay silent, the
-        // owner DLL has the def.
-        SKSE::log::info("[SNAnimGS] REV-103: Baka integration present - SNGS_Pose owned by "
-                        "SkyrimNet_BakaIntegration.dll; GS fallback stays silent.");
-        return;
-    }
     if (!FindFunctions()) {
-        SKSE::log::warn("[SNAnimGS] SkyrimNet.dll not found - SNGS_Pose fallback not registered "
+        SKSE::log::warn("[SNAnimGS] SkyrimNet.dll not found - SNGS_Pose not registered "
                         "(GS-owned pose YAMLs will orphan; check the SkyrimNet install).");
         return;
     }
     const int ver = PublicGetVersion ? PublicGetVersion() : 0;
     if (!PublicRegisterCPPSubCategory) {
         SKSE::log::warn("[SNAnimGS] PublicRegisterCPPSubCategory unavailable (needs SkyrimNet API v2+) - "
-                        "SNGS_Pose fallback not registered.");
+                        "SNGS_Pose not registered.");
         return;
     }
-    SKSE::log::info("[SNAnimGS] SkyrimNet C++ API v{} detected (Baka integration absent - GS fallback path, REV-103).", ver);
+    SKSE::log::info("[SNAnimGS] SkyrimNet C++ API v{} detected - GS Poses registers its own SNGS_Pose (S458).", ver);
     // Description = the deleted pose.yaml wording of record (regalrascal.baka-gs-integration
     // pack; REV-103 ruling (b): ported faithfully; em-dashes rendered "  -  " per the
     // REV-92 DLL ASCII sweep). No visibility gate: the YAML def had none (member actions
@@ -88,5 +79,5 @@ void SkyrimNetBridge::Init() {
         "PoseHandOnFace, PoseIdle, PoseKneel, PoseMeditate, PosePickpocket, PoseScratchHead, "
         "PoseSelfTouch, PoseSleep). The member's own description says who may use it and when.",
         [](RE::Actor* a) { return a != nullptr; });
-    SKSE::log::info("[SNAnimGS] REV-103: SNGS_Pose registered by GS fallback (GS-only install).");
+    SKSE::log::info("[SNAnimGS] SNGS_Pose registered by GS Poses, its owner (S458).");
 }

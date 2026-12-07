@@ -14,12 +14,41 @@ Bool Function MainReady() Global
     Return (Quest.GetQuest("OCumQuest") as OCumScript) != None
 EndFunction
 
-; OCum's generic entry, out of any scene (ThreadID 0).
+; Out of any scene (ThreadID 0). S468: the area's own function, not OCum's generic ApplyCum - that one also sends OCum's
+; "cum applied" events, which OStimNet narrates as a climax at the next scene start (the [REV-239] test: a scene opened
+; on eleven phantom climaxes from the self-test's drives). Same overlay and mesh, no event. Areas as OCum's ApplyCum.
 Function ApplyCum(Actor ak, String asArea) Global
     OCumMaleScript male = Quest.GetQuest("OCumMaleQuest") as OCumMaleScript
-    If male
-        male.ApplyCum(ak, ak, asArea, 1, 1.0, "", 0)
+    If !male || !ak
+        Return
     EndIf
+    If asArea == "belly"
+        male.ApplyCumBelly(ak, 1, 0)
+    ElseIf asArea == "butt"
+        male.ApplyCumButt(ak, 1, 0)
+    ElseIf asArea == "chest"
+        male.ApplyCumBoob(ak, 1, 0)
+    ElseIf asArea == "face"
+        male.ApplyCumFacial(ak, 1, 0)
+    ElseIf asArea == "feet"
+        male.ApplyCumFeet(ak, 1, 0)
+    ElseIf asArea == "hands"
+        male.ApplyCumHands(ak, 0)
+    ElseIf asArea == "mouth"
+        male.ApplyCumMouth(ak, 1, 0)
+    ElseIf asArea == "rectum"
+        male.ApplyCumAnal(ak, 0)
+    ElseIf asArea == "thighs"
+        male.ApplyCumThighs(ak, 0)
+    ElseIf asArea == "throat"
+        male.ApplyCumThroat(ak, 1, 0)
+    ElseIf asArea == "vagina"
+        male.ApplyCumVaginal(ak, 1, 0)
+    Else
+        Debug.Trace("[SNBaka.OCum] drive: no OCum area '" + asArea + "' -- S468")
+        Return
+    EndIf
+    Debug.Trace("[SNBaka.OCum] drive " + asArea + " on " + ak.GetDisplayName() + " (the area's own function, no OCum event) -- S468")
 EndFunction
 
 Function Clean(Actor ak) Global

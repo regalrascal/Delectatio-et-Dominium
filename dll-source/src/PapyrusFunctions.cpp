@@ -81,6 +81,30 @@ static bool SNBakaUI_IsCraftingTemptation(RE::StaticFunctionTag*, RE::TESObjectR
     return DeDPanelClient::IsAlchemyOrEnchantingFurniture(akFurniture);
 }
 
+// S460: the actors at an alchemy lab or enchanting table within 1500 units of akPlayer, in akPlayer's cell, alive, enabled,
+// adult; akPlayer included when crafting. One call replaces get_nearby_furniture_actors' per-actor Papyrus walk. At most 32.
+static std::vector<RE::Actor*> SNBakaUI_CraftingTemptationActors(RE::StaticFunctionTag*, RE::Actor* akPlayer) {
+    std::vector<RE::Actor*> out;
+    auto* cell = akPlayer ? akPlayer->GetParentCell() : nullptr;
+    if (!cell) return out;
+    const auto here = akPlayer->GetPosition();
+    auto consider = [&](RE::Actor* a) {
+        if (!a || a->GetParentCell() != cell || a->IsDead() || a->IsChild() || a->IsDisabled()) return;
+        if (a->GetPosition().GetDistance(here) >= 1500.0f) return;
+        auto furn = a->GetOccupiedFurniture().get();
+        if (furn && DeDPanelClient::IsAlchemyOrEnchantingFurniture(furn.get())) out.push_back(a);
+    };
+    consider(akPlayer);
+    if (auto* pl = RE::ProcessLists::GetSingleton()) {
+        for (auto& h : pl->highActorHandles) {
+            auto ptr = h.get();
+            if (ptr.get() != akPlayer) consider(ptr.get());
+            if (out.size() >= 32) break;
+        }
+    }
+    return out;
+}
+
 static void SNBakaUI_ShowSexSpankMenu(RE::StaticFunctionTag*,
                                       RE::BSFixedString json) {
     SKSE::log::info("ShowSexSpankMenu native called.");
@@ -159,6 +183,7 @@ bool PapyrusFunctions::Register(RE::BSScript::IVirtualMachine* vm) {
     vm->RegisterFunction("GetInteractTarget",   kScriptName, SNBakaUI_GetInteractTarget);
     vm->RegisterFunction("SetNoCollision",      kScriptName, SNBakaUI_SetNoCollision);
     vm->RegisterFunction("IsCraftingTemptation", kScriptName, SNBakaUI_IsCraftingTemptation);
+    vm->RegisterFunction("CraftingTemptationActors", kScriptName, SNBakaUI_CraftingTemptationActors);   // S460
     vm->RegisterFunction("ShowEncounterMenu",   kScriptName, SNBakaUI_ShowEncounterMenu);
     vm->RegisterFunction("ShowDownedMenu",      kScriptName, SNBakaUI_ShowDownedMenu);
     vm->RegisterFunction("ShowMidCombatMenu",   kScriptName, SNBakaUI_ShowMidCombatMenu);

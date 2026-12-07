@@ -3,6 +3,9 @@
   "id": "baka",
   "name": "Baka Interactions",
   "requires": "SkyrimNet_BakaIntegration.esp",
+  "retiredPowers": [
+    "0x80E"
+  ],
   "panel": {
     "tagline": "touch, force, take",
     "order": 10,
@@ -52,6 +55,13 @@
       "startVisible": true
     },
     {
+      "name": "struggle",
+      "page": "views/baka/struggle/index.html",
+      "layer": "hud",
+      "clickThrough": true,
+      "startVisible": false
+    },
+    {
       "name": "execconfirm",
       "page": "views/baka/execconfirm/index.html",
       "layer": "popup",
@@ -69,5 +79,461 @@
       ],
       "captureEscape": true
     }
-  ]
+  ],
+  "director": {
+    "group": "Baka Interactions",
+    "executor": {
+      "plugin": "SkyrimNet_BakaIntegration.esp",
+      "quest": "0xD62",
+      "script": "SkyrimNet_BakaIntegration"
+    },
+    "actions": [
+      {
+        "action": "BackHug",
+        "label": "Back Hug",
+        "fn": "BackHug_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "Flirt",
+        "label": "Flirt",
+        "fn": "Flirt_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "FlirtBreast",
+        "label": "Flirt Breast",
+        "fn": "FlirtBreast_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "FlirtFace",
+        "label": "Flirt Face",
+        "fn": "FlirtFace_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "FlirtPussy",
+        "label": "Flirt Pussy",
+        "fn": "FlirtPussy_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "FrontHug",
+        "label": "Front Hug",
+        "fn": "FrontHug_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "KissLove",
+        "label": "Kiss (Loving)",
+        "fn": "KissLove_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "ShowOffBody",
+        "label": "Show Off Body",
+        "fn": "ShowingOffBody_Execute",
+        "target": "required",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "SitOnLap",
+        "label": "Sit on Lap",
+        "fn": "LapSit_Execute",
+        "target": "required",
+        "targetArg": "akSeated",
+        "lane": "B",
+        "category": "Baka: Affection"
+      },
+      {
+        "action": "BackHugMolest",
+        "label": "Back Hug Molest",
+        "fn": "BackHugMolest_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "ExaminePrivates",
+        "label": "Examine Privates",
+        "fn": "ExaminePrivates_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "FondlePrivates",
+        "label": "Fondle Privates",
+        "fn": "FondlePussy_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "OralOnTarget",
+        "label": "Oral",
+        "fn": "OralOnTarget_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "PlayPrivates",
+        "label": "Play Privates",
+        "fn": "PlayPrivates_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "SuckBreasts",
+        "label": "Suck Breasts",
+        "fn": "SuckBreasts_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "TouchBreasts",
+        "label": "Touch Breasts",
+        "fn": "TouchBreasts_Execute",
+        "target": "required",
+        "category": "Baka: Touching"
+      },
+      {
+        "action": "ArmHold",
+        "label": "Arm Hold",
+        "fn": "ArmHold_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "ChokeHug",
+        "label": "Choke Hold",
+        "fn": "ChokeHelpless_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "DrugFood",
+        "label": "Drug Food",
+        "fn": "DrugFood_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "DrunkExploit",
+        "label": "Exploit Drunk",
+        "fn": "DrunkExploit_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "ForcedKiss",
+        "label": "Forced Kiss",
+        "fn": "ForcedKiss_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "SlapBreast",
+        "label": "Slap Breast",
+        "fn": "SpankBreast_Action",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "SlapFace",
+        "label": "Slap Face",
+        "fn": "SlapFace_Action",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "spank_butt",
+        "label": "Spank Butt",
+        "fn": "SpankButt_Action",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "Struggle",
+        "label": "Struggle",
+        "fn": "PinHelpless_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "WombHit",
+        "label": "Womb Punch",
+        "fn": "WombHit_Execute",
+        "target": "required",
+        "category": "Baka: Rough"
+      },
+      {
+        "action": "DirectorDown",
+        "label": "Knock Down",
+        "fn": "DirectorDown_Execute",
+        "subject": "npc_or_player",
+        "directorOnly": true,
+        "downer": true,
+        "category": "Baka: Downed"
+      },
+      {
+        "action": "Capture",
+        "label": "Capture",
+        "fn": "DownedAct_Capture",
+        "target": "required",
+        "targetArg": "akVictim",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "CapturedInspect",
+        "label": "Captured Inspect",
+        "fn": "DownedAct_CapturedInspect",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "ChokeHelpless",
+        "label": "Choke Helpless",
+        "fn": "DownedAct_ChokeHelpless",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "EnslaveFollower",
+        "label": "Enslave Follower",
+        "fn": "DownedAct_EnslaveFollower",
+        "target": "required",
+        "targetArg": "akFollower",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "Escalate",
+        "label": "Escalate",
+        "fn": "DownedAct_Escalate",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "FeelBreasts",
+        "label": "Feel Breasts",
+        "fn": "DownedAct_FeelBreasts",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "FeelPrivates",
+        "label": "Feel Privates",
+        "fn": "DownedAct_FeelPrivates",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "GropeHelpless",
+        "label": "Grope Helpless",
+        "fn": "DownedAct_GropeHelpless",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "Harass",
+        "label": "Harass",
+        "fn": "DownedAct_Harass",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "HelpUp",
+        "label": "Help Up",
+        "fn": "DownedAct_HelpUp",
+        "target": "required",
+        "allowInScene": true,
+        "category": "Baka: Downed",
+        "downed": true,
+        "noDownFirst": true
+      },
+      {
+        "action": "KissHelpless",
+        "label": "Kiss Helpless",
+        "fn": "DownedAct_KissHelpless",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "PinHelpless",
+        "label": "Pin Helpless",
+        "fn": "DownedAct_PinHelpless",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "Release",
+        "label": "Release",
+        "fn": "DownedAct_Release",
+        "target": "required",
+        "allowInScene": true,
+        "category": "Baka: Downed",
+        "downed": true,
+        "noDownFirst": true
+      },
+      {
+        "action": "SellToSlavery",
+        "label": "Sell to Slavery",
+        "fn": "DownedAct_SellToSlavery",
+        "target": "required",
+        "targetArg": "akVictim",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "TieUp",
+        "label": "Tie Up",
+        "fn": "DownedAct_TieUp",
+        "target": "required",
+        "category": "Baka: Downed",
+        "downed": true
+      },
+      {
+        "action": "Untie",
+        "label": "Untie",
+        "fn": "DownedAct_Untie",
+        "target": "required",
+        "allowInScene": true,
+        "category": "Baka: Downed",
+        "downed": true,
+        "noDownFirst": true
+      },
+      {
+        "action": "CallOff",
+        "label": "Call Off",
+        "fn": "CallOff_Execute",
+        "target": "required",
+        "allowInScene": true,
+        "category": "Baka: Scenes"
+      },
+      {
+        "action": "CreatureEscalate",
+        "label": "Creature Escalate",
+        "fn": "CreatureEscalate_Execute",
+        "target": "required",
+        "subjectKinds": [
+          "creature"
+        ],
+        "category": "Baka: Scenes"
+      },
+      {
+        "action": "InterruptScene",
+        "label": "Interrupt a Scene",
+        "fn": "InterruptScene_Execute",
+        "target": "required",
+        "allowInScene": true,
+        "category": "Baka: Scenes"
+      },
+      {
+        "action": "PoseAroused",
+        "label": "Aroused",
+        "fn": "PoseAroused_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseAutograph",
+        "label": "Autograph",
+        "fn": "PoseAutograph_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseBraceArm",
+        "label": "Brace Arm",
+        "fn": "PoseBraceArm_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseCrouch",
+        "label": "Crouch",
+        "fn": "PoseCrouch_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseDogeza",
+        "label": "Dogeza",
+        "fn": "PoseDogeza_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseDrink",
+        "label": "Drink",
+        "fn": "PoseDrink_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseDrool",
+        "label": "Drool",
+        "fn": "PoseDrool_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseFood",
+        "label": "Food",
+        "fn": "PoseFood_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseHandOnChin",
+        "label": "Hand On Chin",
+        "fn": "PoseHandOnChin_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseHandOnFace",
+        "label": "Hand On Face",
+        "fn": "PoseHandOnFace_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseKneel",
+        "label": "Kneel",
+        "fn": "PoseKneel_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseMeditate",
+        "label": "Meditate",
+        "fn": "PoseMeditate_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PosePickpocket",
+        "label": "Pickpocket",
+        "fn": "PosePickpocket_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseScratchHead",
+        "label": "Scratch Head",
+        "fn": "PoseScratchHead_Execute",
+        "group": "Baka Poses"
+      },
+      {
+        "action": "PoseSleep",
+        "label": "Sleep",
+        "fn": "PoseSleep_Execute",
+        "group": "Baka Poses"
+      }
+    ]
+  }
 }

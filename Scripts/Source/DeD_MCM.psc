@@ -157,7 +157,7 @@ Bool Function _GSInstalled()
     If _gsFound
         Return True
     EndIf
-    If Game.GetFormFromFile(0xD61, "SkyrimNet_AnimationsGS.esp") != None
+    If DeDService.PanelModuleInstalled("gs-poses")   ; S457 L7: the descriptor registry (gs-poses.json requires the GS esp)
         _gsFound = True
         Debug.Trace("[SNBaka] MCM GS-poses probe (REV-106 S4a): present")
         Return True
@@ -176,6 +176,8 @@ Int _dedOpenUnbindOID = -1   ; S331: "Unbind" rows under each DeD key (user ask,
 Int _dedSpankUnbindOID = -1
 Int _dedPoseRingKeyOID = -1      ; S438: the Pose ring key (GS Poses installed only)
 Int _dedPoseRingUnbindOID = -1
+Int _dedDirectorKeyOID = -1      ; S467: the Director key (opens the panel on the Director)
+Int _dedDirectorUnbindOID = -1
 Int _lapSitOID = -1
 Int _playerTargetOID = -1
 Int _femaleOnlyOID = -1
@@ -195,6 +197,7 @@ Int _execGateOID = -1      ; REV-93 Task 1: ported from the DEAD v7 script (REV-
                       ; (literal default in _ExecGateLevel below and in _ExecuteGateLevel on
                       ; the integration side: GetIntValue(..., 0) both).
 Int _animatedTearsOID = -1
+Int _slHoldOID = -1   ; S470 the SexLab start hold (DeD.SLHold.On, None-keyed, default on)
 Int _hugDurOID = -1
 Int _molestDurOID = -1
 Int _kissDurOID = -1
@@ -207,6 +210,8 @@ Int _npcEscapeChanceOID = -1
 Int _npcStageTimeOID = -1
 Int _escalationWindowOID = -1
 Int _escalationDifficultyOID = -1
+Int _struggleModeOID = -1    ; S453: the struggle game (StorageUtil SNBaka.StruggleMode)
+Int _struggleLevelOID = -1   ; S453: level scaling percent (StorageUtil SNBaka.StruggleLevelScale)
 Int _qteKeysOID = -1        ; REV-109 length audit (class (b) split): the QTE-keys
                             ; text option gains an OID purely to carry its detail
                             ; in InfoText (label short, detail in the info).
@@ -232,6 +237,8 @@ Int _debugLogOID = -1
 Int _selfTestOID = -1    ; S367: Run self-test (DeD_SelfTest)
 Int _downedTestOID = -1  ; S375: Run Downed test (DeDDowned.dll's test harness)
 Bool _downedTestNext = False
+Bool _gsLoadCheckNext = False   ; S465: the GS load-alias check, 5 s after a load
+Bool _selfTestNext = False      ; S465: the self-test was asked for (the update after the menu runs it)
 Int _creatureVictimSexOID = -1
 Int _creatureBackendOID = -1
 Int _creatureSuccessOID = -1
@@ -245,6 +252,10 @@ Int _creatureGroupSizeOID = -1
 Int _sellSlaveryOID = -1
 Int _followerSlaveryOID = -1
 Int _slaveryDistOID = -1
+Int _sellDestOID = -1      ; S456: Where they sell you (both auctions installed)
+Int _enslaveDestOID = -1   ; S456: Where companions go (FSM + Slave Auction installed)
+Int _fsmKnowOID = -1       ; S456 B5: FSM slaves know
+Int _fsmBioOID = -1        ; S456 B5: Update their bios
 Int _tiedHoursOID = -1
 ; REV-63 detection + inflation triggers (own pages since REV-80: Cum Effects / Fill Her Up)
 Int _cumDetectOID = -1
@@ -474,6 +485,11 @@ Event OnGameReload()
         StorageUtil.SetIntValue(None, "GSAnim.Muse", 0)
         Debug.Trace("[DeD] reload: GS muse reset to off (session-scoped) -- S386")
     EndIf
+    ; S465: GS Poses registers from its load alias; on a save whose alias never filled, restart that quest (OnUpdate).
+    If Game.GetModByName("SkyrimNet_AnimationsGS.esp") != 255
+        _gsLoadCheckNext = True
+        RegisterForSingleUpdate(5.0)
+    EndIf
 EndEvent
 
 ; S363 (DeD Downed revive, user rules R1-R6): DeDDowned.dll sends DeD_ReviveApproach (sender = the companion) when a
@@ -483,7 +499,6 @@ Function _RegisterReviveEvent()
     RegisterForModEvent("DeD_ReviveApproach", "OnDeDReviveApproach")
     RegisterForModEvent("DeD_ThiefShow", "OnDeDThiefShow")         ; S363 K4 / D-K6
     RegisterForModEvent("DeD_ThiefRelease", "OnDeDThiefRelease")   ; S363 K4
-    RegisterForModEvent("SlaveTats-added", "OnSlaveTatsAdded")     ; S386: another mod applied a mark
     RegisterForModEvent("DeD_VictorWatch", "OnDeDVictorWatch")     ; S389: the victors stay and watch
     RegisterForModEvent("DeD_VictorCalm", "OnDeDVictorCalm")       ; S391: the victors are calmed for the encounter
 EndFunction
@@ -657,9 +672,7 @@ EndEvent
 ; S386 (the 0.6.2 feedback: "Can we detect when other mods apply tattoos through Slavetats and bring up the custom
 ; description box when they do (if that setting is active)?"): SlaveTats sends SlaveTats-added (section, name, actor)
 ; for every mark it activates. The SlaveTats module sorts out its own applies and preview try-ons.
-Event OnSlaveTatsAdded(String asSection, String asName, Form akTarget)
-    SNBaka_SlaveTatsModule.OnForeignApplied(asSection, asName, akTarget as Actor)
-EndEvent
+; S457 L5: the SlaveTats module's host (DeD_SlaveTatsHost) listens for it now.
 
 ; S363 (DeD Downed K4 / D-K6): DeDDowned.dll holds each robber in an alias of DeD_DownedThieves (DeD_Framework.esp
 ; 0x806, aliases Thief0..3; objective i targets alias i) so the thief is persistent. These two events show the
@@ -737,7 +750,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.6"   ; S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.6.7"   ; S471: 0.6.7 = S451-S470 (who with whom, VR, the button mash, Slave Auction, the modules, Director Mode, the creature defeat, lingering harm, the SexLab start hold, Ask / Agree to tattoo) (REV-243); S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -748,17 +761,70 @@ Int Function _UnbindFlag(String asKey)
     Return OPTION_FLAG_DISABLED
 EndFunction
 
+; S457 (ruling D3): the one writer of the DeD keys, for the MCM's key maps and the panel's Hotkeys rows alike.
+; -1 = unbound. The Open / Spank keys are registered here; GS reads its ring key when told (SNAnimGS_RingConfig).
+Function _SetDeDKey(String asStore, Int aiCode, String asWhy)
+    If aiCode <= 0
+        aiCode = -1
+    EndIf
+    StorageUtil.SetIntValue(None, asStore, aiCode)
+    If asStore == "DeD.Key.PoseRing"
+        SendModEvent("SNAnimGS_RingConfig")
+    Else
+        _RegisterDeDKeys()
+    EndIf
+    Debug.Trace("[DeD_MCM] " + asStore + " = " + aiCode + " (" + asWhy + ") -- S457 D3")
+EndFunction
+
+; S457 D3: the panel row id -> its StorageUtil key ("" = not a DeD key row).
+String Function _PanelKeyStore(String k)
+    If k == "key.open"
+        Return "DeD.Key.Open"
+    ElseIf k == "key.spank"
+        Return "DeD.Key.Spank"
+    ElseIf k == "key.posering"
+        Return "DeD.Key.PoseRing"
+    ElseIf k == "key.director"   ; S467
+        Return "DeD.Key.Director"
+    EndIf
+    Return ""
+EndFunction
+
+; S457 D3: True when another DeD key already uses this code.
+Bool Function _DeDKeyTaken(String asStore, Int aiCode)
+    If aiCode <= 0
+        Return False
+    EndIf
+    String[] all = new String[4]
+    all[0] = "DeD.Key.Open"
+    all[1] = "DeD.Key.Spank"
+    all[2] = "DeD.Key.PoseRing"
+    all[3] = "DeD.Key.Director"   ; S467
+    Int i = 0
+    While i < 4
+        If all[i] != asStore && StorageUtil.GetIntValue(None, all[i], -1) == aiCode
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
+
 Function _RegisterDeDKeys()
     UnregisterForAllKeys()
     Int kOpen = StorageUtil.GetIntValue(None, "DeD.Key.Open", -1)
     Int kSpank = StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1)
+    Int kDirector = StorageUtil.GetIntValue(None, "DeD.Key.Director", -1)   ; S467
     If kOpen > 0
         RegisterForKey(kOpen)
     EndIf
     If kSpank > 0
         RegisterForKey(kSpank)
     EndIf
-    Debug.Trace("[DeDService][PANEL] DeD keys registered: open=" + kOpen + " spank=" + kSpank)
+    If kDirector > 0
+        RegisterForKey(kDirector)
+    EndIf
+    Debug.Trace("[DeDService][PANEL] DeD keys registered: open=" + kOpen + " spank=" + kSpank + " director=" + kDirector + " -- S467")
 EndFunction
 
 Event OnKeyDown(Int keyCode)
@@ -773,10 +839,18 @@ Event OnKeyDown(Int keyCode)
                 Debug.Trace("[DeDService][PANEL] Open DeD key: no panel - Baka's power routing instead")
                 Actor tgt = None
                 If !Main.IsInSexAnimation(p)
-                    tgt = SNBakaUI.GetInteractTarget()
+                    tgt = DeDService.PanelTarget()   ; S457 L5: the framework's own crosshair / nearest pick
                 EndIf
                 Main.PowerPressed(p, tgt)
             EndIf
+        EndIf
+    ElseIf keyCode == StorageUtil.GetIntValue(None, "DeD.Key.Director", -1)   ; S467: the panel, straight on the Director
+        If StorageUtil.GetIntValue(None, "DeD.fw.Director", 1) != 1
+            Debug.Trace("[DeDService][PANEL] Director key pressed - Director Mode is off -- S467")
+            Debug.Notification("Director Mode is off (DeD menu > Settings > Director).")
+        Else
+            Bool opened = DeDService.OpenPanelAtMode("framework", "", "director", DeDService.PanelTarget())
+            Debug.Trace("[DeDService][PANEL] Director key pressed - open " + opened + " -- S467")
         EndIf
     ElseIf keyCode == StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1)
         Debug.Trace("[SNBaka] Spank key pressed")
@@ -953,7 +1027,11 @@ Int Function GetVersion()
     ; unchanged, nothing orphaned; only the Pages[] array grows. Also carries
     ; the D4 retirements (thought rows gone) + pspeech default flips.
     ; S353 (A5a): v27 - the Acheron Bridge is retired; the Acheron page shows only while Acheron is installed.
-    Return 27
+    ; S457: v28 - the Settings page is the Framework's and builds without Baka (the Open DeD and Pose ring keys
+    ; were unreachable on a GS-without-Baka install).
+    ; S457: v29 - module separation: the Cum / Fill Her Up pages follow their own plugins; their settings live in
+    ; StorageUtil keys the module hosts read; the Framework rows and the self-test work without Baka.
+    Return 29
 EndFunction
 
 Event OnVersionUpdate(Int aVersion)
@@ -1071,6 +1149,14 @@ Event OnVersionUpdate(Int aVersion)
     StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.MCMDeD.v27", 1)
     _BuildPages()
     Debug.Trace("[SNBaka] MCM canary: v27 OnVersionUpdate (S353 A5a: bridge retired; pages: " + Pages.Length + ") -- S353")
+    ; S457 v28: the Settings page builds without Baka. No data migration. Marker SNBaka.MCMDeD.v28.
+    StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.MCMDeD.v28", 1)
+    _BuildPages()
+    Debug.Trace("[DeD_MCM] MCM v28 OnVersionUpdate: the Settings page is the Framework's (pages: " + Pages.Length + ", Main=" + Main + ") -- S457")
+    ; S457 v29: module separation. The settings migration is Baka's (SkyrimNet_BakaIntegration._S457MigrateModuleSettings).
+    StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.MCMDeD.v29", 1)
+    _BuildPages()
+    Debug.Trace("[DeD_MCM] MCM v29 OnVersionUpdate: module pages follow their plugins (pages: " + Pages.Length + ") -- S457")
 EndEvent
 
 ; ============================================================================
@@ -1108,50 +1194,44 @@ Function _BuildPages()
     ; Both-installed users see the IDENTICAL 11-page set as [REV-105], ORDER
     ; preserved (the Pages array is positional). Combo table recorded §112.
     _ResolveMain()
+    ; S457 (module separation): each page on its own presence - Baka's two pages with Baka, Cum Effects / Fill Her Up
+    ; with their module's own plugin (DeD_Cum.esp / DeD_FHU.esp; a load-order probe, so the list does not depend on
+    ; when the module hosts register), GS Poses with the GS plugin. Order unchanged.
+    String[] p = Utility.CreateStringArray(8)
+    Int n = 0
+    p[n] = "Settings"
+    n += 1
     If Main
-        ; REV-109b (Option A): ONE "Baka Interactions" page hosts the six
-        ; family sections via in-page section navigation (Task 0.1 pattern;
-        ; SL Defeat precedent). Pages[]: 7 (Main+GS) / 6 (Main-only). The
-        ; five "Baka - " prefix pages and the Lap Sitting page are GONE as
-        ; left-pane entries - replaced, not patched.
-        If _GSInstalled()
-            Pages    = new String[8]
-            Pages[0] = "Settings"
-            Pages[1] = "Baka Interactions"
-            Pages[2] = "Baka Escalation & Struggle"
-            Pages[3] = "Cum Effects"
-            Pages[4] = "Fill Her Up"
-            Pages[5] = "Acheron"
-            Pages[6] = "SlaveTats"
-            Pages[7] = "GS Poses"
-        Else
-            Pages    = new String[7]
-            Pages[0] = "Settings"
-            Pages[1] = "Baka Interactions"
-            Pages[2] = "Baka Escalation & Struggle"
-            Pages[3] = "Cum Effects"
-            Pages[4] = "Fill Her Up"
-            Pages[5] = "Acheron"
-            Pages[6] = "SlaveTats"
-        EndIf
-    ElseIf _GSInstalled()
-        ; REV-109: the Settings page rides the motherboard gate in this session:
-        ; every option on it is motherboard state TODAY (the honest-scope gap
-        ; list is the era doc's; framework-native settings don't exist yet), so
-        ; a motherboard-less combo has no real Settings content and the page
-        ; does not build (§74 dead-page precedent).
-        Pages    = new String[3]
-        Pages[0] = "Acheron"
-        Pages[1] = "SlaveTats"
-        Pages[2] = "GS Poses"
-    Else
-        Pages    = new String[2]
-        Pages[0] = "Acheron"
-        Pages[1] = "SlaveTats"
+        p[n] = "Baka Interactions"
+        p[n + 1] = "Baka Escalation & Struggle"
+        n += 2
     EndIf
-    If !Game.IsPluginInstalled("Acheron.esm")   ; S353 (A5a): the Acheron page only while Acheron is installed
-        Pages = _WithoutPage(Pages, "Acheron")
+    If _PluginUp("DeD_Cum.esp")
+        p[n] = "Cum Effects"
+        n += 1
     EndIf
+    If _PluginUp("DeD_FHU.esp")
+        p[n] = "Fill Her Up"
+        n += 1
+    EndIf
+    If Game.IsPluginInstalled("Acheron.esm")   ; S353 (A5a): the Acheron page only while Acheron is installed
+        p[n] = "Acheron"
+        n += 1
+    EndIf
+    p[n] = "SlaveTats"
+    n += 1
+    If _GSInstalled()
+        p[n] = "GS Poses"
+        n += 1
+    EndIf
+    Pages = Utility.CreateStringArray(n)
+    Int k = 0
+    While k < n
+        Pages[k] = p[k]
+        k += 1
+    EndWhile
+    Debug.Trace("[DeD_MCM] pages built: " + n + " (Baka " + (Main != None) + ", cum " + _PluginUp("DeD_Cum.esp") \
+        + ", fhu " + _PluginUp("DeD_FHU.esp") + ", GS " + _GSInstalled() + ") -- S457")
 EndFunction
 
 String[] Function _WithoutPage(String[] akPages, String asPage)
@@ -1203,8 +1283,12 @@ Event OnPageReset(String page)
         AddHeaderOption("Keys")
         _dedOpenKeyOID  = AddKeyMapOption("Open DeD",           StorageUtil.GetIntValue(None, "DeD.Key.Open", -1),  OPTION_FLAG_WITH_UNMAP)
         _dedOpenUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Open"))
-        _dedSpankKeyOID = AddKeyMapOption("Spank (in a scene)", StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1), OPTION_FLAG_WITH_UNMAP)
-        _dedSpankUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Spank"))
+        _dedSpankKeyOID = -1   ; S457: the Spank key is Baka's - offered with Baka only
+        _dedSpankUnbindOID = -1
+        If Main
+            _dedSpankKeyOID = AddKeyMapOption("Spank (in a scene)", StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1), OPTION_FLAG_WITH_UNMAP)
+            _dedSpankUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Spank"))
+        EndIf
         ; S438: the Pose ring key - read by SNAnimGS_UI.dll itself (no Papyrus key handler), so only offered with GS Poses.
         _dedPoseRingKeyOID = -1
         _dedPoseRingUnbindOID = -1
@@ -1212,25 +1296,34 @@ Event OnPageReset(String page)
             _dedPoseRingKeyOID = AddKeyMapOption("Pose ring", StorageUtil.GetIntValue(None, "DeD.Key.PoseRing", -1), OPTION_FLAG_WITH_UNMAP)
             _dedPoseRingUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.PoseRing"))
         EndIf
+        ; S467 (user: "Director mode should have an assignable hotkey in the main Settings tab"). Text: DRAFT.
+        _dedDirectorKeyOID = AddKeyMapOption("Director", StorageUtil.GetIntValue(None, "DeD.Key.Director", -1), OPTION_FLAG_WITH_UNMAP)
+        _dedDirectorUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Director"))
         AddEmptyOption()
-      If Main
+        ; S457 (module separation): the Framework block builds without Baka. Enable Mod and Debug Logging are the
+        ; framework keys every module reads (DeD.fw.*); the cooldown and the panic reset are Baka's state.
         AddHeaderOption("Framework")
-        _enabledOID        = AddToggleOption("Enable Mod",            Main.bEnabled)
-        _cooldownOID       = AddSliderOption("AI Action Cooldown",    Main.fNPCGlobalCooldown, "{0}s")
-        _debugLogOID       = AddToggleOption("Enable Debug Logging",   Main.bDebugLog)
+        _enabledOID        = AddToggleOption("Enable Mod",            _S457B("DeD.fw.enabled", 1))
+        _cooldownOID       = -1
+        If Main
+            _cooldownOID   = AddSliderOption("AI Action Cooldown",    Main.fNPCGlobalCooldown, "{0}s")
+        EndIf
+        _debugLogOID       = AddToggleOption("Enable Debug Logging",   _S457B("DeD.fw.debuglog", 1))
         ; [REV-174a D4] Debug Notifications: the SHARED fire-receipt gate both
         ; modules read (GSAnim.DebugNotify, None-keyed, DEFAULT OFF -- additive;
         ; hotkey activation feedback stays ungated in the GS module itself).
         _gsDebugNotifyOID  = AddToggleOption("Debug Notifications",    StorageUtil.GetIntValue(None, "GSAnim.DebugNotify", 0) == 1)
         AddEmptyOption()
         AddHeaderOption("Maintenance")
-        _selfTestOID = AddTextOption("Run self-test", "start")    ; S367
-        _downedTestOID = AddTextOption("Run Downed test", "start")    ; S375 (draft, register 105)
-        ; Panic button: force-clears every hold Baka (or a stale Acheron pacify) could have left on
-        ; any loaded actor -- for actors stuck non-aggressive/untargetable after something went wrong.
-        ; Leaves genuinely downed/defeated actors alone (HelpUp / the get-up key is their way out).
-        _panicOID = AddTextOption("EMERGENCY: reset stuck actor states", "RUN")
-      EndIf
+        _selfTestOID = AddTextOption("Run self-test", "start")    ; S367 (S457: every registered module)
+        _downedTestOID = -1   ; S465 (user: remove the self-tests we have finished with): the Downed test is no longer offered
+        _panicOID = -1
+        If Main
+            ; Panic button: force-clears every hold Baka (or a stale Acheron pacify) could have left on
+            ; any loaded actor -- for actors stuck non-aggressive/untargetable after something went wrong.
+            ; Leaves genuinely downed/defeated actors alone (HelpUp / the get-up key is their way out).
+            _panicOID = AddTextOption("EMERGENCY: reset stuck actor states", "RUN")
+        EndIf
     ElseIf page == "Baka Interactions" && Main
         ; REV-109c (user ruling, MCM restructure pass 3, 2026-10-1X): ONE page,
         ; the six family sections STACKED in the body - NO navigation, NO state
@@ -1262,9 +1355,10 @@ Event OnPageReset(String page)
         ; target-sex dropdown (ruling (c)); the retired "Player Can Be Target" /
         ; "Target Sex" / "Allow Male Targets" / "Victim Sex Allowed" rows fold
         ; under these two (properties stay declared for save-member compatibility).
-        _playerTargetOID   = AddToggleOption("NPCs May Target You", _PlayerTargetPolicyOn())
+        _playerTargetOID   = AddMenuOption("NPCs May Target You", _PlayerTargetLevelName(_PlayerTargetLevel()))   ; S467 Ask level
         _ambientSexOID     = AddMenuOption("Ambient Target Policy", _targetSexLevelName(Main._TargetSexLevel()))
         _animatedTearsOID  = AddToggleOption("Animated Tears",        Main.bAnimatedTearsEnabled)
+        _slHoldOID         = AddToggleOption("Hold SexLab Starts", StorageUtil.GetIntValue(None, "DeD.SLHold.On", 1) == 1)   ; S470 draft (register 149)
         AddEmptyOption()
         ; ---- Ambient Modes (REV-145) -> REV-146a: the two mode TOGGLES are
         ; REMOVED (user ruling: the Prisma footer buttons are the ONLY mode
@@ -1351,17 +1445,31 @@ Event OnPageReset(String page)
         ; with Simple Slavery Plus Plus absent the toggle renders greyed-out and inert instead of
         ; pretending the feature exists -- same plugin-presence pattern Ostim_interactions uses for
         ; Stage Flow (detect the actual .esp, gate the UI on it).
-        If Main.IsSimpleSlaveryInstalled()
+        If Main.IsSimpleSlaveryInstalled() || Main.IsSlaveAuctionInstalled()   ; S456: either auction
             _sellSlaveryOID = AddToggleOption("Allow Sell to Slavery",  Main.bSellToSlavery)
         Else
             _sellSlaveryOID = AddToggleOption("Allow Sell to Slavery (not installed)", False, OPTION_FLAG_DISABLED)
         EndIf
+        _sellDestOID = -1
+        If Main.IsSimpleSlaveryInstalled() && Main.IsSlaveAuctionInstalled()   ; S456 (R-SA1): only with both
+            _sellDestOID = AddMenuOption("Where they sell you", _SellDestNames()[_pClamp(StorageUtil.GetIntValue(None, "SNBaka.SellDest", 0), 2, 0)])
+        EndIf
         ; Same presence-gated pattern for the FOLLOWER slavery action (Follower Slavery Mod). Its
         ; readiness flag only flips after the player clicks Install in FSM's own MCM.
-        If Main.IsFollowerSlaveryInstalled()
+        If Main.IsFollowerSlaveryInstalled() || Main.IsSlaveAuctionReadyForOne()   ; S456: or the Slave Auction
             _followerSlaveryOID = AddToggleOption("Allow Follower Enslavement", Main.bFollowerSlavery)
         Else
             _followerSlaveryOID = AddToggleOption("Follower Enslavement (not installed)", False, OPTION_FLAG_DISABLED)
+        EndIf
+        _enslaveDestOID = -1
+        If Main.IsFollowerSlaveryInstalled() && Main.IsSlaveAuctionReadyForOne()   ; S456: only with both
+            _enslaveDestOID = AddMenuOption("Where companions go", _EnslaveDestNames()[_pClamp(StorageUtil.GetIntValue(None, "SNBaka.EnslaveDest", 0), 2, 0)])
+        EndIf
+        _fsmKnowOID = -1
+        _fsmBioOID = -1
+        If Main.IsFollowerSlaveryInstalled()   ; S456 B5
+            _fsmKnowOID = AddToggleOption("FSM slaves know", StorageUtil.GetIntValue(None, "SNBaka.FSMKnow", 1) == 1)
+            _fsmBioOID = AddToggleOption("Update their bios", StorageUtil.GetIntValue(None, "SNBaka.FSMBio", 1) == 1)
         EndIf
         _slaveryDistOID = AddSliderOption("Player Distance to Allow It", Main.fSlaveryPlayerDistance, "{0}")
         _tiedHoursOID   = AddSliderOption("Tied Prisoner Duration",      Main.fTiedHours, "{0} h")
@@ -1395,6 +1503,8 @@ Event OnPageReset(String page)
         _resistEnabledOID        = AddToggleOption("Enable Resist Minigame",    Main.bResistEnabled)
         _resistDifficultyOID     = AddSliderOption("Escape Difficulty",          Main.fResistDifficulty,    "{0}%")
         _qteKeysOID = AddTextOption("QTE Keys", "Flash Games - Struggling QTE", OPTION_FLAG_DISABLED)
+        _struggleModeOID = AddMenuOption("Struggle Game", _struggleModeName(_StruggleModeIndex()))   ; S453
+        _struggleLevelOID = AddSliderOption("Level Scaling", StorageUtil.GetFloatValue(None, "SNBaka.StruggleLevelScale", 100.0), "{0}%")
         AddEmptyOption()
         AddHeaderOption("NPC-vs-NPC Struggle (no QTE, auto-rolled)")
         _npcEscapeChanceOID = AddSliderOption("Victim Escape Chance", Main.fNPCEscapeChance, "{0}%")
@@ -1435,7 +1545,7 @@ Event OnPageReset(String page)
         _creatureFollowerHitOID = AddToggleOption("Escalate on Hit Mid-Combat (followers + player)", Main.bCreatureEscalateFollowersOnHit)
         _creatureSceneOID     = AddToggleOption("Escalate to Sex After Win", Main.bCreatureSceneAllowed)
         _llmGateOID           = AddToggleOption("LLM Decides Escalations",   Main.bLLMGateEscalation)
-        _tattooAskOID         = AddToggleOption("LLM Chooses Tattoo Designs", Main.bTattooSelectAsk)    ; REV-178e rider 4 / S250
+        _tattooAskOID         = AddToggleOption("LLM Chooses Tattoo Designs", _S457B("DeD.ST.SelectAsk", 1))    ; REV-178e rider 4 / S250
         _notifyOID            = AddToggleOption("Show Corner Notifications", Main.bShowNotifications)
         ; REV-109: "Enable Debug Logging" moved to the Settings page (framework-level).
         ; REV-145 fold-in: "Victim Sex Allowed" (iCreatureVictimSex) folds under the
@@ -1459,7 +1569,7 @@ Event OnPageReset(String page)
         Else
             _lapSitOID = AddToggleOption("Lap Sitting Actions (not installed)", False, OPTION_FLAG_DISABLED)
         EndIf
-    ElseIf page == "Cum Effects" && Main
+    ElseIf page == "Cum Effects"   ; S457: the Cum module's page (its plugin gates it in _BuildPages)
         ; REV-80: promoted from the dissolved Plugins page (one integration,
         ; one page). REV-63 detection toggles, presence-gated as before.
         ; REV-134c: More Cum (register 24) finally built HERE (the live MCM)
@@ -1470,7 +1580,7 @@ Event OnPageReset(String page)
         ; AddTextOption static row directly under its toggle.
         SetCursorFillMode(TOP_TO_BOTTOM)
         AddHeaderOption("Cum Detection (OCum / SexLab)")
-        If Main._OCumInstalled()
+        If _CumOn()
             ; REV-134d (R2, user-ruled 2026-10-21, names verbatim): the Cum-page
             ; redesign -- "Cum Cues Module Toggle" (renamed from "Cum Cues (OCum +
             ; SexLab climax proxy)"); the "SexLab Climax Proxy Share" toggle is
@@ -1483,20 +1593,20 @@ Event OnPageReset(String page)
             ; the REV-134c static AddTextOption description rows are REMOVED per
             ; the user's ruling ("remove subtext description once tooltip
             ; replacement is made").
-            _cumDetectOID = AddToggleOption("Cum Cues Module Toggle", Main.bCumDetectionEnabled)
-            If Main.bCumDetectionEnabled
+            _cumDetectOID = AddToggleOption("Cum Cues Module Toggle", _S457B("DeD.Cum.Detection", 1))
+            If _S457B("DeD.Cum.Detection", 1)
                 _decalOID = AddMenuOption("Decal Source Selection", _decalSourceLabel())
                 _cumExtraOID = AddMenuOption("Extra Decal Source", _cumExtraLabel())
             Else
                 _decalOID = AddMenuOption("Decal Source Selection", _decalSourceLabel(), OPTION_FLAG_DISABLED)
                 _cumExtraOID = AddMenuOption("Extra Decal Source", _cumExtraLabel(), OPTION_FLAG_DISABLED)
             EndIf
-            If Main.bCumDetectionEnabled
-                _moreCumOID = AddToggleOption("More Cum", Main.bMoreCumEnabled)
+            If _S457B("DeD.Cum.Detection", 1)
+                _moreCumOID = AddToggleOption("More Cum", _S457B("DeD.Cum.MoreCum", 0))
                 ; REV-134f: Follow-up Prompt -- same gating posture as More Cum
                 ; (user-ruled name verbatim; tooltip text is the user's verbatim
                 ; ruling, delivered as SetInfoText on highlight per REV-134d R2).
-                _cumFollowUpOID = AddToggleOption("Follow-up Prompt", Main.bCumFollowUpNarration)
+                _cumFollowUpOID = AddToggleOption("Follow-up Prompt", _S457B("DeD.Cum.FollowUp", 0))
                 ; REV-161 4.4: the ambient cadence slider (label = register DRAFT;
                 ; key SNBaka.CumAmbientCadence, default 60s = the historic cadence).
                 _cumAmbCadOID = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), "{0}s")
@@ -1504,8 +1614,8 @@ Event OnPageReset(String page)
                 _cumHoldOID = AddToggleOption("Cum Lasts Overrides Decal Timers", StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1)
                 _cumDrawOID = AddToggleOption("Draw Decals OCum Skips", StorageUtil.GetIntValue(None, "SNBaka.CumDrawMissing", 1) == 1)
             Else
-                _moreCumOID = AddToggleOption("More Cum", Main.bMoreCumEnabled, OPTION_FLAG_DISABLED)
-                _cumFollowUpOID = AddToggleOption("Follow-up Prompt", Main.bCumFollowUpNarration, OPTION_FLAG_DISABLED)
+                _moreCumOID = AddToggleOption("More Cum", _S457B("DeD.Cum.MoreCum", 0), OPTION_FLAG_DISABLED)
+                _cumFollowUpOID = AddToggleOption("Follow-up Prompt", _S457B("DeD.Cum.FollowUp", 0), OPTION_FLAG_DISABLED)
                 _cumAmbCadOID = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), "{0}s", OPTION_FLAG_DISABLED)
                 _cumLifeOID = AddSliderOption("Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), "{0} min", OPTION_FLAG_DISABLED)
                 _cumHoldOID = AddToggleOption("Cum Lasts Overrides Decal Timers", StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1, OPTION_FLAG_DISABLED)
@@ -1522,35 +1632,35 @@ Event OnPageReset(String page)
             _cumHoldOID     = -1
             _cumDrawOID     = -1
         EndIf
-    ElseIf page == "Fill Her Up" && Main
+    ElseIf page == "Fill Her Up"   ; S457: the FHU module's page (its plugin gates it in _BuildPages)
         ; REV-80: promoted from the dissolved Plugins page (one integration,
         ; one page). Presence-greyed at page level when the mod is absent.
         ; REV-134c: description row added (user ruling: vague names).
         SetCursorFillMode(TOP_TO_BOTTOM)
         AddHeaderOption("FHU Inflation Awareness")
-        If Main._FHUInstalled()
+        If _FHUOn()
             ; REV-159 3.2(b) (USER-PROVIDED verbatim): title "Inflation Level
             ; Cues (Fill Her Up)" -> "Module Toggle - Fill Her Up Awareness";
             ; the three-row subtext RETIRED in favor of the tooltip delivered
             ; as SetInfoText on highlight (the SetInfoText pattern, the
             ; REV-134d R2 precedent): "Enable/disable cues and reactions for
             ; Fill Her Up Baka" (user-quoted).
-            _fhuAwareOID = AddToggleOption("Module Toggle - Fill Her Up Awareness", Main.bFHUInflationEnabled)
+            _fhuAwareOID = AddToggleOption("Module Toggle - Fill Her Up Awareness", _S457B("DeD.FHU.Enabled", 1))
             ; REV-153: Follow-up Prompt -- same gating posture as the Cum
             ; Effects page's 134f toggle (greyed when the cue module is off;
             ; label DRAFT per the exchange shape, tooltip on highlight).
-            If Main.bFHUInflationEnabled
-                _fhuNarrOID = AddToggleOption("Follow-up Prompt", Main.bFHUInflateNarration)
+            If _S457B("DeD.FHU.Enabled", 1)
+                _fhuNarrOID = AddToggleOption("Follow-up Prompt", _S457B("DeD.FHU.InflateNarration", 0))
             Else
-                _fhuNarrOID = AddToggleOption("Follow-up Prompt", Main.bFHUInflateNarration, OPTION_FLAG_DISABLED)
+                _fhuNarrOID = AddToggleOption("Follow-up Prompt", _S457B("DeD.FHU.InflateNarration", 0), OPTION_FLAG_DISABLED)
             EndIf
             ; REV-154: the ambient bystander surfaces -- same gating posture as
             ; the Follow-up Prompt toggle (greyed when the cue module is off;
             ; labels/tooltips = register entry-34 DRAFTs, the user's pen).
-            Int iAmbFlags = OPTION_FLAG_DISABLED * ((!Main.bFHUInflationEnabled) as Int)
-            _fhuAmbNarrOID = AddToggleOption("Ambient Narration", Main.bFHUAmbientNarration, iAmbFlags)
-            _fhuNoticeOID = AddSliderOption("Noticeable Band", Main.iFHUAmbientNoticeBand as Float, "{0}%", iAmbFlags)
-            _fhuHeavyOID = AddSliderOption("Heavy Band", Main.iFHUAmbientHeavyBand as Float, "{0}%", iAmbFlags)
+            Int iAmbFlags = OPTION_FLAG_DISABLED * ((!_S457B("DeD.FHU.Enabled", 1)) as Int)
+            _fhuAmbNarrOID = AddToggleOption("Ambient Narration", _S457B("DeD.FHU.AmbientNarration", 1), iAmbFlags)
+            _fhuNoticeOID = AddSliderOption("Noticeable Band", _S457I("DeD.FHU.NoticeBand", 30) as Float, "{0}%", iAmbFlags)
+            _fhuHeavyOID = AddSliderOption("Heavy Band", _S457I("DeD.FHU.HeavyBand", 60) as Float, "{0}%", iAmbFlags)
             ; REV-161 4.4: the ambient cadence slider (label = register DRAFT;
             ; key SNBaka.FHUAmbientCadence, default 60s = the REV-154 historic
             ; cadence, read live at every pass -- no re-arm needed).
@@ -1591,7 +1701,7 @@ Event OnPageReset(String page)
         If !_stP
             _stP = Game.GetPlayer()
         EndIf
-        If SNBaka_SlaveTatsModule.Installed()
+        If _PluginUp("SlaveTats.esp") && DeDService.ModuleActive("slavetats")   ; S457 L5: the registry, not the module's script
             _stEnabledOID = AddToggleOption("Module Enabled",               StorageUtil.GetIntValue(_stP,  "SNBaka.ST.Enabled",           1) == 1)
             ; Tattoo T1 / leg 5: the auto-apply slot sets (D-T1, D-T2), the set picker and the manual
             ; Refresh are retired - packs rescan on every game load and per-pack choices live in the
@@ -1732,16 +1842,21 @@ Event OnOptionSelect(Int option)
     If option == _selfTestOID    ; S367: runs after the menu closes (game time does not pass in menus)
         SetTextOptionValue(_selfTestOID, "close the menu")
         Debug.Trace("[DeD.Test] self-test requested from the MCM")
+        _selfTestNext = True
         RegisterForSingleUpdate(2.0)
         ShowMessage("The self-test starts 2 seconds after you close the menu. Stand somewhere safe; it takes about a minute and ends with a summary box.", False)
         Return
     EndIf
+    If option == _dedDirectorUnbindOID && _dedDirectorUnbindOID != -1   ; S467
+        _SetDeDKey("DeD.Key.Director", -1, "MCM unbind")
+        SetKeyMapOptionValue(_dedDirectorKeyOID, -1)
+        SetOptionFlags(option, OPTION_FLAG_DISABLED)
+        Return
+    EndIf
     If option == _dedPoseRingUnbindOID && _dedPoseRingUnbindOID != -1   ; S438
-        StorageUtil.SetIntValue(None, "DeD.Key.PoseRing", -1)
+        _SetDeDKey("DeD.Key.PoseRing", -1, "MCM unbind")   ; S457 D3
         SetKeyMapOptionValue(_dedPoseRingKeyOID, -1)
         SetOptionFlags(option, OPTION_FLAG_DISABLED)
-        SendModEvent("SNAnimGS_RingConfig")
-        Debug.Trace("[DeD_MCM] Pose ring key unbound -- S438")
         Return
     EndIf
     If option == _dedOpenUnbindOID || option == _dedSpankUnbindOID   ; S331
@@ -1751,16 +1866,14 @@ Event OnOptionSelect(Int option)
             uKey = "DeD.Key.Spank"
             uOID = _dedSpankKeyOID
         EndIf
-        StorageUtil.SetIntValue(None, uKey, -1)
+        _SetDeDKey(uKey, -1, "MCM unbind")   ; S457 D3
         SetKeyMapOptionValue(uOID, -1)
         SetOptionFlags(option, OPTION_FLAG_DISABLED)
-        Debug.Trace("[DeDService][PANEL] " + uKey + " unbound from the MCM -- S331")
-        _RegisterDeDKeys()
         Return
     EndIf
     If option == _enabledOID
-        Main.bEnabled = !Main.bEnabled
-        SetToggleOptionValue(_enabledOID, Main.bEnabled)
+        _S457Set("DeD.fw.enabled", 1 - _S457I("DeD.fw.enabled", 1), "fw|enabled")
+        SetToggleOptionValue(_enabledOID, _S457B("DeD.fw.enabled", 1))
     ElseIf option == _panicOID
         Int stuck = Main.PanicReset()
         Debug.Notification("Baka: emergency reset done - " + stuck + " actor(s) had a stuck state.")
@@ -1774,13 +1887,12 @@ Event OnOptionSelect(Int option)
             Debug.Notification("Lap Sitting actions disabled and removed from the action menu.")
         EndIf
     ElseIf option == _cumDetectOID
-        Main.bCumDetectionEnabled = !Main.bCumDetectionEnabled
-        SetToggleOptionValue(_cumDetectOID, Main.bCumDetectionEnabled)
-        SetOptionFlags(_decalOID, OPTION_FLAG_DISABLED * ((!Main.bCumDetectionEnabled) as Int))
-        SetOptionFlags(_moreCumOID, OPTION_FLAG_DISABLED * ((!Main.bCumDetectionEnabled) as Int))
-        SetOptionFlags(_cumFollowUpOID, OPTION_FLAG_DISABLED * ((!Main.bCumDetectionEnabled) as Int))
-        If Main.bCumDetectionEnabled
-            Main.Setup()
+        _S457Set("DeD.Cum.Detection", 1 - _S457I("DeD.Cum.Detection", 1), "cum|detection")
+        SetToggleOptionValue(_cumDetectOID, _S457B("DeD.Cum.Detection", 1))
+        SetOptionFlags(_decalOID, OPTION_FLAG_DISABLED * ((!_S457B("DeD.Cum.Detection", 1)) as Int))
+        SetOptionFlags(_moreCumOID, OPTION_FLAG_DISABLED * ((!_S457B("DeD.Cum.Detection", 1)) as Int))
+        SetOptionFlags(_cumFollowUpOID, OPTION_FLAG_DISABLED * ((!_S457B("DeD.Cum.Detection", 1)) as Int))
+        If _S457B("DeD.Cum.Detection", 1)
             Debug.Notification("Cum cues enabled.")
         Else
             Debug.Notification("Cum cues disabled.")
@@ -1796,9 +1908,9 @@ Event OnOptionSelect(Int option)
         ; -- the §148 wrong-script fix). Default is OFF (motherboard property
         ; flipped with this rev); the extras router (SNBaka_CumDetectionModule
         ; L302) reads the property live, no re-arm needed.
-        Main.bMoreCumEnabled = !Main.bMoreCumEnabled
-        SetToggleOptionValue(_moreCumOID, Main.bMoreCumEnabled)
-        If Main.bMoreCumEnabled
+        _S457Set("DeD.Cum.MoreCum", 1 - _S457I("DeD.Cum.MoreCum", 0), "cum|morecum")
+        SetToggleOptionValue(_moreCumOID, _S457B("DeD.Cum.MoreCum", 0))
+        If _S457B("DeD.Cum.MoreCum", 0)
             Debug.Notification("More Cum enabled: finishes will apply extra decals on additional body parts.")
         Else
             Debug.Notification("More Cum disabled.")
@@ -1808,36 +1920,36 @@ Event OnOptionSelect(Int option)
         ; ambient cum cue. Read live at every ambient tick -- no re-arm needed;
         ; OFF removes the narration line entirely (cue stays, per the REV-134d
         ; cue-only anatomy verdict which is this property's default).
-        Main.bCumFollowUpNarration = !Main.bCumFollowUpNarration
-        SetToggleOptionValue(_cumFollowUpOID, Main.bCumFollowUpNarration)
-        If Main.bCumFollowUpNarration
+        _S457Set("DeD.Cum.FollowUp", 1 - _S457I("DeD.Cum.FollowUp", 0), "cum|followup")
+        SetToggleOptionValue(_cumFollowUpOID, _S457B("DeD.Cum.FollowUp", 0))
+        If _S457B("DeD.Cum.FollowUp", 0)
             Debug.Notification("Follow-up Prompt enabled: ambient cum cues also produce a direct narration line.")
         Else
             Debug.Notification("Follow-up Prompt disabled.")
         EndIf
     ElseIf option == _fhuAwareOID
-        Main.bFHUInflationEnabled = !Main.bFHUInflationEnabled
-        SetToggleOptionValue(_fhuAwareOID, Main.bFHUInflationEnabled)
+        _S457Set("DeD.FHU.Enabled", 1 - _S457I("DeD.FHU.Enabled", 1), "fhu|enabled")
+        SetToggleOptionValue(_fhuAwareOID, _S457B("DeD.FHU.Enabled", 1))
         ; REV-153: keep the Follow-up Prompt toggle's flag in step with the
         ; cue module toggle (the 134f SetOptionFlags posture).
-        SetOptionFlags(_fhuNarrOID, OPTION_FLAG_DISABLED * ((!Main.bFHUInflationEnabled) as Int))
+        SetOptionFlags(_fhuNarrOID, OPTION_FLAG_DISABLED * ((!_S457B("DeD.FHU.Enabled", 1)) as Int))
         ; REV-154: the ambient surfaces grey in step with the cue module toggle
         ; (the 134f SetOptionFlags posture, extended to the narr toggle + both
         ; band sliders).
-        Int iAmbFlags = OPTION_FLAG_DISABLED * ((!Main.bFHUInflationEnabled) as Int)
+        Int iAmbFlags = OPTION_FLAG_DISABLED * ((!_S457B("DeD.FHU.Enabled", 1)) as Int)
         SetOptionFlags(_fhuAmbNarrOID, iAmbFlags)
         SetOptionFlags(_fhuNoticeOID, iAmbFlags)
         SetOptionFlags(_fhuHeavyOID, iAmbFlags)
-        Main.Setup()   ; re-arms or disarms the level poll right now
+        ; S457: the DeD_ModuleSettings event re-arms or disarms the FHU host's level poll (DeD_FHUHost.Setup)
     ElseIf option == _fhuNarrOID
         ; REV-153 (user-ruled 2026-10-24, the 134f Follow-up Prompt pattern
         ; applied to FHU): optional direct narration for the inflation cue.
         ; Read live at every inflate fire -- no re-arm needed; OFF removes the
         ; narration event entirely (the cue stays, per the 134f cue-only
         ; anatomy verdict which is this property's default).
-        Main.bFHUInflateNarration = !Main.bFHUInflateNarration
-        SetToggleOptionValue(_fhuNarrOID, Main.bFHUInflateNarration)
-        If Main.bFHUInflateNarration
+        _S457Set("DeD.FHU.InflateNarration", 1 - _S457I("DeD.FHU.InflateNarration", 0), "fhu|narration")
+        SetToggleOptionValue(_fhuNarrOID, _S457B("DeD.FHU.InflateNarration", 0))
+        If _S457B("DeD.FHU.InflateNarration", 0)
             Debug.Notification("Follow-up Prompt enabled: inflation cues also produce a direct narration line.")
         Else
             Debug.Notification("Follow-up Prompt disabled.")
@@ -1848,9 +1960,9 @@ Event OnOptionSelect(Int option)
         ; re-arm needed; OFF removes the narration event entirely (the
         ; ambient cue stays, per the 134d cue-only anatomy verdict which is
         ; this property's default). Notification text = register entry-34 DRAFT.
-        Main.bFHUAmbientNarration = !Main.bFHUAmbientNarration
-        SetToggleOptionValue(_fhuAmbNarrOID, Main.bFHUAmbientNarration)
-        If Main.bFHUAmbientNarration
+        _S457Set("DeD.FHU.AmbientNarration", 1 - _S457I("DeD.FHU.AmbientNarration", 1), "fhu|ambient")
+        SetToggleOptionValue(_fhuAmbNarrOID, _S457B("DeD.FHU.AmbientNarration", 1))
+        If _S457B("DeD.FHU.AmbientNarration", 1)
             Debug.Notification("Ambient Narration enabled: ambient bystander cues also produce a direct narration line.")
         Else
             Debug.Notification("Ambient Narration disabled.")
@@ -1881,7 +1993,7 @@ Event OnOptionSelect(Int option)
     ElseIf option == _stEscalOID
         _ST_Toggle("SNBaka.ST.ApplyOnEscalation", _stEscalOID, 0)
     ElseIf option == _stRefreshOID
-        SNBaka_SlaveTatsModule.RefreshPacks()
+        _STRequest("refresh_packs")   ; S457 L5
         Actor stP1 = Game.GetPlayer()
         If !stP1
             stP1 = Game.GetPlayer()
@@ -1891,7 +2003,7 @@ Event OnOptionSelect(Int option)
     ElseIf option == _stPickOID
         ; REV-72 dogfood fix: the set picker had no in-game entry point (OpenSetMenu was
         ; dead code). Close the MCM first — PrismaUI modal needs the game input focus.
-        SNBaka_SlaveTatsModule.OpenSetMenu()
+        _STRequest("open_set_menu")   ; S457 L5
     ElseIf option == _stDefaultColorOID
         ; REV-74: cycle Default -> Black -> Red -> Crimson -> Dark Red -> Blue -> Green
         ; -> Purple -> Pink -> Default. Stored as the 0xRRGGBB int the module reads
@@ -1924,14 +2036,6 @@ Event OnOptionSelect(Int option)
         If Main.bAnimatedTearsEnabled && !Main.TearSpell
             Main.TearSpell = Game.GetFormFromFile(0x000802, "EmoTears4NPCs.esp") as Spell
         EndIf
-    ElseIf option == _playerTargetOID
-        ; REV-145: the central player-target policy (SNBaka.PlayerTargetPolicy,
-        ; player-keyed, default OFF; the REV-144 bPlayerCanBeSpanked/bPlayerCanBeTarget
-        ; fold-ins). The motherboard gates read it live on every consult.
-        Actor pol = Game.GetPlayer()
-        Int v = 1 - StorageUtil.GetIntValue(pol, "SNBaka.PlayerTargetPolicy", 0)
-        StorageUtil.SetIntValue(pol, "SNBaka.PlayerTargetPolicy", v)
-        SetToggleOptionValue(_playerTargetOID, v == 1)
     ; [REV-174a A34b] GS's player-target toggle (GSAnim.PlayerTargetable,
     ; None-keyed, default OFF -- the exact key the GS roster gate + _PoseVibe
     ; guard + lane backstop read; read live, no re-arm needed).
@@ -1980,6 +2084,9 @@ Event OnOptionSelect(Int option)
     ; downstream when OFF -- the composers read the key fresh per fire).
     ElseIf option == _bakaCaseCueOID
         _GS_Toggle("SNBaka.CaseInCue", _bakaCaseCueOID, 1)
+    ElseIf option == _slHoldOID
+        _GS_Toggle("DeD.SLHold.On", _slHoldOID, 1)
+        Debug.Trace("[DeD_MCM] Hold SexLab Starts = " + StorageUtil.GetIntValue(None, "DeD.SLHold.On", 1) + " -- S470")
     ElseIf option == _gsCaseCueOID
         _GS_Toggle("GSAnim.CaseInCue", _gsCaseCueOID, 1)
     ; REV-167 t3 (entry 44, §3.4): the selection toggles.
@@ -2052,6 +2159,14 @@ Event OnOptionSelect(Int option)
             SkyrimNetApi.UnregisterAction("SellToSlavery")
             Debug.Notification("Sell to Slavery disabled and removed from the action menu.")
         EndIf
+    ElseIf option == _fsmKnowOID && _fsmKnowOID >= 0   ; S456 B5
+        Bool kn = StorageUtil.GetIntValue(None, "SNBaka.FSMKnow", 1) == 0
+        StorageUtil.SetIntValue(None, "SNBaka.FSMKnow", kn as Int)
+        SetToggleOptionValue(_fsmKnowOID, kn)
+    ElseIf option == _fsmBioOID && _fsmBioOID >= 0   ; S456 B5
+        Bool bi = StorageUtil.GetIntValue(None, "SNBaka.FSMBio", 1) == 0
+        StorageUtil.SetIntValue(None, "SNBaka.FSMBio", bi as Int)
+        SetToggleOptionValue(_fsmBioOID, bi)
     ElseIf option == _followerSlaveryOID
         Main.bFollowerSlavery = !Main.bFollowerSlavery
         SetToggleOptionValue(_followerSlaveryOID, Main.bFollowerSlavery)
@@ -2093,14 +2208,14 @@ Event OnOptionSelect(Int option)
         Main.bLLMGateEscalation = !Main.bLLMGateEscalation
         SetToggleOptionValue(_llmGateOID, Main.bLLMGateEscalation)
     ElseIf option == _tattooAskOID    ; REV-178e rider 4 / S250
-        Main.bTattooSelectAsk = !Main.bTattooSelectAsk
-        SetToggleOptionValue(_tattooAskOID, Main.bTattooSelectAsk)
+        _S457Set("DeD.ST.SelectAsk", 1 - _S457I("DeD.ST.SelectAsk", 1), "slavetats|selectask")   ; S457: the SlaveTats host reads it
+        SetToggleOptionValue(_tattooAskOID, _S457B("DeD.ST.SelectAsk", 1))
     ElseIf option == _notifyOID
         Main.bShowNotifications = !Main.bShowNotifications
         SetToggleOptionValue(_notifyOID, Main.bShowNotifications)
     ElseIf option == _debugLogOID
-        Main.bDebugLog = !Main.bDebugLog
-        SetToggleOptionValue(_debugLogOID, Main.bDebugLog)
+        _S457Set("DeD.fw.debuglog", 1 - _S457I("DeD.fw.debuglog", 1), "fw|debuglog")
+        SetToggleOptionValue(_debugLogOID, _S457B("DeD.fw.debuglog", 1))
     ElseIf option == _humanOnHitOID
         Main.bHumanEscalateOnHit = !Main.bHumanEscalateOnHit
         SetToggleOptionValue(_humanOnHitOID, Main.bHumanEscalateOnHit)
@@ -2114,20 +2229,24 @@ EndEvent
 ; SNAcheron.GetUpKey StorageUtil key the bridge's own MCM used (identical defaults/handling;
 ; the bridge quest reads it every tick, so no nudge is needed for a keybind).
 Event OnOptionKeyMapChange(Int option, Int keyCode, String conflictControl, String conflictName)
+    If option == _dedDirectorKeyOID && _dedDirectorKeyOID != -1   ; S467
+        _SetDeDKey("DeD.Key.Director", keyCode, "MCM")
+        SetKeyMapOptionValue(option, keyCode)
+        SetOptionFlags(_dedDirectorUnbindOID, _UnbindFlag("DeD.Key.Director"))
+        Return
+    EndIf
     If option == _dedPoseRingKeyOID && _dedPoseRingKeyOID != -1   ; S438: the GS DLL reads the key on this event
-        StorageUtil.SetIntValue(None, "DeD.Key.PoseRing", keyCode)
+        _SetDeDKey("DeD.Key.PoseRing", keyCode, "MCM")   ; S457 D3: the one writer
         SetKeyMapOptionValue(option, keyCode)
         SetOptionFlags(_dedPoseRingUnbindOID, _UnbindFlag("DeD.Key.PoseRing"))
-        SendModEvent("SNAnimGS_RingConfig")
-        Debug.Trace("[DeD_MCM] Pose ring key set to " + keyCode + " -- S438")
         Return
     EndIf
     If option == _dedOpenKeyOID || option == _dedSpankKeyOID
         ; S319: -1 = unmapped (OPTION_FLAG_WITH_UNMAP); re-register at once.
         If option == _dedOpenKeyOID
-            StorageUtil.SetIntValue(None, "DeD.Key.Open", keyCode)
+            _SetDeDKey("DeD.Key.Open", keyCode, "MCM")
         Else
-            StorageUtil.SetIntValue(None, "DeD.Key.Spank", keyCode)
+            _SetDeDKey("DeD.Key.Spank", keyCode, "MCM")
         EndIf
         SetKeyMapOptionValue(option, keyCode)
         If option == _dedOpenKeyOID   ; S331: the Unbind row follows the key
@@ -2135,7 +2254,6 @@ Event OnOptionKeyMapChange(Int option, Int keyCode, String conflictControl, Stri
         Else
             SetOptionFlags(_dedSpankUnbindOID, _UnbindFlag("DeD.Key.Spank"))
         EndIf
-        _RegisterDeDKeys()
         Return
     EndIf
 EndEvent
@@ -2152,7 +2270,7 @@ EndEvent
 ; ============================================================================
 Bool Function _decalSourceAvailable(Int i)
     If i == 0
-        Return Main && Main._OCumInstalled()
+        Return _CumOn()
     ElseIf i == 1
         Return SkyrimNet_BakaSL.Installed()
     ElseIf i == 2
@@ -2274,7 +2392,7 @@ EndFunction
 String Function _decalSourceLabel()
     Int sel = 0
     If Main
-        sel = Main.iDecalSource
+        sel = _S457I("DeD.Cum.DecalSource", 0)
     EndIf
     If _decalSourceAvailable(sel)
         Return _decalSourceName(sel)
@@ -2317,7 +2435,7 @@ Event OnOptionMenuOpen(Int option)
         SetMenuDialogOptions(_decalSourceNames())
         Int sel = 0
         If Main
-            sel = Main.iDecalSource
+            sel = _S457I("DeD.Cum.DecalSource", 0)
         EndIf
         SetMenuDialogStartIndex(_decalSourceMenuIndex(sel))
         SetMenuDialogDefaultIndex(0)
@@ -2325,12 +2443,20 @@ Event OnOptionMenuOpen(Int option)
         SetMenuDialogOptions(_backendNames())
         SetMenuDialogStartIndex(Main.iSexBackend)
         SetMenuDialogDefaultIndex(0)
+    ElseIf option == _struggleModeOID   ; S453
+        SetMenuDialogOptions(_struggleModeNames())
+        SetMenuDialogStartIndex(_StruggleModeIndex())
+        SetMenuDialogDefaultIndex(0)
     ElseIf option == _creatureBackendOID
         SetMenuDialogOptions(_backendNames())
         SetMenuDialogStartIndex(Main.iCreatureBackend)
         SetMenuDialogDefaultIndex(0)
     ; REV-145: the _creatureVictimSexOID/_femaleOnlyOID legs are RETIRED with
     ; their rows (the SS-C fold); the _ambientSexOID dropdown replaces them.
+    ElseIf option == _playerTargetOID   ; S467 Ask level: Off / Ask first / On
+        SetMenuDialogOptions(_PlayerTargetLevelNames())
+        SetMenuDialogStartIndex(_PlayerTargetLevel())
+        SetMenuDialogDefaultIndex(0)
     ElseIf option == _ambientSexOID
         SetMenuDialogOptions(_targetSexLevelNames())
         SetMenuDialogStartIndex(Main._TargetSexLevel() - 1)
@@ -2389,6 +2515,14 @@ Event OnOptionMenuOpen(Int option)
         SetMenuDialogOptions(_execGateNames())
         SetMenuDialogStartIndex(_ExecGateLevel())
         SetMenuDialogDefaultIndex(0)
+    ElseIf option == _sellDestOID && _sellDestOID >= 0   ; S456
+        SetMenuDialogOptions(_SellDestNames())
+        SetMenuDialogStartIndex(_pClamp(StorageUtil.GetIntValue(None, "SNBaka.SellDest", 0), 2, 0))
+        SetMenuDialogDefaultIndex(0)
+    ElseIf option == _enslaveDestOID && _enslaveDestOID >= 0   ; S456
+        SetMenuDialogOptions(_EnslaveDestNames())
+        SetMenuDialogStartIndex(_pClamp(StorageUtil.GetIntValue(None, "SNBaka.EnslaveDest", 0), 2, 0))
+        SetMenuDialogDefaultIndex(0)
     EndIf
 EndEvent
 
@@ -2407,18 +2541,27 @@ Event OnOptionMenuAccept(Int option, Int index)
         ; reads it live (no re-arm needed).
         Int[] vals = _decalSourceValues()
         If index >= 0 && index < vals.Length
-            Main.iDecalSource = vals[index]
-            SetMenuOptionValue(_decalOID, _decalSourceName(Main.iDecalSource))
-            Debug.Notification("Decal source set - " + _decalSourceName(Main.iDecalSource))
+            _S457Set("DeD.Cum.DecalSource", vals[index], "cum|decalsource")
+            SetMenuOptionValue(_decalOID, _decalSourceName(_S457I("DeD.Cum.DecalSource", 0)))
+            Debug.Notification("Decal source set - " + _decalSourceName(_S457I("DeD.Cum.DecalSource", 0)))
         EndIf
     ElseIf option == _sexBackendOID
         Main.iSexBackend = index
         SetMenuOptionValue(_sexBackendOID, _backendName(index))
+    ElseIf option == _struggleModeOID   ; S453
+        If index >= 0 && index <= 2
+            StorageUtil.SetIntValue(None, "SNBaka.StruggleMode", index)
+            SetMenuOptionValue(_struggleModeOID, _struggleModeName(index))
+            Debug.Trace("[SNBaka] MCM: struggle game = " + index + " -- S453")
+        EndIf
     ElseIf option == _creatureBackendOID
         Main.iCreatureBackend = index
         SetMenuOptionValue(_creatureBackendOID, _backendName(index))
     ; REV-145: the _creatureVictimSexOID/_femaleOnlyOID legs are RETIRED with
     ; their rows (the SS-C fold); the _ambientSexOID dropdown replaces them.
+    ElseIf option == _playerTargetOID   ; S467 Ask level
+        _SetPlayerTargetLevel(index)
+        SetMenuOptionValue(_playerTargetOID, _PlayerTargetLevelName(_PlayerTargetLevel()))
     ElseIf option == _ambientSexOID
         ; Ruling (c), the SS-C level mapping. Labels USER-AUTHORED, register-
         ; cited. The motherboard gates read the level live on every consult.
@@ -2466,9 +2609,9 @@ Event OnOptionMenuAccept(Int option, Int index)
         StorageUtil.SetIntValue(None, "SNBaka.MephalaTarget", index)
         SetMenuOptionValue(_mephTgtOID, _selTargetName(index))
         Debug.Notification("Mephala target pool set - " + _selTargetName(index))
-        If index == 1
+        If index == 1 && _PlayerTargetLevel() == 0   ; S467: Ask first stays Ask first
             StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", 1)
-            SetToggleOptionValue(_playerTargetOID, True)
+            SetMenuOptionValue(_playerTargetOID, _PlayerTargetLevelName(_PlayerTargetLevel()))
             Debug.Notification("Player targeting enabled (NPCs May Target You)")
         EndIf
     ElseIf option == _molagMethodOID
@@ -2492,9 +2635,9 @@ Event OnOptionMenuAccept(Int option, Int index)
         StorageUtil.SetIntValue(None, "SNBaka.MolagBalTarget", index)
         SetMenuOptionValue(_molagTgtOID, _selTargetName(index))
         Debug.Notification("Molag Bal target pool set - " + _selTargetName(index))
-        If index == 1
+        If index == 1 && _PlayerTargetLevel() == 0   ; S467: Ask first stays Ask first
             StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", 1)
-            SetToggleOptionValue(_playerTargetOID, True)
+            SetMenuOptionValue(_playerTargetOID, _PlayerTargetLevelName(_PlayerTargetLevel()))
             Debug.Notification("Player targeting enabled (NPCs May Target You)")
         EndIf
     ElseIf option == _sangMethodOID
@@ -2555,8 +2698,33 @@ Event OnOptionMenuAccept(Int option, Int index)
         ; every fire.
         _SetExecGateLevel(index)
         SetMenuOptionValue(_execGateOID, _execGateName(index))
+    ElseIf option == _sellDestOID && _sellDestOID >= 0   ; S456
+        index = _pClamp(index, 2, 0)
+        StorageUtil.SetIntValue(None, "SNBaka.SellDest", index)
+        SetMenuOptionValue(_sellDestOID, _SellDestNames()[index])
+    ElseIf option == _enslaveDestOID && _enslaveDestOID >= 0   ; S456
+        index = _pClamp(index, 2, 0)
+        StorageUtil.SetIntValue(None, "SNBaka.EnslaveDest", index)
+        SetMenuOptionValue(_enslaveDestOID, _EnslaveDestNames()[index])
     EndIf
 EndEvent
+
+; S456 (R-SA1): the destination names (drafts, register 142). Index = the stored value.
+String[] Function _SellDestNames()
+    String[] a = new String[3]
+    a[0] = "Slave Auction"
+    a[1] = "Simple Slavery++"
+    a[2] = "Either, at random"
+    Return a
+EndFunction
+
+String[] Function _EnslaveDestNames()
+    String[] a = new String[3]
+    a[0] = "Slave Auction"
+    a[1] = "Follower Slavery Mod"
+    a[2] = "Either, at random"
+    Return a
+EndFunction
 
 ; REV-93 Task 1 (port of the REV-92 block) - Execute-gate level names (user-ruled
 ; 2026-10-10; ASCII-only per the runtime-string ASCII rider).
@@ -2615,6 +2783,40 @@ String Function _targetSexLevelName(Int iLevel)
     Return "Only female targets"
 EndFunction
 
+; S467 Ask level: the row's three places - 0 Off, 1 Ask first, 2 On - over SNBaka.PlayerTargetPolicy 0 / 2 / 1.
+Int Function _PlayerTargetLevel()
+    Int v = StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", 0)
+    If v == 2
+        Return 1
+    ElseIf v == 1
+        Return 2
+    EndIf
+    Return 0
+EndFunction
+
+Function _SetPlayerTargetLevel(Int aiLevel)
+    Int v = 0
+    If aiLevel == 1
+        v = 2
+    ElseIf aiLevel == 2
+        v = 1
+    EndIf
+    StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", v)
+    Debug.Trace("[DeD_MCM] NPCs May Target You = " + _PlayerTargetLevelName(aiLevel) + " (policy " + v + ") -- S467")
+EndFunction
+
+String[] Function _PlayerTargetLevelNames()
+    String[] n = new String[3]
+    n[0] = "Off"
+    n[1] = "Ask first"
+    n[2] = "On"
+    Return n
+EndFunction
+
+String Function _PlayerTargetLevelName(Int aiLevel)
+    Return _PlayerTargetLevelNames()[_pClamp(aiLevel, 2, 0)]
+EndFunction
+
 ; Entry-30a DRAFT label read: the central player-target policy's live state.
 Bool Function _PlayerTargetPolicyOn()
     Actor p = Game.GetPlayer()
@@ -2650,6 +2852,31 @@ EndFunction
 
 String Function _victimSexName(Int i)
     Return _targetSexName(i)
+EndFunction
+
+; S453: the struggle game (SNBaka.StruggleMode)
+String[] Function _struggleModeNames()
+    String[] a = new String[3]
+    a[0] = "Auto"
+    a[1] = "Flash game"
+    a[2] = "Button mash"
+    Return a
+EndFunction
+
+String Function _struggleModeName(Int i)
+    String[] a = _struggleModeNames()
+    If i < 0 || i >= a.Length
+        i = 0
+    EndIf
+    Return a[i]
+EndFunction
+
+Int Function _StruggleModeIndex()
+    Int m = StorageUtil.GetIntValue(None, "SNBaka.StruggleMode", 0)
+    If m < 0 || m > 2
+        m = 0
+    EndIf
+    Return m
 EndFunction
 
 String[] Function _backendNames()
@@ -2941,14 +3168,14 @@ Event OnOptionSliderOpen(Int option)
     ElseIf option == _fhuNoticeOID
         ; REV-154: planner default 30 -- the percent-of-max floor for ambient
         ; bystander reactions (curious stares / suggestive comments).
-        SetSliderDialogStartValue(Main.iFHUAmbientNoticeBand as Float)
+        SetSliderDialogStartValue(_S457I("DeD.FHU.NoticeBand", 30) as Float)
         SetSliderDialogDefaultValue(60.0)
         SetSliderDialogRange(5.0, 95.0)
         SetSliderDialogInterval(5.0)
     ElseIf option == _fhuHeavyOID
         ; REV-154: planner default 60 -- the percent-of-max escalation floor
         ; (scandalized whispers).
-        SetSliderDialogStartValue(Main.iFHUAmbientHeavyBand as Float)
+        SetSliderDialogStartValue(_S457I("DeD.FHU.HeavyBand", 60) as Float)
         SetSliderDialogDefaultValue(60.0)
         SetSliderDialogRange(10.0, 100.0)
         SetSliderDialogInterval(5.0)
@@ -2956,22 +3183,22 @@ Event OnOptionSliderOpen(Int option)
     ; defaults = each arbiter's historic cadence).
     ElseIf option == _mephCadOID
         SetSliderDialogStartValue(StorageUtil.GetFloatValue(None, "SNBaka.MephalaCadence", 60.0))
-        SetSliderDialogDefaultValue(60.0)
+        SetSliderDialogDefaultValue(60.0)   ; S458: every Daedric mode defaults to 60 s (user)
         SetSliderDialogRange(15.0, 240.0)
         SetSliderDialogInterval(5.0)
     ElseIf option == _molagCadOID
         SetSliderDialogStartValue(StorageUtil.GetFloatValue(None, "SNBaka.MolagBalCadence", 60.0))
-        SetSliderDialogDefaultValue(60.0)
+        SetSliderDialogDefaultValue(60.0)   ; S458: every Daedric mode defaults to 60 s (user)
         SetSliderDialogRange(15.0, 240.0)
         SetSliderDialogInterval(5.0)
     ElseIf option == _sangCadOID
         SetSliderDialogStartValue(StorageUtil.GetFloatValue(None, "GSAnim.NudgeInterval", 60.0))
-        SetSliderDialogDefaultValue(60.0)
+        SetSliderDialogDefaultValue(60.0)   ; S458: every Daedric mode defaults to 60 s (user)
         SetSliderDialogRange(15.0, 240.0)
         SetSliderDialogInterval(5.0)
     ElseIf option == _sheoCadOID
         SetSliderDialogStartValue(StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", 60.0))
-        SetSliderDialogDefaultValue(60.0)
+        SetSliderDialogDefaultValue(60.0)   ; S458: every Daedric mode defaults to 60 s (user)
         SetSliderDialogRange(15.0, 240.0)
         SetSliderDialogInterval(5.0)
     ; REV-161 4.4: the three ambient cadence sliders (15s-240s for the two
@@ -2997,6 +3224,11 @@ Event OnOptionSliderOpen(Int option)
         SetSliderDialogDefaultValue(600.0)
         SetSliderDialogRange(60.0, 1800.0)
         SetSliderDialogInterval(30.0)
+    ElseIf option == _struggleLevelOID   ; S453
+        SetSliderDialogStartValue(StorageUtil.GetFloatValue(None, "SNBaka.StruggleLevelScale", 100.0))
+        SetSliderDialogDefaultValue(100.0)
+        SetSliderDialogRange(0.0, 200.0)
+        SetSliderDialogInterval(10.0)
     ElseIf option == _resistDifficultyOID
         SetSliderDialogStartValue(Main.fResistDifficulty)
         SetSliderDialogDefaultValue(70.0)
@@ -3108,14 +3340,14 @@ Event OnOptionSliderAccept(Int option, Float value)
         SetSliderOptionValue(_cooldownOID, value, "{0}s")
     ElseIf option == _fhuNoticeOID
         ; REV-154: read live at every poll tick -- no re-arm needed.
-        Main.iFHUAmbientNoticeBand = value as Int
+        _S457Set("DeD.FHU.NoticeBand", value as Int, "fhu|noticeband")
         SetSliderOptionValue(_fhuNoticeOID, value, "{0}%")
     ElseIf option == _stAmbientPctOID
         ; REV-156: read live at every daemon tick -- no re-arm needed.
         StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.ST.AmbientPct", value as Int)
         SetSliderOptionValue(_stAmbientPctOID, value, "{0}%")
     ElseIf option == _fhuHeavyOID
-        Main.iFHUAmbientHeavyBand = value as Int
+        _S457Set("DeD.FHU.HeavyBand", value as Int, "fhu|heavyband")
         SetSliderOptionValue(_fhuHeavyOID, value, "{0}%")
     ; REV-159 5.2: the cadence keys are read live at every daemon arm/tick and
     ; every muse/T3 gate (no re-arm needed).
@@ -3142,21 +3374,25 @@ Event OnOptionSliderAccept(Int option, Float value)
         SetSliderOptionValue(_fhuAmbCadOID, value, "{0}s")
     ElseIf option == _cumAmbCadOID
         StorageUtil.SetFloatValue(None, "SNBaka.CumAmbientCadence", value)
-        If Main && Main._OCumInstalled() && Main.bCumDetectionEnabled
-            SNBaka_CumDetectionModule.RearmAmbientRule()    ; S365 leg 2: the module's one arm site
+        If _CumOn() && _S457B("DeD.Cum.Detection", 1)
+            _S457Notify("cum|cadence")    ; S365 leg 2: the module's one arm site
             Debug.Trace("[SNBaka] MCM: cum ambient rule re-armed at " + value + "s cadence (REV-161 4.4)")
         EndIf
         SetSliderOptionValue(_cumAmbCadOID, value, "{0}s")
     ElseIf option == _cumLifeOID
         StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", value)
-        If Main && Main._OCumInstalled() && Main.bCumDetectionEnabled
-            SNBaka_CumDetectionModule.RearmAmbientRule()
+        If _CumOn() && _S457B("DeD.Cum.Detection", 1)
+            _S457Notify("cum|cadence")
         EndIf
         Debug.Trace("[SNBaka] MCM: cum lasts " + value + " min (S365 leg 2)")
         SetSliderOptionValue(_cumLifeOID, value, "{0} min")
     ElseIf option == _stAmbFloorOID
         StorageUtil.SetFloatValue(Game.GetPlayer(), "SNBaka.ST.AmbientFloor", value)
         SetSliderOptionValue(_stAmbFloorOID, value, "{0}s")
+    ElseIf option == _struggleLevelOID   ; S453
+        StorageUtil.SetFloatValue(None, "SNBaka.StruggleLevelScale", value)
+        SetSliderOptionValue(_struggleLevelOID, value, "{0}%")
+        Debug.Trace("[SNBaka] MCM: struggle level scaling = " + value + "% -- S453")
     ElseIf option == _resistDifficultyOID
         Main.fResistDifficulty = value
         SetSliderOptionValue(_resistDifficultyOID, value, "{0}%")
@@ -3225,7 +3461,10 @@ Event OnOptionHighlight(Int option)
     ElseIf option == _dedPoseRingKeyOID && _dedPoseRingKeyOID != -1   ; S438
         SetInfoText("Opens the pose ring: pick who, then what kind, then which one. Press the key again to confirm the slice under the cursor; the centre or Escape goes back. Unbound by default.")
         Return
-    ElseIf option == _dedOpenUnbindOID || option == _dedSpankUnbindOID || option == _dedPoseRingUnbindOID   ; S331 placeholder text
+    ElseIf option == _dedDirectorKeyOID && _dedDirectorKeyOID != -1   ; S467 (draft)
+        SetInfoText("Opens the DeD menu straight on the Director: pick an action, who does it, who it is done to, and why. Unbound by default.")
+        Return
+    ElseIf option == _dedOpenUnbindOID || option == _dedSpankUnbindOID || option == _dedPoseRingUnbindOID || option == _dedDirectorUnbindOID   ; S331 placeholder text
         SetInfoText("Clears the key above, so nothing is bound to it.")
         Return
     EndIf
@@ -3341,6 +3580,8 @@ Event OnOptionHighlight(Int option)
         SetInfoText("[DRAFT] The action private-thought lane: inner-thought reactions to LLM- or player-initiated interactions (default on). Daemon/mode fires use the mode-branded lanes instead.")
     ElseIf option == _enabledOID
         SetInfoText("Master switch for all Baka motion interactions.")
+    ElseIf option == _slHoldOID   ; S470 draft (register 149)
+        SetInfoText("When on (default), for 15 seconds after a Baka action starts, its two actors cannot choose a SkyrimNet_SexLab sex start (or its punish, comfort or undress actions), so a reaction to the action does not open a SexLab request in the middle of it. Turn off if it causes problems. Needs SkyrimNet_SexLab; does nothing without it.")
     ElseIf option == _animatedTearsOID
         SetInfoText("Apply animated 3D tears to female victims during aggressive scenes. Requires Emotional Tears Effect SE (EmoTears4NPCs.esp). Has no effect if that mod is not installed.")
     ElseIf option == _playerTargetOID
@@ -3350,7 +3591,7 @@ Event OnOptionHighlight(Int option)
         ; never the user's; shipped at REV-145 while the entry was open). The
         ; remaining tooltip text is the WORDING OF RECORD (PROJECT_STATE
         ; 170.1 correction; this line is the 30a source-debt payment).
-        SetInfoText("When on, NPCs and creatures may choose you as the target of their autonomous actions (the Baka module's single central gate; your own initiations are never blocked). When off, nothing targets you unless you start it.")
+        SetInfoText("When on, NPCs and creatures may choose you as the target of their autonomous actions (the Baka module's single central gate; your own initiations are never blocked). When off, nothing targets you unless you start it. Ask first: they may choose you, and a box asks you before each action starts - Allow, Refuse (you say no, and they hear it), or Refuse silently.")   ; S467: the Ask sentence DRAFT
     ElseIf option == _ambientSexOID
         SetInfoText("The three-level target-sex policy for NPC-initiated actions and the ambient modes: only female targets; male and female targets with male aggressors; or anything goes. Anatomically-specific actions always require female bodies regardless. Existing saves started from their old Target Sex setting.")
     ; REV-146a: the _mephalaOID/_molagBalOID info texts REMOVED with their
@@ -3373,6 +3614,10 @@ Event OnOptionHighlight(Int option)
         SetInfoText("When enabled, the Flash Games QTE overlay appears during forced animations. Player can fight back using the configured keys.")
     ElseIf option == _resistDifficultyOID
         SetInfoText("How easy it is to escape the main QTE. 70 = default. Higher = easier. Lower = harder.")
+    ElseIf option == _struggleModeOID   ; S453 (draft, register 141)
+        SetInfoText("Which struggle game you play when someone grabs you or you grab someone. Auto (default): the button mash when you play on a gamepad or in VR, the flash game on keyboard and mouse. Button mash: alternate LT and RT (A and D on the keyboard, the triggers in VR) to break the chain before time runs out.")
+    ElseIf option == _struggleLevelOID
+        SetInfoText("How much a level gap changes a struggle. A stronger opponent makes yours harder (a harder flash game; more presses and a steady pull in the button mash) and an NPC victim's escape less likely; a weaker one makes it easier. 0 = off. Default 100%.")
     ElseIf option == _npcEscapeChanceOID
         SetInfoText("NPC-vs-NPC struggles (no player involved, no QTE): the victim's % chance to break free, auto-rolled. Lower = the attacker wins more often. Default 35%.")
     ElseIf option == _npcStageTimeOID
@@ -3393,6 +3638,14 @@ Event OnOptionHighlight(Int option)
         SetInfoText("In-game hours for each mark stage to heal away. At 2: full marks heal in about 8 in-game hours.")
     ElseIf option == _sellSlaveryOID
         SetInfoText("ON offers the Sell-to-Slavery action (Simple Slavery Plus Plus hand-off; no-ops without SS++). Targets the DEFEATED PLAYER only. OFF removes it from the LLM's menu entirely.")
+    ElseIf option == _sellDestOID && _sellDestOID >= 0   ; S456 drafts (register 142)
+        SetInfoText("Where a sale of you goes, here and in DeD Defeat. Slave Auction takes you and the companions near you; Simple Slavery++ takes only you.")
+    ElseIf option == _enslaveDestOID && _enslaveDestOID >= 0
+        SetInfoText("Where a companion taken as a slave goes. Slave Auction: you stay free and can go to the hall to bid for them. Follower Slavery Mod: they get a new master.")
+    ElseIf option == _fsmKnowOID && _fsmKnowOID >= 0
+        SetInfoText("When a companion is enslaved, sold on or freed through the Follower Slavery Mod, the slave and the owner hear of it, and the slave speaks to you the first time you meet again.")
+    ElseIf option == _fsmBioOID && _fsmBioOID >= 0
+        SetInfoText("Also asks SkyrimNet to update the slave's and the owner's bios after each change (SkyrimNet's own bio writer; one AI call each).")
     ElseIf option == _followerSlaveryOID
         SetInfoText("ON lets NPCs enslave a DOWNED FOLLOWER via the Follower Slavery Mod - only while the player is downed too or farther than the distance slider. Never targets the player (that's Sell to Slavery). PERMANENT until freed through FSM; default OFF.")
     ElseIf option == _slaveryDistOID
@@ -3408,7 +3661,7 @@ Event OnOptionHighlight(Int option)
     ElseIf option == _exprIntensityOID
         SetInfoText("Strength of the facial expressions, 0.0-1.0. Default 0.5.")
     ElseIf option == _creatureEscOID
-        SetInfoText("Master switch for creatures forcing themselves on downed/losing humans. OFF by default (opt-in).")
+        SetInfoText("Master switch for creatures forcing themselves on downed/losing humans. On by default: creatures act only when you have scenes installed for them.")
     ElseIf option == _creatureOnPCOID
         SetInfoText("Allow creatures to target the PLAYER (not just NPCs). Requires Creature Escalation to be on.")
     ElseIf option == _creatureCombatOID
@@ -3525,7 +3778,7 @@ String Function _ST_ColorLabel(Int aiColor)
     ElseIf aiColor == 0xc05a8b
         Return "Pink"
     EndIf
-    Return "Custom (0x" + SNBaka_SlaveTatsModule._IntToHex(aiColor) + ")"
+    Return "Custom (0x" + _HexOf(aiColor) + ")"
 EndFunction
 
 ; REV-72 SlaveTats toggle helper — flips a player-keyed SNBaka.ST.* int between 1 and 0.
@@ -3638,6 +3891,39 @@ String Function _pX(String asKey, String asLabel, String asValue, String asDesc 
     Return o + "}"
 EndFunction
 
+; S457 D3: a keybind row (value = the DirectX scan code, -1 = unbound).
+String Function _pK(String asKey, String asLabel, Int aiCode, String asDesc = "")
+    String o = "{\"key\":\"" + asKey + "\",\"type\":\"keybind\",\"label\":" + _pQ(asLabel) + ",\"value\":" + aiCode
+    If asDesc != ""
+        o += ",\"desc\":" + _pQ(asDesc)
+    EndIf
+    Return o + "}"
+EndFunction
+
+; S457 Director: an editable text row (the panel's field + Save).
+String Function _pIn(String asKey, String asLabel, String asValue, String asDesc = "")
+    String o = "{\"key\":\"" + asKey + "\",\"type\":\"input\",\"label\":" + _pQ(asLabel) + ",\"value\":" + _pQ(asValue)
+    If asDesc != ""
+        o += ",\"desc\":" + _pQ(asDesc)
+    EndIf
+    Return o + "}"
+EndFunction
+
+; S457 Director: a preset as plain text (no quotes or backslashes; they would arrive JSON-escaped).
+String Function _PlainText(String asText)
+    String o = ""
+    Int n = StringUtil.GetLength(asText)
+    Int i = 0
+    While i < n
+        String c = StringUtil.GetNthChar(asText, i)
+        If c != "\"" && c != "\\"
+            o += c
+        EndIf
+        i += 1
+    EndWhile
+    Return o
+EndFunction
+
 String Function _pBtn(String asKey, String asLabel, String asButton, String asDesc = "")
     String o = "{\"key\":\"" + asKey + "\",\"type\":\"button\",\"label\":" + _pQ(asLabel) + ",\"value\":" + _pQ(asButton)
     If asDesc != ""
@@ -3655,11 +3941,7 @@ String Function _pG(String asGroup, String asRows, Bool abFold = True)
     Return o + ",\"settings\":[" + asRows + "]}"
 EndFunction
 
-; S329: SkyrimNet's answer to ded_tattoo_describe (SlaveTats automatic descriptions). Hosted here, on the framework
-; quest, so the SlaveTats module needs no other module.
-Function OnTattooDescribed(String response, Int success)
-    SNBaka_SlaveTatsModule.OnAutoDescribed(response, success)
-EndFunction
+; S329: SkyrimNet's answer to ded_tattoo_describe was hosted here until S457 L5; the SlaveTats host takes it now.
 
 Function PanelSettingsMsg(String asKind, String asModule, String asKey, String asValue)
     Debug.Trace("[DeDService][PANEL] MCM settings " + asKind + " module=" + asModule + " key=" + asKey + " value=" + asValue)
@@ -3675,6 +3957,9 @@ Function PanelSettingsMsg(String asKind, String asModule, String asKey, String a
         EndIf
         If StringUtil.Find(asKey, "fw.panic") == 0
             val = "\"RUN\""
+        EndIf
+        If _PanelKeyStore(asKey) != ""   ; S457 D3: the stored key either way (a refusal shows the old one again)
+            val = StorageUtil.GetIntValue(None, _PanelKeyStore(asKey), -1)
         EndIf
         DeDService.PanelSettingResult(asModule, "{\"key\":\"" + asKey + "\",\"value\":" + val + ",\"ok\":" + _pB(ok) + "}")
         Return
@@ -3699,9 +3984,10 @@ String Function _PanelBakaGroups()
     String g = ""
     String r = ""
 
-    r = _pT("bi.playertarget", "NPCs May Target You", _PlayerTargetPolicyOn(), "When on, NPCs and creatures may choose you as the target of their autonomous actions (the Baka module's single central gate; your own initiations are never blocked). When off, nothing targets you unless you start it.")
+    r = _pC("bi.playertarget", "NPCs May Target You", _PlayerTargetLevel(), _PlayerTargetLevelNames(), "When on, NPCs and creatures may choose you as the target of their autonomous actions (the Baka module's single central gate; your own initiations are never blocked). When off, nothing targets you unless you start it. Ask first: they may choose you, and a box asks you before each action starts - Allow, Refuse (you say no, and they hear it), or Refuse silently.")   ; S467 Ask level
     r += "," + _pC("bi.targetsex", "Ambient Target Policy", Main._TargetSexLevel() - 1, _targetSexLevelNames(), "The three-level target-sex policy for NPC-initiated actions and the ambient modes: only female targets; male and female targets with male aggressors; or anything goes. Anatomically-specific actions always require female bodies regardless. Existing saves started from their old Target Sex setting.")
     r += "," + _pT("bi.tears", "Animated Tears", Main.bAnimatedTearsEnabled, "Apply animated 3D tears to female victims during aggressive scenes. Requires Emotional Tears Effect SE (EmoTears4NPCs.esp). Has no effect if that mod is not installed.")
+    r += "," + _pT("bi.slhold", "Hold SexLab Starts", StorageUtil.GetIntValue(None, "DeD.SLHold.On", 1) == 1, "When on (default), for 15 seconds after a Baka action starts, its two actors cannot choose a SkyrimNet_SexLab sex start (or its punish, comfort or undress actions), so a reaction to the action does not open a SexLab request in the middle of it. Turn off if it causes problems. Needs SkyrimNet_SexLab; does nothing without it.")   ; S470 draft (register 149)
     g = _pG("General", r, False)
 
     r = _pS("bi.mephcad", "Mephala Tick Interval", StorageUtil.GetFloatValue(None, "SNBaka.MephalaCadence", 60.0), 15.0, 240.0, 5.0, "s", "Seconds between Mephala Mode action opportunities (default 60s).")
@@ -3739,15 +4025,25 @@ String Function _PanelBakaGroups()
     g += "," + _pG("Mode Reaction Lanes", r)
 
     r = ""
-    If Main.IsSimpleSlaveryInstalled()
+    If Main.IsSimpleSlaveryInstalled() || Main.IsSlaveAuctionInstalled()   ; S456: either auction
         r = _pT("bi.sell", "Allow Sell to Slavery", Main.bSellToSlavery, "ON offers the Sell-to-Slavery action (Simple Slavery Plus Plus hand-off; no-ops without SS++). Targets the DEFEATED PLAYER only. OFF removes it from the LLM's menu entirely.")
     Else
         r = _pX("bi.sell", "Allow Sell to Slavery", "not installed")
     EndIf
-    If Main.IsFollowerSlaveryInstalled()
+    If Main.IsSimpleSlaveryInstalled() && Main.IsSlaveAuctionInstalled()   ; S456 (R-SA1), drafts (register 142)
+        r += "," + _pC("bi.selldest", "Where they sell you", _pClamp(StorageUtil.GetIntValue(None, "SNBaka.SellDest", 0), 2, 0), _SellDestNames(), "Where a sale of you goes, here and in DeD Defeat. Slave Auction takes you and the companions near you; Simple Slavery++ takes only you.")
+    EndIf
+    If Main.IsFollowerSlaveryInstalled() || Main.IsSlaveAuctionReadyForOne()   ; S456: or the Slave Auction
         r += "," + _pT("bi.follower", "Allow Follower Enslavement", Main.bFollowerSlavery, "ON lets NPCs enslave a DOWNED FOLLOWER via the Follower Slavery Mod - only while the player is downed too or farther than the distance slider. Never targets the player (that's Sell to Slavery). PERMANENT until freed through FSM; default OFF.")
     Else
         r += "," + _pX("bi.follower", "Follower Enslavement", "not installed")
+    EndIf
+    If Main.IsFollowerSlaveryInstalled() && Main.IsSlaveAuctionReadyForOne()   ; S456, drafts (register 142)
+        r += "," + _pC("bi.enslavedest", "Where companions go", _pClamp(StorageUtil.GetIntValue(None, "SNBaka.EnslaveDest", 0), 2, 0), _EnslaveDestNames(), "Where a companion taken as a slave goes. Slave Auction: you stay free and can go to the hall to bid for them. Follower Slavery Mod: they get a new master.")
+    EndIf
+    If Main.IsFollowerSlaveryInstalled()   ; S456 B5, drafts (register 142)
+        r += "," + _pT("bi.fsmknow", "FSM slaves know", StorageUtil.GetIntValue(None, "SNBaka.FSMKnow", 1) == 1, "When a companion is enslaved, sold on or freed through the Follower Slavery Mod, the slave and the owner hear of it, and the slave speaks to you the first time you meet again.")
+        r += "," + _pT("bi.fsmbio", "Update their bios", StorageUtil.GetIntValue(None, "SNBaka.FSMBio", 1) == 1, "Also asks SkyrimNet to update the slave's and the owner's bios after each change (SkyrimNet's own bio writer; one AI call each).")
     EndIf
     r += "," + _pS("bi.slavedist", "Player Distance to Allow It", Main.fSlaveryPlayerDistance, 500.0, 6000.0, 100.0, "", "Follower Enslavement only fires if the player is at least this far from the downed follower (or downed themselves) - close enough to intervene means it never happens. Default 1500 (~21m).")
     r += "," + _pS("bi.tiedhours", "Tied Prisoner Duration", Main.fTiedHours, 1.0, 72.0, 1.0, " h", "How many GAME hours a tied prisoner stays bound on the ground. While tied they cannot get up on their own - only Help Up (which cuts them loose) or the bindings lapsing frees them. Default 12 h.")
@@ -3763,6 +4059,8 @@ String Function _PanelBakaGroups()
 
     r = _pT("es.resist", "Enable Resist Minigame", Main.bResistEnabled, "When enabled, the Flash Games QTE overlay appears during forced animations. Player can fight back using the configured keys.")
     r += "," + _pS("es.resistdiff", "Escape Difficulty", Main.fResistDifficulty, 10.0, 95.0, 5.0, "%", "How easy it is to escape the main QTE. 70 = default. Higher = easier. Lower = harder.")
+    r += "," + _pC("es.struggle", "Struggle Game", _StruggleModeIndex(), _struggleModeNames(), "Which struggle game you play when someone grabs you or you grab someone. Auto (default): the button mash when you play on a gamepad or in VR, the flash game on keyboard and mouse. Button mash: alternate LT and RT (A and D on the keyboard, the triggers in VR) to break the chain before time runs out.")   ; S453
+    r += "," + _pS("es.levelscale", "Level Scaling", StorageUtil.GetFloatValue(None, "SNBaka.StruggleLevelScale", 100.0), 0.0, 200.0, 10.0, "%", "How much a level gap changes a struggle. A stronger opponent makes yours harder (a harder flash game; more presses and a steady pull in the button mash) and an NPC victim's escape less likely; a weaker one makes it easier. 0 = off. Default 100%.")
     r += "," + _pX("es.qtekeys", "QTE Keys", "Flash Games - Struggling QTE", "Struggle QTE keys: WASD / d-pad. Not configured here - set them in the 'Flash Games' mod's Struggling QTE section.")
     g += "," + _pG("Struggle QTE", r)
 
@@ -3786,13 +4084,13 @@ String Function _PanelBakaGroups()
     r += "," + _pS("es.exprint", "Expression Intensity", Main.fExpressionIntensity, 0.0, 1.0, 0.05, "", "Strength of the facial expressions, 0.0-1.0. Default 0.5.")
     g += "," + _pG("Scenes & FX", r)
 
-    r = _pT("cr.enable", "Enable Creature Escalation", Main.bCreatureEscalation, "Master switch for creatures forcing themselves on downed/losing humans. OFF by default (opt-in).")
+    r = _pT("cr.enable", "Enable Creature Escalation", Main.bCreatureEscalation, "Master switch for creatures forcing themselves on downed/losing humans. On by default: creatures act only when you have scenes installed for them.")
     r += "," + _pT("cr.onpc", "Can Target the Player", Main.bCreatureOnPlayer, "Allow creatures to target the PLAYER (not just NPCs). Requires Creature Escalation to be on.")
     r += "," + _pT("cr.combat", "Allow Mid-Combat", Main.bCreatureCombatAllowed, "Allow a creature to STRUGGLE a victim down mid-combat. The creature's sex scene itself still waits until combat is fully over.")
     r += "," + _pT("cr.onhit", "Escalate on Hit Mid-Combat (followers + player)", Main.bCreatureEscalateFollowersOnHit, "A creature's own melee hit on a follower or the player can attempt the struggle directly, mid-combat, without waiting for them to go down first. Player also needs 'Can Target the Player' on. Requires Allow Mid-Combat and Creature Escalation too.")
     r += "," + _pT("cr.scene", "Escalate to Sex After Win", Main.bCreatureSceneAllowed, "ON: a creature winning its struggle claims the victim in a sex scene (needs matching animations installed). OFF: struggles still happen - read as a beast mauling its prey - but a win just leaves the victim downed; no scene ever starts.")
     r += "," + _pT("cr.llmgate", "LLM Decides Escalations", Main.bLLMGateEscalation, "Before a creature claims a DOWNED victim, ask the SkyrimNet LLM a yes/no ('should this escalation happen right now?'). NO backs that victim off ~30s; any LLM error counts as YES. On-hit mid-combat grapples are not gated (an LLM round-trip is too slow for live melee).")
-    r += "," + _pT("cr.tattooask", "LLM Chooses Tattoo Designs", Main.bTattooSelectAsk, "When on (default), tattoo actions have the model choose the actual design from the packs installed for that body -- a second look at the scene, recent dialogue, and the full list of options. When off, the action's suggested pack and name are validated against your installed packs instead (curated pick, no second look).")
+    r += "," + _pT("cr.tattooask", "LLM Chooses Tattoo Designs", _S457B("DeD.ST.SelectAsk", 1), "When on (default), tattoo actions have the model choose the actual design from the packs installed for that body -- a second look at the scene, recent dialogue, and the full list of options. When off, the action's suggested pack and name are validated against your installed packs instead (curated pick, no second look).")
     r += "," + _pT("cr.notify", "Show Corner Notifications", Main.bShowNotifications, "Show this mod's top-left corner messages ('X collapses...', 'What will you do to...', etc.). Turn OFF for a clean HUD - narration, dialogue and log traces are unaffected.")
     r += "," + _pC("cr.backend", "Creature Framework", Main.iCreatureBackend, _backendNames(), "Which framework plays creature sex scenes (Auto / SexLab / OStim).")
     r += "," + _pS("cr.success", "NPC Success Chance", Main.iCreatureSuccessPct as Float, 0.0, 100.0, 5.0, "%", "Chance a creature's struggle succeeds against an NPC, whether or not they're already downed. Default 50%.")
@@ -3829,8 +4127,8 @@ String Function _PanelGSGroups()
     r += "," + _pT("gs.lanethought", "Pose Private Thought Lane", StorageUtil.GetIntValue(None, "GSAnim.PoseLane_pthought", 1) == 1)
     r += "," + _pT("gs.laneint", "Pose Reactions Interrupt", StorageUtil.GetIntValue(None, "GSAnim.PoseLaneInterrupt", 0) == 1, "When on, the reaction lanes may cut into dialogue or narration that is already playing. Off by default.")   ; S331
     g += "," + _pG("Reaction Lanes", r)
-    r = _pS("gs.sangcad", "Sanguine Tick Interval", StorageUtil.GetFloatValue(None, "GSAnim.NudgeInterval", 60.0), 15.0, 240.0, 5.0, "s")
-    r += "," + _pS("gs.sheocad", "Sheogorath Tick Interval", StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", 60.0), 15.0, 240.0, 5.0, "s")
+    r = _pS("gs.sangcad", "Sanguine Tick Interval", StorageUtil.GetFloatValue(None, "GSAnim.NudgeInterval", 60.0), 15.0, 240.0, 5.0, "s", "Seconds between Sanguine Mode pose opportunities (default 60s).")
+    r += "," + _pS("gs.sheocad", "Sheogorath Tick Interval", StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", 60.0), 15.0, 240.0, 5.0, "s", "Seconds between Sheogorath Mode pose opportunities (default 60s).")
     g += "," + _pG("Mode Cadence", r)
     String mDesc = "Narrative Selection: the AI reads the scene and each candidate's facts (bio, relationship with you, arousal, mood) and picks the subject that makes the best story. Random: pure chance. (Default: Narrative; Sheogorath defaults to Random.)"
     String sDesc = "Choose who can initiate this mode's actions: anyone eligible (default), your companions only, or non-companion NPCs only. The player is never picked as the initiator."
@@ -3860,14 +4158,14 @@ String Function _PanelGSGroups()
 EndFunction
 
 String Function _PanelCumGroups()
-    If !Main || !Main._OCumInstalled()
+    If !_CumOn()
         Return _pG("Cum Detection (OCum / SexLab)", _pX("none", "Cum Cues", "OCum not installed"), False)
     EndIf
-    String r = _pT("cum.enable", "Cum Cues Module Toggle", Main.bCumDetectionEnabled, "Enable/disable the SkyrimNet cum detection cues created by this module.")
-    r += "," + _pC("cum.decal", "Decal Source Selection", _decalSourceMenuIndex(Main.iDecalSource), _decalSourceNames(), "Pick the cum decal source for this module to apply and track.")
+    String r = _pT("cum.enable", "Cum Cues Module Toggle", _S457B("DeD.Cum.Detection", 1), "Enable/disable the SkyrimNet cum detection cues created by this module.")
+    r += "," + _pC("cum.decal", "Decal Source Selection", _decalSourceMenuIndex(_S457I("DeD.Cum.DecalSource", 0)), _decalSourceNames(), "Pick the cum decal source for this module to apply and track.")
     r += "," + _pC("cum.extra", "Extra Decal Source", StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1) + 1, _cumExtraNames(), "Draws the places the main decal source cannot (belly, thighs, butt, face) from a second source.")
-    r += "," + _pT("cum.more", "More Cum", Main.bMoreCumEnabled, "Adds additional location friendly cum decals on orgasm events.")
-    r += "," + _pT("cum.followup", "Follow-up Prompt", Main.bCumFollowUpNarration, "Additional direct narration for cum application events")
+    r += "," + _pT("cum.more", "More Cum", _S457B("DeD.Cum.MoreCum", 0), "Adds additional location friendly cum decals on orgasm events.")
+    r += "," + _pT("cum.followup", "Follow-up Prompt", _S457B("DeD.Cum.FollowUp", 0), "Additional direct narration for cum application events")
     r += "," + _pS("cum.ambcad", "Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0), 15.0, 240.0, 5.0, "s")
     r += "," + _pS("cum.life", "Cum Lasts", StorageUtil.GetFloatValue(None, "SNBaka.CumLifetimeMin", 10.0), 1.0, 60.0, 1.0, " min")
     r += "," + _pT("cum.hold", "Cum Lasts Overrides Decal Timers", StorageUtil.GetIntValue(None, "SNBaka.CumHoldDecals", 1) == 1, "Keeps cum decals on for as long as Cum Lasts says, instead of OCum's and SexLab's own timers. Off: their timers decide when the decals go.")
@@ -3880,6 +4178,37 @@ Bool Function _PanelApply(String k, String v)
     Bool b = v == "true"
     Float f = v as Float
     Int i = v as Int
+    ; ---- S457 Director Mode: the switch, the thought lead, the six presets ----
+    If k == "fw.director"
+        StorageUtil.SetIntValue(None, "DeD.fw.Director", b as Int)
+        Debug.Trace("[DeD_MCM] Director " + b + " (panel) -- S457 Director")
+        Return True
+    ElseIf k == "fw.dirlead"
+        If f < 0.0
+            f = 0.0
+        ElseIf f > 5.0
+            f = 5.0
+        EndIf
+        StorageUtil.SetFloatValue(None, "DeD.fw.DirectorLead", f)
+        Return True
+    ElseIf StringUtil.Find(k, "fw.dirpreset") == 0
+        Int n = StringUtil.Substring(k, 12) as Int
+        If n < 1 || n > 6
+            Return False
+        EndIf
+        StorageUtil.SetStringValue(None, "DeD.fw.DirectorPreset" + n, _PlainText(v))
+        Return True
+    EndIf
+    ; ---- S457 D3: the DeD keys (one writer with the MCM) ----
+    String keyStore = _PanelKeyStore(k)
+    If keyStore != ""
+        If _DeDKeyTaken(keyStore, i)
+            Debug.Trace("[DeD_MCM] panel key " + k + " = " + i + " refused: another DeD key uses it -- S457 D3")
+            Return False
+        EndIf
+        _SetDeDKey(keyStore, i, "panel")
+        Return True
+    EndIf
     ; ---- GS Poses (StorageUtil, None key) ----
     If StringUtil.Find(k, "gs.") == 0
         If k == "gs.gender"
@@ -3941,24 +4270,22 @@ Bool Function _PanelApply(String k, String v)
         EndIf
         Return True
     EndIf
+    ; S457: the framework switches and the Cum settings are not Baka's - they apply without it
+    If k == "fw.enabled" || k == "fw.debuglog" || k == "fw.debugnotify" || StringUtil.Find(k, "cum.") == 0
+        Return _PanelApplyModules(k, v, b, f, i)
+    EndIf
     If !Main
         Return False
     EndIf
     ; ---- Framework (Settings page) ----
-    If k == "fw.enabled"
-        Main.bEnabled = b
-    ElseIf k == "fw.cooldown"
+    If k == "fw.cooldown"
         Main.fNPCGlobalCooldown = f
-    ElseIf k == "fw.debuglog"
-        Main.bDebugLog = b
-    ElseIf k == "fw.debugnotify"
-        StorageUtil.SetIntValue(None, "GSAnim.DebugNotify", b as Int)
     ElseIf k == "fw.panic"
         Int stuck = Main.PanicReset()
         Debug.Notification("Baka: emergency reset done - " + stuck + " actor(s) had a stuck state.")
     ; ---- Baka Interactions ----
-    ElseIf k == "bi.playertarget"
-        StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", b as Int)
+    ElseIf k == "bi.playertarget"   ; S467 Ask level: the row is a choice now (0 Off, 1 Ask first, 2 On)
+        _SetPlayerTargetLevel(_pClamp(i, 2, 0))
     ElseIf k == "bi.targetsex"
         StorageUtil.SetIntValue(None, "SNBaka.TargetSexLevel", _pClamp(i, 2, 0) + 1)
     ElseIf k == "bi.tears"
@@ -3972,6 +4299,9 @@ Bool Function _PanelApply(String k, String v)
         StorageUtil.SetFloatValue(None, "SNBaka.MolagBalCadence", f)
     ElseIf k == "bi.casecue"
         StorageUtil.SetIntValue(None, "SNBaka.CaseInCue", b as Int)
+    ElseIf k == "bi.slhold"
+        StorageUtil.SetIntValue(None, "DeD.SLHold.On", b as Int)
+        Debug.Trace("[DeD_MCM] Hold SexLab Starts = " + (b as Int) + " (panel) -- S470")
     ElseIf k == "bi.mephmethod"
         StorageUtil.SetIntValue(None, "SNBaka.MephalaSelectionMethod", _pClamp(i, 1, 1))
     ElseIf k == "bi.molagmethod"
@@ -3987,7 +4317,7 @@ Bool Function _PanelApply(String k, String v)
         Else
             StorageUtil.SetIntValue(None, "SNBaka.MolagBalTarget", i)
         EndIf
-        If i == 1
+        If i == 1 && _PlayerTargetLevel() == 0   ; S467: Ask first stays Ask first
             ; "you only" needs player targeting on (the MCM handler's auto-enable)
             StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", 1)
             Debug.Notification("Player targeting enabled (NPCs May Target You)")
@@ -4030,6 +4360,14 @@ Bool Function _PanelApply(String k, String v)
         Main.fTiedHours = f
     ElseIf k == "bi.execgate"
         _SetExecGateLevel(i)
+    ElseIf k == "bi.selldest"   ; S456
+        StorageUtil.SetIntValue(None, "SNBaka.SellDest", _pClamp(i, 2, 0))
+    ElseIf k == "bi.enslavedest"   ; S456
+        StorageUtil.SetIntValue(None, "SNBaka.EnslaveDest", _pClamp(i, 2, 0))
+    ElseIf k == "bi.fsmknow"   ; S456 B5
+        StorageUtil.SetIntValue(None, "SNBaka.FSMKnow", b as Int)
+    ElseIf k == "bi.fsmbio"
+        StorageUtil.SetIntValue(None, "SNBaka.FSMBio", b as Int)
     ; ---- Escalation & Struggle ----
     ElseIf k == "es.hug"
         Main.fHugLoopDuration = f
@@ -4045,6 +4383,14 @@ Bool Function _PanelApply(String k, String v)
         Main.bResistEnabled = b
     ElseIf k == "es.resistdiff"
         Main.fResistDifficulty = f
+    ElseIf k == "es.struggle"   ; S453
+        If i >= 0 && i <= 2
+            StorageUtil.SetIntValue(None, "SNBaka.StruggleMode", i)
+            Debug.Trace("[SNBaka] panel: struggle game = " + i + " -- S453")
+        EndIf
+    ElseIf k == "es.levelscale"
+        StorageUtil.SetFloatValue(None, "SNBaka.StruggleLevelScale", f)
+        Debug.Trace("[SNBaka] panel: struggle level scaling = " + f + "% -- S453")
     ElseIf k == "es.npcescape"
         Main.fNPCEscapeChance = f
     ElseIf k == "es.npcstage"
@@ -4084,7 +4430,7 @@ Bool Function _PanelApply(String k, String v)
     ElseIf k == "cr.llmgate"
         Main.bLLMGateEscalation = b
     ElseIf k == "cr.tattooask"
-        Main.bTattooSelectAsk = b
+        _S457Set("DeD.ST.SelectAsk", (b) as Int, "slavetats|selectask")
     ElseIf k == "cr.notify"
         Main.bShowNotifications = b
     ElseIf k == "cr.backend"
@@ -4107,41 +4453,6 @@ Bool Function _PanelApply(String k, String v)
         Main.bLapSitEnabled = b
         If !b
             SkyrimNetApi.UnregisterAction("SitOnLap")
-        EndIf
-    ; ---- Cum Effects ----
-    ElseIf k == "cum.enable"
-        Main.bCumDetectionEnabled = b
-        If b
-            Main.Setup()
-        EndIf
-    ElseIf k == "cum.decal"
-        Int[] vals = _decalSourceValues()
-        If i < 0 || i >= vals.Length
-            Return False
-        EndIf
-        Main.iDecalSource = vals[i]
-    ElseIf k == "cum.extra"
-        If i < 0 || i > 3
-            Return False
-        EndIf
-        StorageUtil.SetIntValue(None, "SNBaka.CumExtraSource", i - 1)
-    ElseIf k == "cum.more"
-        Main.bMoreCumEnabled = b
-    ElseIf k == "cum.hold"    ; S413
-        StorageUtil.SetIntValue(None, "SNBaka.CumHoldDecals", b as Int)
-    ElseIf k == "cum.draw"
-        StorageUtil.SetIntValue(None, "SNBaka.CumDrawMissing", b as Int)
-    ElseIf k == "cum.followup"
-        Main.bCumFollowUpNarration = b
-    ElseIf k == "cum.ambcad"
-        StorageUtil.SetFloatValue(None, "SNBaka.CumAmbientCadence", f)
-        If Main._OCumInstalled() && Main.bCumDetectionEnabled
-            SNBaka_CumDetectionModule.RearmAmbientRule()    ; S365 leg 2
-        EndIf
-    ElseIf k == "cum.life"
-        StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", f)
-        If Main._OCumInstalled() && Main.bCumDetectionEnabled
-            SNBaka_CumDetectionModule.RearmAmbientRule()
         EndIf
     Else
         Return False
@@ -4182,18 +4493,39 @@ EndFunction
 ; S328 (D-T7): the global DeD settings - the rail-foot Settings shows only these (plus the panel's own Look & Keys).
 ; Same rows, keys and side effects as the MCM Settings page's Framework + Maintenance sections.
 String Function _PanelFrameworkGroups()
-    If !Main
-        Return _pG("Framework", _pT("fw.debugnotify", "Debug Notifications", StorageUtil.GetIntValue(None, "GSAnim.DebugNotify", 0) == 1, "Show a corner notification when this framework's mode/pose reaction lanes fire (default off; a debugging aid)."), False)
-    EndIf
-    String g = ""
+    ; S457 (module separation): the framework switches without Baka; the cooldown and the panic reset with it.
     String r = ""
-    r = _pT("fw.enabled", "Enable Mod", Main.bEnabled, "Master switch for all Baka motion interactions.")
-    r += "," + _pS("fw.cooldown", "AI Action Cooldown", Main.fNPCGlobalCooldown, 0.0, 120.0, 5.0, "s", "Minimum real-time seconds between NPC-initiated actions. Default 30s.")
-    r += "," + _pT("fw.debuglog", "Enable Debug Logging", Main.bDebugLog, "Write this mod's detailed traces to the Papyrus log. Keep ON while testing/reporting issues (the log is how problems get diagnosed); turn OFF for less script-engine load during normal play.")
+    r = _pT("fw.enabled", "Enable Mod", _S457B("DeD.fw.enabled", 1), "Master switch for all Baka motion interactions.")
+    If Main
+        r += "," + _pS("fw.cooldown", "AI Action Cooldown", Main.fNPCGlobalCooldown, 0.0, 120.0, 5.0, "s", "Minimum real-time seconds between NPC-initiated actions. Default 30s.")
+    EndIf
+    r += "," + _pT("fw.debuglog", "Enable Debug Logging", _S457B("DeD.fw.debuglog", 1), "Write this mod's detailed traces to the Papyrus log. Keep ON while testing/reporting issues (the log is how problems get diagnosed); turn OFF for less script-engine load during normal play.")
     r += "," + _pT("fw.debugnotify", "Debug Notifications", StorageUtil.GetIntValue(None, "GSAnim.DebugNotify", 0) == 1, "Show a corner notification when this framework's mode/pose reaction lanes fire (default off; a debugging aid).")
-    r += "," + _pBtn("fw.panic", "EMERGENCY: reset stuck actor states", "RUN")
-    g = _pG("Framework", r, False)
-    Return g
+    If Main
+        r += "," + _pBtn("fw.panic", "EMERGENCY: reset stuck actor states", "RUN")
+    EndIf
+    ; S457 D3: the DeD keys (the same keys as the MCM's Settings > Keys). Text: DRAFT (register 144).
+    String k = _pK("key.open", "Open DeD", StorageUtil.GetIntValue(None, "DeD.Key.Open", -1), "Opens the DeD menu on whoever you are looking at, like casting DeD Interact.")
+    If Main
+        k += "," + _pK("key.spank", "Spank (in a scene)", StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1), "During a sex scene: tap to spank the next partner, hold for the spank ring.")
+    EndIf
+    If _GSInstalled()
+        k += "," + _pK("key.posering", "Pose ring", StorageUtil.GetIntValue(None, "DeD.Key.PoseRing", -1), "Hold to open the GS Poses ring.")
+    EndIf
+    k += "," + _pK("key.director", "Director", StorageUtil.GetIntValue(None, "DeD.Key.Director", -1), "Opens the DeD menu straight on the Director.")   ; S467 (draft)
+    ; S457 Director Mode (DeDService reads these keys on each Director open). Text: DRAFT (register 143).
+    String d = _pT("fw.director", "Director", StorageUtil.GetIntValue(None, "DeD.fw.Director", 1) == 1, "Show the Director button: pick an action, who does it, who it is done to, and why.")
+    d += "," + _pS("fw.dirlead", "Thought lead", StorageUtil.GetFloatValue(None, "DeD.fw.DirectorLead", 1.5), 0.0, 5.0, 0.5, " s", "How long the Director waits after giving the subject their thought before the action starts.")
+    Int p = 1
+    While p <= 6
+        String pd = ""
+        If p == 1
+            pd = "Short intentions you can pick without typing (VR)."
+        EndIf
+        d += "," + _pIn("fw.dirpreset" + p, "Intention preset " + p, StorageUtil.GetStringValue(None, "DeD.fw.DirectorPreset" + p, ""), pd)
+        p += 1
+    EndWhile
+    Return _pG("Framework", r, False) + "," + _pG("Hotkeys", k, False) + "," + _pG("Director", d, False)
 EndFunction
 
 ; S340 (DeD Downed A3b leg 3, spec section 14): the first reload with the DeD Downed module armed (so Acheron is gone)
@@ -4258,6 +4590,25 @@ EndFunction
 
 ; S367: the self-test start (OnOptionSelect arms it; real time does not pass while the menu is open).
 Event OnUpdate()
+    If _gsLoadCheckNext    ; S465: GS Poses did not register at this load -> its load alias never ran; restart its quest
+        _gsLoadCheckNext = False
+        If DeDService.ModuleActive("gs-poses")
+            Debug.Trace("[DeD] reload: gs-poses registered at the load -- S465")
+        Else
+            Quest q = Game.GetFormFromFile(0xD64, "SkyrimNet_AnimationsGS.esp") as Quest
+            If q
+                q.Stop()
+                Utility.Wait(0.5)
+                Bool ok = q.Start()
+                Debug.Trace("[DeD] reload: gs-poses not registered 5 s after the load - GS load-alias quest restarted, start=" + ok + " -- S465")
+            Else
+                Debug.Trace("[DeD] reload: gs-poses not registered and no GS load-alias quest found -- S465")
+            EndIf
+        EndIf
+        If !_selfTestNext
+            Return
+        EndIf
+    EndIf
     If _downedTestNext    ; S375: the Downed test (quiet: Baka's cues are captured while it runs)
         _downedTestNext = False
         StorageUtil.SetIntValue(None, "DeD.Test.Quiet", 1)
@@ -4265,7 +4616,8 @@ Event OnUpdate()
         Game.GetPlayer().SendModEvent("DeD_DownedTest", "all")
         Return
     EndIf
-    DeD_SelfTest.Run(Main)
+    _selfTestNext = False
+    DeD_SelfTest.Run()   ; S457: every registered module, one at a time
 EndEvent
 
 ; S375: the Downed test is over - Baka speaks again
@@ -4274,3 +4626,121 @@ Event OnDeDDownedTestDone(String asEventName, String asStrArg, Float afNumArg, F
     StorageUtil.StringListClear(None, "DeD.Test.Emitted")
     Debug.Trace("[DeD.Test] Downed test done - quiet mode off -- S375")
 EndEvent
+
+; S457 (module separation): the panel rows that are not Baka's - the framework switches and the Cum module's settings.
+Bool Function _PanelApplyModules(String k, String v, Bool b, Float f, Int i)
+    If k == "fw.enabled"
+        _S457Set("DeD.fw.enabled", (b) as Int, "fw|enabled")
+    ElseIf k == "fw.debuglog"
+        _S457Set("DeD.fw.debuglog", (b) as Int, "fw|debuglog")
+    ElseIf k == "fw.debugnotify"
+        StorageUtil.SetIntValue(None, "GSAnim.DebugNotify", b as Int)
+    ElseIf k == "cum.enable"
+        _S457Set("DeD.Cum.Detection", (b) as Int, "cum|detection")
+    ElseIf k == "cum.decal"
+        Int[] vals = _decalSourceValues()
+        If i < 0 || i >= vals.Length
+            Return False
+        EndIf
+        _S457Set("DeD.Cum.DecalSource", vals[i], "cum|decalsource")
+    ElseIf k == "cum.extra"
+        If i < 0 || i > 3
+            Return False
+        EndIf
+        StorageUtil.SetIntValue(None, "SNBaka.CumExtraSource", i - 1)
+    ElseIf k == "cum.more"
+        _S457Set("DeD.Cum.MoreCum", (b) as Int, "cum|morecum")
+    ElseIf k == "cum.hold"    ; S413
+        StorageUtil.SetIntValue(None, "SNBaka.CumHoldDecals", b as Int)
+    ElseIf k == "cum.draw"
+        StorageUtil.SetIntValue(None, "SNBaka.CumDrawMissing", b as Int)
+    ElseIf k == "cum.followup"
+        _S457Set("DeD.Cum.FollowUp", (b) as Int, "cum|followup")
+    ElseIf k == "cum.ambcad"
+        StorageUtil.SetFloatValue(None, "SNBaka.CumAmbientCadence", f)
+        If _CumOn() && _S457B("DeD.Cum.Detection", 1)
+            _S457Notify("cum|cadence")    ; S365 leg 2
+        EndIf
+    ElseIf k == "cum.life"
+        StorageUtil.SetFloatValue(None, "SNBaka.CumLifetimeMin", f)
+        If _CumOn() && _S457B("DeD.Cum.Detection", 1)
+            _S457Notify("cum|cadence")
+        EndIf
+    Else
+        Return False
+    EndIf
+    Return True
+EndFunction
+
+; ============================================================================
+; S457 (module separation): module settings in StorageUtil (None key). The Cum / FHU hosts and Baka read these keys;
+; a change sends DeD_ModuleSettings "<module>|<key>" so the host re-arms what depends on it.
+; ============================================================================
+Bool Function _S457B(String asKey, Int aiDefault)
+    Return StorageUtil.GetIntValue(None, asKey, aiDefault) == 1
+EndFunction
+
+Int Function _S457I(String asKey, Int aiDefault)
+    Return StorageUtil.GetIntValue(None, asKey, aiDefault)
+EndFunction
+
+Function _S457Set(String asKey, Int aiValue, String asNote)
+    StorageUtil.SetIntValue(None, asKey, aiValue)
+    Debug.Trace("[DeD_MCM] module setting " + asKey + " = " + aiValue + " (" + asNote + ") -- S457")
+    _S457Notify(asNote)
+EndFunction
+
+Function _S457Notify(String asArg)
+    Int h = ModEvent.Create("DeD_ModuleSettings")
+    If h
+        ModEvent.PushString(h, "DeD_ModuleSettings")   ; S465: the handlers take (eventName, arg, num, sender); push all four
+        ModEvent.PushString(h, asArg)
+        ModEvent.PushFloat(h, 0.0)
+        ModEvent.PushForm(h, Self)
+        ModEvent.Send(h)
+        Debug.Trace("[DeD_MCM] module settings event sent (" + asArg + ", 4 arguments) -- S465")
+    EndIf
+EndFunction
+
+; A plugin in the load order (full or light); no GetFormFromFile, so no Papyrus error when it is absent.
+; S457 L5: the SlaveTats module's page asks its host through a ModEvent (DeD_SlaveTatsHost.OnDeDSTRequest).
+Function _STRequest(String asOp)
+    Debug.Trace("[DeD_MCM] SlaveTats request " + asOp + " -> the module host -- S457 L5")
+    Int h = ModEvent.Create("DeD_ST_Request")
+    If h
+        ModEvent.PushString(h, asOp)
+        ModEvent.PushForm(h, None)
+        ModEvent.PushForm(h, None)
+        ModEvent.PushString(h, "mcm")
+        ModEvent.Send(h)
+    EndIf
+EndFunction
+
+; 0xRRGGBB as six lower-case hex digits (was SNBaka_SlaveTatsModule._IntToHex).
+String Function _HexOf(Int aiColor)
+    String hex = ""
+    Int v = aiColor
+    If v < 0
+        v = 0
+    EndIf
+    Int divisor = 1048576
+    While divisor > 0
+        hex += StringUtil.GetNthChar("0123456789abcdef", (v / divisor) % 16)
+        divisor = divisor / 16
+    EndWhile
+    Return hex
+EndFunction
+
+Bool Function _PluginUp(String asName)
+    Return Game.GetModByName(asName) != 255 || Game.GetLightModByName(asName) != 65535
+EndFunction
+
+; The Cum page's old gate (OCum installed), now with the Cum module's own plugin.
+Bool Function _CumOn()
+    Return _PluginUp("DeD_Cum.esp") && _PluginUp("OCum.esp")
+EndFunction
+
+; The Fill Her Up page's old gate (FHU installed), now with the FHU module's own plugin.
+Bool Function _FHUOn()
+    Return _PluginUp("DeD_FHU.esp") && _PluginUp("sr_FillHerUp.esp")
+EndFunction

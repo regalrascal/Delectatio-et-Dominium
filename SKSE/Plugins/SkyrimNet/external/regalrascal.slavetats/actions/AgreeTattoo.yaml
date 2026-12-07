@@ -1,0 +1,30 @@
+name: AgreeTattoo
+description: |
+  The player asked to tattoo YOU, and you agree. The player then chooses the
+  designs and inks them onto your skin.
+
+  WHEN A CHARACTER WOULD DO THIS:
+  - The player asks to tattoo you, to mark you, or to put their mark on your
+    skin, and you are willing
+
+  NOT THIS ACTION:
+  - You want to tattoo someone else: that is AskTattoo
+  - You refuse: just say so - no action
+
+  CONSEQUENCES:
+  - Your tattoo menu opens for the player, who picks the marks
+  - The tattoo stays on your skin until removed
+  - Anyone who sees it can react to the specific mark
+
+questEditorId: DeD_SlaveTatsHost
+scriptName: DeD_SlaveTatsHost
+executionFunctionName: AgreeTattoo_Execute
+
+parameterMapping:
+  - type: speaker
+    name: akInitiator
+    description: The character agreeing to be tattooed by the player.
+
+enabled: true
+defaultPriority: 2
+customCategory: SNBaka_Display

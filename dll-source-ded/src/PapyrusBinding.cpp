@@ -1,4 +1,5 @@
 #include "PCH.h"
+#include "Skeleton.h"   // S458
 #include "Downed.h"
 #include "ServiceState.h"
 #include "Scheduler.h"
@@ -8,8 +9,12 @@
 #include "ModuleRegistry.h"
 #include "UIHost.h"
 #include "PanelHost.h"
+#include "Director.h"   // S457 Director Mode
 #include "PanelFlags.h"
 #include "Preview.h"
+#include "Struggle.h"
+#include "Registry.h"
+#include "ModuleBridge.h"   // S457 L4
 
 #include "RE/T/TESForm.h"
 
@@ -228,6 +233,48 @@ namespace DeD
 		return REL::Module::IsVR();
 	}
 
+	// ---------- S457 the module registry (module separation L2, ruling D5; Registry.cpp) ----------
+	static bool DeD_RegisterModule(RE::StaticFunctionTag*, std::string_view a_id, RE::TESForm* a_host, std::string_view a_services)
+	{
+		return Registry::GetSingleton().RegisterModule(a_id, a_host ? a_host->GetFormID() : 0, a_services);
+	}
+	static RE::TESForm* DeD_ModuleHost(RE::StaticFunctionTag*, std::string_view a_id)
+	{
+		const auto id = Registry::GetSingleton().ModuleHost(a_id);
+		return id ? RE::TESForm::LookupByID(id) : nullptr;
+	}
+	static std::vector<std::string> DeD_ModuleIDs(RE::StaticFunctionTag*)
+	{
+		return Registry::GetSingleton().ModuleIDs();
+	}
+	static bool DeD_ModuleActive(RE::StaticFunctionTag*, std::string_view a_id)
+	{
+		return Registry::GetSingleton().ModuleActive(a_id);
+	}
+	static void DeD_SetService(RE::StaticFunctionTag*, std::string_view a_service, bool a_on, RE::TESForm* a_host)
+	{
+		Registry::GetSingleton().SetService(a_service, a_on, a_host ? a_host->GetFormID() : 0);
+	}
+	static bool DeD_HasService(RE::StaticFunctionTag*, std::string_view a_service)
+	{
+		return Registry::GetSingleton().HasService(a_service);
+	}
+	static RE::TESForm* DeD_ServiceHost(RE::StaticFunctionTag*, std::string_view a_service)
+	{
+		const auto id = Registry::GetSingleton().ServiceHost(a_service);
+		return id ? RE::TESForm::LookupByID(id) : nullptr;
+	}
+
+	// ---------- S453 the button mash (Struggle.cpp; StruggleLab's game, with its author's permission) ----------
+	static std::int32_t DeD_MashStart(RE::StaticFunctionTag*, std::int32_t a_base, float a_seconds, std::int32_t a_gap, float a_strength)
+	{
+		return Struggle::Start(a_base, a_seconds, a_gap, a_strength);
+	}
+	static std::int32_t DeD_MashPoll(RE::StaticFunctionTag*, std::int32_t a_token) { return Struggle::Poll(a_token); }
+	static void DeD_MashCancel(RE::StaticFunctionTag*, std::int32_t a_token) { Struggle::Cancel(a_token); }
+	static bool DeD_MashPreferred(RE::StaticFunctionTag*) { return Struggle::PadPreferred(); }
+	static bool DeD_MashAvailable(RE::StaticFunctionTag*) { return Struggle::Available(); }
+
 	// ---------- 1.9 the combined panel (Magelight Phase 2; docs/specs/magelight-phase2-spec.md) ----------
 	// The DeD power's open request: runs the routing rules on the game thread. True = queued (the panel
 	// view exists); the rules may still open, claim or refuse (DeDService.log [PANEL]).
@@ -342,10 +389,24 @@ namespace DeD
 		SKSE::log::info("[DeDService] GetRecordAggression {:08X}: {} (S381).", a->GetFormID(), v);
 		return v;
 	}
+	// S458: who counts as a person (Skeleton.h) - Baka's creature checks ask here so DeD Defeat and Baka agree
+	static bool DeD_IsPerson(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::IsPerson(a); }
+	// S458: the skeleton's verdict alone: 1 a person, 0 a creature, -1 the skeleton does not decide (Baka keeps its own race list then)
+	static std::int32_t DeD_SkeletonClass(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::SkeletonClass(a); }
 	static std::string DeD_GetDownKind(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetDownKind(Id(a)) : std::string{}; }   // S374
 	static std::string DeD_GetEncounterRole(RE::StaticFunctionTag*, RE::Actor* a) { return a ? DeD::Downed::GetSingleton().GetEncounterRole(Id(a)) : std::string{}; }   // S374
 	extern std::atomic_bool g_roleDecorator;   // Plugin.cpp
 	static bool DeD_IsRoleDecoratorNative(RE::StaticFunctionTag*) { return g_roleDecorator.load(); }   // S409
+	extern std::atomic_bool g_pairDecorators;   // Plugin.cpp (S451)
+	static bool DeD_IsPairDecoratorNative(RE::StaticFunctionTag*) { return g_pairDecorators.load(); }   // S451
+	static bool DeD_DefeatPairAllowed(RE::StaticFunctionTag*, RE::BSFixedString lane, RE::Actor* doer, RE::Actor* receiver)   // S451
+	{
+		return DeD::Downed::GetSingleton().PairAllowed(lane.c_str() ? lane.c_str() : "", doer, receiver);
+	}
+	static bool DeD_DefeatLaneOpen(RE::StaticFunctionTag*, RE::Actor* doer, RE::BSFixedString lane)   // S451
+	{
+		return DeD::Downed::GetSingleton().LaneOpen(doer, lane.c_str() ? lane.c_str() : "");
+	}
 	static bool DeD_PanicRelease(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().PanicRelease(Id(a)); }   // S369 Y5
 	static void DeD_ScenePacifyBegin(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyBegin(Id(a)); }
 	static void DeD_ScenePacifyEnd(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyEnd(Id(a)); }
@@ -448,25 +509,171 @@ namespace DeD
 		return PanelHost::PickTarget();
 	}
 
+	// S457 L4: a module opens one of its own views (layer panel/popup) with a JS call: window.<fn>('<json>').
+	// Single quotes in the JSON become backticks (the Baka DLL's rule). Picks come back to <panelScript>.ViewPick.
+	static bool DeD_OpenModuleView(RE::StaticFunctionTag*, RE::BSFixedString a_module, RE::BSFixedString a_view,
+		RE::BSFixedString a_fn, RE::BSFixedString a_json, bool a_pause)
+	{
+		const std::string module = a_module.c_str() ? a_module.c_str() : "";
+		const std::string view = a_view.c_str() ? a_view.c_str() : "";
+		const std::string fn = a_fn.c_str() ? a_fn.c_str() : "";
+		std::string json = a_json.c_str() ? a_json.c_str() : "";
+		for (const char c : fn) {
+			if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) {
+				SKSE::log::warn("[DeDService][UI] OpenModuleView {}.{}: bad JS function name '{}' (S457 L4).", module, view, fn);
+				return false;
+			}
+		}
+		if (!UIHost::GetSingleton().HasView(module.c_str(), view.c_str())) {
+			SKSE::log::info("[DeDService][UI] OpenModuleView {}.{}: no such view (module not installed or UI unavailable) (S457 L4).", module, view);
+			return false;
+		}
+		for (auto& c : json) if (c == '\'') c = '\x60';
+		const std::string call = fn.empty() ? std::string{} : "window." + fn + "('" + json + "')";
+		const std::uint32_t flags = DeDUI::kOpenFocus | (a_pause ? DeDUI::kOpenPause : DeDUI::kOpenNone);
+		SKSE::log::info("[DeDService][UI] OpenModuleView {}.{} ({} B, pause {}) (S457 L4).", module, view, json.size(), a_pause);
+		SKSE::GetTaskInterface()->AddTask([module, view, call, flags]() {
+			UIHost::GetSingleton().OpenView(module.c_str(), view.c_str(), call.c_str(), flags);
+		});
+		return true;
+	}
+
+	// S457 L4: OpenPanelAt with a mode ("picker" = the actor-bound tattoo picker), opened by the player.
+	static bool DeD_OpenPanelAtMode(RE::StaticFunctionTag*, RE::BSFixedString a_module, RE::BSFixedString a_tab,
+		RE::BSFixedString a_mode, RE::Actor* a_target)
+	{
+		if (!UIHost::GetSingleton().HasView(PanelHost::kModule, PanelHost::kView)) {
+			SKSE::log::info("[DeDService][PANEL] OpenPanelAtMode: the panel view is not available (S457 L4).");
+			return false;
+		}
+		const std::string module = a_module.c_str() ? a_module.c_str() : "";
+		const std::string tab = a_tab.c_str() ? a_tab.c_str() : "";
+		std::string mode = a_mode.c_str() ? a_mode.c_str() : "";
+		if (mode.empty()) mode = "interact";
+		if (module.empty() || !ModuleRegistry::GetSingleton().IsInstalled(module)) return false;
+		const std::uint32_t targetId = a_target ? a_target->GetFormID() : 0;
+		SKSE::log::info("[DeDService][PANEL] OpenPanelAtMode {}/{} mode {} on {:08X} (Papyrus) (S457 L4).", module, tab, mode, targetId);
+		SKSE::GetTaskInterface()->AddTask([module, tab, mode, targetId]() {
+			auto* target = targetId ? RE::TESForm::LookupByID<RE::Actor>(targetId) : nullptr;
+			PanelHost::GetSingleton().OpenAt(module, tab, mode, RE::PlayerCharacter::GetSingleton(), target, true);
+		});
+		return true;
+	}
+
+	// S467 (S466 D1 / D3): the Director's marks, for the modules' action gates (Baka's IsEligible, GS Poses' _PoseVibe).
+	static bool DeD_DirectorDirected(RE::StaticFunctionTag*, RE::Actor* a_subject) { return Director::Directed(a_subject); }
+	static bool DeD_DirectorHolds(RE::StaticFunctionTag*, RE::Actor* a_a, RE::Actor* a_b) { return Director::Holds(a_a, a_b); }
+
+	// S467 (the Baka "Ask" player-target level): the game's own message box, answered as the mod event "DeD_Ask"
+	// (strArg = the asker's tag, numArg = the button index). The DeD Downed S391 pattern.
+	// S467b: the answers by tag, for AskAnswer (a Global Papyrus asker polls; no event registration needed).
+	std::mutex                           g_askMx;
+	std::unordered_map<std::string, int> g_askAnswers;
+	void AskStore(const std::string& a_tag, int a_button)
+	{
+		std::lock_guard lk(g_askMx);
+		if (g_askAnswers.size() > 64) g_askAnswers.clear();
+		g_askAnswers[a_tag] = a_button;
+	}
+
+	struct AskAnswer : RE::IMessageBoxCallback
+	{
+		std::string tag;
+		explicit AskAnswer(std::string a_tag) : tag(std::move(a_tag)) {}
+		void Run(std::uint8_t a_button) override
+		{
+			SKSE::log::info("[DeDService][ASK] answer tag={} button={} -- S467", tag, a_button);
+			AskStore(tag, a_button);   // S467b
+			EventPump::Emit("DeD_Ask", nullptr, static_cast<float>(a_button), tag);
+		}
+	};
+
+	static bool DeD_AskChoice(RE::StaticFunctionTag*, RE::BSFixedString a_tag, RE::BSFixedString a_body, RE::BSFixedString a_buttons)
+	{
+		const std::string tag = a_tag.c_str() ? a_tag.c_str() : "";
+		const std::string body = a_body.c_str() ? a_body.c_str() : "";
+		const std::string all = a_buttons.c_str() ? a_buttons.c_str() : "";
+		std::vector<std::string> buttons;
+		std::size_t from = 0;
+		while (from <= all.size()) {
+			const auto bar = all.find('|', from);
+			const auto one = all.substr(from, bar == std::string::npos ? std::string::npos : bar - from);
+			if (!one.empty()) buttons.push_back(one);
+			if (bar == std::string::npos) break;
+			from = bar + 1;
+		}
+		if (tag.empty() || body.empty() || buttons.empty()) {
+			SKSE::log::warn("[DeDService][ASK] refused: tag / body / buttons empty -- S467");
+			return false;
+		}
+		auto* tasks = SKSE::GetTaskInterface();
+		if (!tasks) return false;
+		tasks->AddUITask([tag, body, buttons]() {
+			auto* fm = RE::MessageDataFactoryManager::GetSingleton();
+			auto* is = RE::InterfaceStrings::GetSingleton();
+			const auto* cr = fm && is ? fm->GetCreator<RE::MessageBoxData>(is->messageBoxData) : nullptr;
+			auto* mb = cr ? cr->Create() : nullptr;
+			if (!mb) {
+				SKSE::log::warn("[DeDService][ASK] no message box for tag={} -- S467", tag);
+				AskStore(tag, -1);   // S467b
+				EventPump::Emit("DeD_Ask", nullptr, -1.0f, tag);
+				return;
+			}
+			mb->callback = RE::BSTSmartPointer<RE::IMessageBoxCallback>(new AskAnswer(tag));
+			mb->bodyText = body.c_str();
+			for (const auto& b : buttons) mb->buttonText.push_back(b.c_str());
+			RE::MessageBoxMenu::QueueMessage(mb);
+			SKSE::log::info("[DeDService][ASK] shown tag={} buttons={} -- S467", tag, buttons.size());
+		});
+		return true;
+	}
+
+	// S467b: the answer to AskChoice's box: -9 = not answered yet, else the button index (-1 = no box). Read once.
+	static std::int32_t DeD_AskAnswer(RE::StaticFunctionTag*, RE::BSFixedString a_tag)
+	{
+		const std::string tag = a_tag.c_str() ? a_tag.c_str() : "";
+		std::lock_guard lk(g_askMx);
+		const auto it = g_askAnswers.find(tag);
+		if (it == g_askAnswers.end()) return -9;
+		const int v = it->second;
+		g_askAnswers.erase(it);
+		return v;
+	}
+
+	// S457 Director Mode spike (spec section 8): fire one action the Director way from the console.
+	// aiMode 0 = SkyrimNet's lane with the target by name, 1 = by SkyrimNet UUID, 2 = by FormID hex, 3 = the executor.
+	static bool DeD_DirectorTest(RE::StaticFunctionTag*, RE::BSFixedString a_action, RE::Actor* a_subject, RE::Actor* a_target, std::int32_t a_mode)
+	{
+		const std::string action = a_action.c_str() ? a_action.c_str() : "";
+		const auto sid = a_subject ? a_subject->GetFormID() : 0u;
+		const auto tid = a_target ? a_target->GetFormID() : 0u;
+		SKSE::GetTaskInterface()->AddTask([action, sid, tid, a_mode]() {
+			Director::Test(action, sid ? RE::TESForm::LookupByID<RE::Actor>(sid) : nullptr, tid ? RE::TESForm::LookupByID<RE::Actor>(tid) : nullptr, a_mode);
+		});
+		return !action.empty() && a_subject;
+	}
+
 	// ---------- registration ----------
 	bool RegisterPapyrusFunctions(RE::BSScript::IVirtualMachine* a_vm)
 	{
+		SKSE::log::info("[DeDService] state natives registered without the frame wait (S461).");
 		a_vm->RegisterFunction("RegisterState", kScriptName, DeD_RegisterState);
 		a_vm->RegisterFunction("RemoveState", kScriptName, DeD_RemoveState);
 		a_vm->RegisterFunction("RemoveTimerRule", kScriptName, DeD_RemoveTimerRule);
 		a_vm->RegisterFunction("AddTimerRule", kScriptName, DeD_AddTimerRule);
-		a_vm->RegisterFunction("SetStateInt", kScriptName, DeD_SetStateInt);
-		a_vm->RegisterFunction("SetStateFloat", kScriptName, DeD_SetStateFloat);
-		a_vm->RegisterFunction("SetStateString", kScriptName, DeD_SetStateString);
-		a_vm->RegisterFunction("SetStateBool", kScriptName, DeD_SetStateBool);
-		a_vm->RegisterFunction("SetStateFormID", kScriptName, DeD_SetStateFormID);
-		a_vm->RegisterFunction("GetStateInt", kScriptName, DeD_GetStateInt);
-		a_vm->RegisterFunction("GetStateFloat", kScriptName, DeD_GetStateFloat);
-		a_vm->RegisterFunction("GetStateString", kScriptName, DeD_GetStateString);
-		a_vm->RegisterFunction("GetStateBool", kScriptName, DeD_GetStateBool);
-		a_vm->RegisterFunction("GetStateFormID", kScriptName, DeD_GetStateFormID);
-		a_vm->RegisterFunction("HasState", kScriptName, DeD_HasState);
-		a_vm->RegisterFunction("ClearActorState", kScriptName, DeD_ClearActorState);
+		// S461: the state-store natives touch only ServiceState (locked on every access): no frame wait.
+		a_vm->RegisterFunction("SetStateInt", kScriptName, DeD_SetStateInt, true);
+		a_vm->RegisterFunction("SetStateFloat", kScriptName, DeD_SetStateFloat, true);
+		a_vm->RegisterFunction("SetStateString", kScriptName, DeD_SetStateString, true);
+		a_vm->RegisterFunction("SetStateBool", kScriptName, DeD_SetStateBool, true);
+		a_vm->RegisterFunction("SetStateFormID", kScriptName, DeD_SetStateFormID, true);
+		a_vm->RegisterFunction("GetStateInt", kScriptName, DeD_GetStateInt, true);
+		a_vm->RegisterFunction("GetStateFloat", kScriptName, DeD_GetStateFloat, true);
+		a_vm->RegisterFunction("GetStateString", kScriptName, DeD_GetStateString, true);
+		a_vm->RegisterFunction("GetStateBool", kScriptName, DeD_GetStateBool, true);
+		a_vm->RegisterFunction("GetStateFormID", kScriptName, DeD_GetStateFormID, true);
+		a_vm->RegisterFunction("HasState", kScriptName, DeD_HasState, true);
+		a_vm->RegisterFunction("ClearActorState", kScriptName, DeD_ClearActorState, true);
 		a_vm->RegisterFunction("PushEvent", kScriptName, DeD_PushEvent);
 		a_vm->RegisterFunction("GetActorContext", kScriptName, DeD_GetActorContext);
 		a_vm->RegisterFunction("SetActorContext", kScriptName, DeD_SetActorContext);
@@ -476,8 +683,28 @@ namespace DeD
 		a_vm->RegisterFunction("PanelAvailable", kScriptName, DeD_PanelAvailable);
 		a_vm->RegisterFunction("PanelModuleInstalled", kScriptName, DeD_PanelModuleInstalled);
 		a_vm->RegisterFunction("IsVR", kScriptName, DeD_IsVR);
+		a_vm->RegisterFunction("RegisterModule", kScriptName, DeD_RegisterModule);   // S457
+		a_vm->RegisterFunction("ModuleHost", kScriptName, DeD_ModuleHost);
+		a_vm->RegisterFunction("ModuleActive", kScriptName, DeD_ModuleActive);
+		a_vm->RegisterFunction("ModuleIDs", kScriptName, DeD_ModuleIDs);
+		a_vm->RegisterFunction("SetService", kScriptName, DeD_SetService);
+		a_vm->RegisterFunction("HasService", kScriptName, DeD_HasService);
+		a_vm->RegisterFunction("ServiceHost", kScriptName, DeD_ServiceHost);
+		a_vm->RegisterFunction("MashStart", kScriptName, DeD_MashStart);           // S453
+		a_vm->RegisterFunction("MashPoll", kScriptName, DeD_MashPoll);
+		a_vm->RegisterFunction("MashCancel", kScriptName, DeD_MashCancel);
+		a_vm->RegisterFunction("MashPreferred", kScriptName, DeD_MashPreferred);
+		a_vm->RegisterFunction("MashAvailable", kScriptName, DeD_MashAvailable);
 		a_vm->RegisterFunction("OpenPanel", kScriptName, DeD_OpenPanel);
 		a_vm->RegisterFunction("OpenPanelAt", kScriptName, DeD_OpenPanelAt);   // S448
+		a_vm->RegisterFunction("OpenPanelAtMode", kScriptName, DeD_OpenPanelAtMode);   // S457 L4
+		a_vm->RegisterFunction("OpenModuleView", kScriptName, DeD_OpenModuleView);     // S457 L4
+		a_vm->RegisterFunction("DirectorTest", kScriptName, DeD_DirectorTest);         // S457 Director spike
+		a_vm->RegisterFunction("DirectorDirected", kScriptName, DeD_DirectorDirected);   // S467
+		a_vm->RegisterFunction("DirectorHolds", kScriptName, DeD_DirectorHolds);         // S467
+		a_vm->RegisterFunction("AskChoice", kScriptName, DeD_AskChoice);                 // S467 the ask box
+		a_vm->RegisterFunction("AskAnswer", kScriptName, DeD_AskAnswer);                 // S467b
+		RegisterSlaveTatsNatives(a_vm);   // S457 L4: the SlaveTats module natives (SlaveTatsNative.cpp)
 		a_vm->RegisterFunction("PanelPush", kScriptName, DeD_PanelPush);
 		a_vm->RegisterFunction("PanelSettingResult", kScriptName, DeD_PanelSettingResult);
 		a_vm->RegisterFunction("PanelSetFlag", kScriptName, DeD_PanelSetFlag);
@@ -496,9 +723,15 @@ namespace DeD
 		a_vm->RegisterFunction("ReleaseActor", kScriptName, DeD_ReleaseActor);
 		a_vm->RegisterFunction("PanicRelease", kScriptName, DeD_PanicRelease);   // S369 Y5
 		a_vm->RegisterFunction("GetRecordAggression", kScriptName, DeD_GetRecordAggression);   // S381 AE6
+		a_vm->RegisterFunction("IsPerson", kScriptName, DeD_IsPerson);   // S458 the skeleton rule
+		a_vm->RegisterFunction("SkeletonClass", kScriptName, DeD_SkeletonClass);   // S458
+		SKSE::log::info("[DeDService] IsPerson registered: the skeleton rule (S458).");
 		a_vm->RegisterFunction("GetDownKind", kScriptName, DeD_GetDownKind);           // S374
 		a_vm->RegisterFunction("GetEncounterRole", kScriptName, DeD_GetEncounterRole); // S374
 		a_vm->RegisterFunction("IsRoleDecoratorNative", kScriptName, DeD_IsRoleDecoratorNative); // S409
+		a_vm->RegisterFunction("IsPairDecoratorNative", kScriptName, DeD_IsPairDecoratorNative); // S451
+		a_vm->RegisterFunction("DefeatPairAllowed", kScriptName, DeD_DefeatPairAllowed);         // S451
+		a_vm->RegisterFunction("DefeatLaneOpen", kScriptName, DeD_DefeatLaneOpen);               // S451
 		a_vm->RegisterFunction("ScenePacifyBegin", kScriptName, DeD_ScenePacifyBegin);
 		a_vm->RegisterFunction("ScenePacifyEnd", kScriptName, DeD_ScenePacifyEnd);
 		a_vm->RegisterFunction("SetRestrained", kScriptName, DeD_SetRestrained);

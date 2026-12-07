@@ -282,47 +282,9 @@ EndFunction
 ; Actor.psc, installed mods tree), Debug.SendAnimationEvent (vanilla Debug.psc).
 ; (REV-137: UI.IsMenuOpen dropped from this list — no longer called.)
 
+; S457 L7: moved to the Framework (DeD_Idle.IdleClass); this wrapper keeps GS's own callers unchanged.
 Int Function _IdleClass(Actor ak) Global
-    If !ak
-        Return 0
-    EndIf
-    If ak.GetSleepState() != 0
-        Return -1
-    EndIf
-    If ak.IsBleedingOut()
-        Return -2
-    EndIf
-    If StorageUtil.GetIntValue(ak, "SNBaka.OnGround", 0) == 1
-        Return -2
-    EndIf
-    If DeDService.IsDowned(ak)
-        Return -2
-    EndIf
-    If ak.IsOnMount()
-        Return -3
-    EndIf
-    If ak.IsSwimming()
-        Return -4
-    EndIf
-    If ak.IsSneaking()
-        Return -5
-    EndIf
-    ; REV-137 (user ruling, 2026-10-22 session): the dialogue guard is REMOVED
-    ; — no dialogue class in the taxonomy at all. HONEST LIMIT, updated to
-    ; record the ruling: the REV-136 vanilla-Dialogue-Menu discriminator
-    ; (UI.IsMenuOpen) was ruled out by the user — poses are to be tested
-    ; UNGUARDED against dialogue; guards removed pending live testing. The
-    ; old -6 mid-dialogue class is retired; scripted/quest idles have no
-    ; direct Papyrus native and are covered only by the fire-time
-    ; scene/combat guard in _IdleFirePath (surfaced in the REV-135 gate
-    ; report; unchanged by this removal).
-    If ak.GetSitState() != 0
-        Return 1
-    EndIf
-    If ak.GetFurnitureReference()
-        Return 2
-    EndIf
-    Return 0
+    Return DeD_Idle.IdleClass(ak)
 EndFunction
 
 ; The exit primitive (1.4.2, REV-136 2.1 ruling: STAND-IN-PLACE — no pathing,
@@ -342,43 +304,9 @@ EndFunction
 ; the caller swaps to the standard re-grab hold (SetRestrained,
 ; GSAnim.IdleHold) through the pose; on fail _ReleaseIdleHold releases BOTH
 ; cleanly (never strand).
+; S457 L7: moved to the Framework (DeD_Idle.ExitIdle).
 Bool Function _ExitIdle(Actor ak, Int iClass) Global
-    If !ak || (iClass != 1 && iClass != 2)
-        Return False
-    EndIf
-    ak.SetDontMove(True)   ; REV-137a: stand-window hold -- blocks walk-away, not the stand
-    ; REV-137b: the DontMove span WIDENED -- held through CONFIRM and the fire handoff
-    ; (the [REV-138] dogfood evidence: 8/8 BACKSTOP re-anchors were class 2 -- the
-    ; sandbox package walked freshly-standed actors to a nearby idle marker inside
-    ; the confirm->recheck->fire window the moment DontMove cleared; sub-poll re-sits
-    ; produced the exit-FAILED refusals). Released ONLY by the no-fire legs
-    ; (_ReleaseIdleHold) and the pose-end machinery (_StopActorPose clears both
-    ; restraints) -- a fired pose never strands the hold.
-    Debug.SendAnimationEvent(ak, "IdleForceDefaultState")
-    Float fStart = Utility.GetCurrentRealTime()
-    While (Utility.GetCurrentRealTime() - fStart) < 4.0
-        If ak.GetSitState() == 0
-            ; REV-137b: NO SetDontMove(False) here -- the hold persists through fire
-            If ak.GetFurnitureReference()
-                Debug.Trace("[SNAnimGS] idle-svc exit confirmed: SitState clear, furniture-ref PERSISTED (named discriminator): " + ak.GetDisplayName() + " class=" + iClass)
-            Else
-                Debug.Trace("[SNAnimGS] idle-svc exit confirmed: both anchors clear: " + ak.GetDisplayName() + " class=" + iClass)
-            EndIf
-            Debug.Trace("[SNAnimGS] idle-svc exit confirmed: hold spans through fire handoff (REV-137b): " + ak.GetDisplayName() + " class=" + iClass)
-            Return True
-        EndIf
-        Utility.Wait(0.1)   ; REV-137b: 0.25 -> 0.1 poll (sub-0.25s stand/resit races defeated the [REV-138] poll)
-    EndWhile
-    ; FAIL at 4.0s -- NAME the persisted anchor (the REV-137a hypothesis-pair discriminator)
-    String sWhich = "sitstate"
-    If ak.GetSitState() == 0
-        sWhich = "furniture-ref (sitstate clear)"
-    ElseIf ak.GetFurnitureReference()
-        sWhich = "sitstate AND furniture-ref"
-    EndIf
-    ak.SetDontMove(False)
-    Debug.Trace("[SNAnimGS] idle-svc exit FAILED after 4.0s: " + ak.GetDisplayName() + " class=" + iClass + " -- persisted: " + sWhich)
-    Return False
+    Return DeD_Idle.ExitIdle(ak, iClass)
 EndFunction
 
 ; The fire-time pipeline (1.4.3, REV-136 2.2): class detect -> AI HOLD ->
@@ -511,24 +439,22 @@ Function _PkgHoldActorAI(Actor ak, Bool bHold)
     If !ak
         Return
     EndIf
-    Package pkgDoNothing = None
-    If _BakaBusyServicePresent()
-        pkgDoNothing = Game.GetFormFromFile(0xD6A, "SkyrimNet_BakaIntegration.esp") as Package
-    EndIf
+    ; S457 L7 (ruling D6): GS's own hold package (SNAnimGS_HoldPackage, 0xD65 of its own esp). GSAnim.PkgHold: 2 = GS's
+    ; package, 1 = a hold engaged before S457 with Baka's package (released with that package, once).
+    Package pkgDoNothing = Game.GetFormFromFile(0xD65, "SkyrimNet_AnimationsGS.esp") as Package
     If bHold
+        If _BakaBusyServicePresent() && StorageUtil.GetIntValue(ak, "SNBaka.Locked", 0) == 1
+            Debug.Trace("[SNAnimGS] idle-svc package hold SKIPPED: Baka already holds " + ak.GetDisplayName() + " (S457 L7 overlap rule)")
+            Return
+        EndIf
         If !pkgDoNothing
             ; REV-137e: the UNAVAILABLE sentinel is SPLIT into two
             ; independently-latched miss classes (once per load each) -
             ; probe-miss (Baka module absent) vs form-miss (half present,
             ; package form unresolved). The class must never be ambiguous
             ; again (records-hygiene guard for the 137c misparse class).
-            Bool bHalfAbsent = !_BakaBusyServicePresent()
             String sMissKey = "GSAnim.PkgFormMiss"
-            String sMissMsg = "idle-svc package hold FORM-MISS (Baka half present but DoNothing package unresolved -- check the formID literal) -- DontMove/Sandbox hold only (REV-137e)"
-            If bHalfAbsent
-                sMissKey = "GSAnim.PkgProbeMiss"
-                sMissMsg = "idle-svc package hold PROBE-MISS (busy.baka-half service absent = Baka module not present) -- DontMove/Sandbox hold only (REV-137e)"
-            EndIf
+            String sMissMsg = "idle-svc package hold FORM-MISS (SNAnimGS_HoldPackage 0xD65 unresolved -- an old SkyrimNet_AnimationsGS.esp?) -- DontMove/Sandbox hold only (S457 L7)"
             If StorageUtil.GetIntValue(None, sMissKey, 0) == 0
                 StorageUtil.SetIntValue(None, sMissKey, 1)
                 Debug.Trace("[SNAnimGS] " + sMissMsg)
@@ -537,11 +463,21 @@ Function _PkgHoldActorAI(Actor ak, Bool bHold)
         EndIf
         ActorUtil.AddPackageOverride(ak, pkgDoNothing, 100, 1)
         ak.EvaluatePackage()
-        StorageUtil.SetIntValue(ak, "GSAnim.PkgHold", 1)
-        Debug.Trace("[SNAnimGS] idle-svc package hold ENGAGED (DoNothing override): " + ak.GetDisplayName() + " (REV-137c 3.1)")
+        StorageUtil.SetIntValue(ak, "GSAnim.PkgHold", 2)
+        Debug.Trace("[SNAnimGS] idle-svc package hold ENGAGED (GS hold package, S457 L7): " + ak.GetDisplayName() + " (REV-137c 3.1)")
     Else
-        If StorageUtil.GetIntValue(ak, "GSAnim.PkgHold", 0) != 1
+        Int held = StorageUtil.GetIntValue(ak, "GSAnim.PkgHold", 0)
+        If held == 0
             Return
+        EndIf
+        If held == 1
+            ; a pre-S457 hold made with Baka's package: release that one, unless Baka holds the actor itself now
+            If Game.GetModByName("SkyrimNet_BakaIntegration.esp") != 255 && StorageUtil.GetIntValue(ak, "SNBaka.Locked", 0) != 1
+                pkgDoNothing = Game.GetFormFromFile(0xD6A, "SkyrimNet_BakaIntegration.esp") as Package
+            Else
+                pkgDoNothing = None
+            EndIf
+            Debug.Trace("[SNAnimGS] idle-svc package hold: releasing a pre-S457 hold (Baka's package " + (pkgDoNothing != None) + ") -- S457 L7")
         EndIf
         If pkgDoNothing
             ActorUtil.RemovePackageOverride(ak, pkgDoNothing)
@@ -574,6 +510,79 @@ Event OnInit()
     _Setup()
 EndEvent
 
+; S457 L7: GS Poses in DeDService's module registry (cleared before every load; the load alias calls this again).
+Function RegisterWithFramework(String asWhy)
+    Bool ok = DeDService.RegisterModule("gs-poses", Self, "idle.gs,pose.gs")
+    RegisterForModEvent("DeD_SelfTest", "OnDeDSelfTest")   ; S462: answer the Framework's self-test (init and every load)
+    Debug.Trace("[SNAnimGS] module registry: gs-poses registered=" + ok + " (" + asWhy + ") -- S457 L7")
+EndFunction
+
+; S462 (user: "build an automated test to run for the next playtest"): GS Poses answers the Framework's self-test.
+; DeD_SelfTest.Run sends "DeD_SelfTest" with each registered module id and waits for DeD.Test.Done.<id>; until S462 nothing
+; answered for gs-poses, so every run waited 120 s and logged a timeout FAIL.
+Event OnDeDSelfTest(String asEventName, String asModuleID, Float afNum, Form akSender)
+    If asModuleID != "gs-poses"
+        Return
+    EndIf
+    Debug.Trace("[DeD.Test] module 'gs-poses' self-test start -- S462")
+    _SelfTestGS()
+    StorageUtil.SetIntValue(None, "DeD.Test.Done.gs-poses", 1)
+EndEvent
+
+; S462: the registry and the S458 pose calm guard, on the nearest NPC that is not posing, calmed or fighting. Everything it
+; touches is put back (the NPC's aggression and the shared SNBaka.OrigAggr).
+Function _SelfTestGS()
+    DeD_SelfTest.Check("G01.registry", DeDService.ModuleActive("gs-poses") && DeDService.ModuleHost("gs-poses") == Self, "GS Poses is registered with DeDService and hosts itself")
+    DeD_SelfTest.Note("G02.cadence", "Sanguine Mode every " + StorageUtil.GetFloatValue(None, "GSAnim.NudgeInterval", 60.0) + " s, Sheogorath Mode every " + StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", 60.0) + " s (default 60)")
+    Actor p = Game.GetPlayer()
+    Actor npc = DeD_SelfTest._NearestNPC(p)
+    If !npc
+        DeD_SelfTest.Skip("G03-G06", "no NPC within 1000 units")
+        Return
+    EndIf
+    If StorageUtil.GetStringValue(npc, "GSAnim.Pose", "") != "" || StorageUtil.GetIntValue(npc, "GSAnim.Pacified", 0) != 0 || StorageUtil.GetIntValue(npc, "SNBaka.Pacified", 0) != 0 || npc.IsInCombat()
+        DeD_SelfTest.Skip("G03-G06", npc.GetDisplayName() + " is posing, calmed or fighting - not touched")
+        Return
+    EndIf
+    String nm = npc.GetDisplayName()
+    Float av = npc.GetActorValue("Aggression")
+    Bool hadOrig = StorageUtil.HasFloatValue(npc, "SNBaka.OrigAggr")
+    Float orig0 = StorageUtil.GetFloatValue(npc, "SNBaka.OrigAggr", 0.0)
+    Int rec = DeDService.GetRecordAggression(npc)
+    Bool nv = DeDService.IsNonViolent(npc)
+    ; G03 a calm is made and listed
+    _PacifyGS(npc, True)
+    DeD_SelfTest.Check("G03.calm", StorageUtil.GetIntValue(npc, "GSAnim.Pacified", 0) == 1 && npc.GetActorValue("Aggression") == 0.0 && StorageUtil.FormListFind(None, "GSAnim.Calmed", npc) >= 0, nm + " calmed (aggression " + av + " -> " + npc.GetActorValue("Aggression") + ") and listed")
+    ; G04 a calm younger than 10 s survives the sweep (a pose being fired is never cut)
+    SweepPoseCalm("selftest")
+    DeD_SelfTest.Check("G04.grace", StorageUtil.GetIntValue(npc, "GSAnim.Pacified", 0) == 1, "a calm younger than 10 s is left alone")
+    ; G05 a stale calm with no pose is released by the sweep
+    StorageUtil.SetFloatValue(npc, "GSAnim.CalmedAt", Utility.GetCurrentRealTime() - 20.0)
+    SweepPoseCalm("selftest")
+    Float want = av
+    If want <= 0.0 && rec > 0 && !nv
+        want = rec as Float
+    EndIf
+    DeD_SelfTest.Check("G05.sweep", StorageUtil.GetIntValue(npc, "GSAnim.Pacified", 0) == 0 && StorageUtil.FormListFind(None, "GSAnim.Calmed", npc) < 0 && npc.GetActorValue("Aggression") == want, "a stale calm with no pose is released (aggression " + npc.GetActorValue("Aggression") + ", want " + want + ")")
+    ; G06 the S381 AE6 rule: a saved 0 taken mid-fight gives way to the record's aggression
+    _PacifyGS(npc, True)
+    StorageUtil.SetFloatValue(npc, "SNBaka.OrigAggr", 0.0)
+    StorageUtil.SetIntValue(npc, "GSAnim.PacInCombat", 1)
+    _PacifyGS(npc, False)
+    Float want6 = 0.0
+    If rec > 0 && !nv
+        want6 = rec as Float
+    EndIf
+    DeD_SelfTest.Check("G06.ae6", npc.GetActorValue("Aggression") == want6, "a saved 0 from a fight gives way to the record (aggression " + npc.GetActorValue("Aggression") + ", record " + rec + ", non-violent " + nv + ")")
+    npc.SetActorValue("Aggression", av)
+    If hadOrig
+        StorageUtil.SetFloatValue(npc, "SNBaka.OrigAggr", orig0)
+    Else
+        StorageUtil.UnsetFloatValue(npc, "SNBaka.OrigAggr")
+    EndIf
+    Debug.Trace("[SNAnimGS] self-test: " + nm + " put back to aggression " + npc.GetActorValue("Aggression") + " -- S462")
+EndFunction
+
 Function _Setup()
     PlayerRef = Game.GetPlayer()
     ; Magelight Phase 2 leg 6: with the combined panel available the one DeD power replaces this one
@@ -585,6 +594,7 @@ Function _Setup()
     RegisterForModEvent("SNAnimGS_PoseSelected", "OnPoseSelected")
     RegisterForModEvent("SNAnimGS_StopPose",     "OnStopPose")
     _InitDaemonPools()   ; Phase 4: muse seeds + T1 cues + T3 vibe weights + T2 action names
+    RegisterWithFramework("init")
     Debug.Trace("[SNAnimGS] Setup complete. power granted=" + (OpenSelectorSpell != None) + "; SL-Aroused quest=" + (Quest.GetQuest("sla_Framework") != None) + " (S420)")
 EndFunction
 
@@ -1181,7 +1191,13 @@ EndFunction
 
 ; D-5 leg 1: dispatch refused -> the shipped dice draw, byte-for-byte, same
 ; turn. D-5 leg 2 (lost callback) rides the 3s sweep via _VariantPendingSweep.
+Actor _dirPassActor = None   ; S467: a directed pose's actor - its own Director hold does not refuse it after the variant pick
+
 Function _PoseVibeVariant(Actor ak, String vibe, String label)
+    If ak && DeDService.DirectorDirected(ak)   ; S467: the directed pose (the clip pick can outlast the 3 s window)
+        _dirPassActor = ak
+        Debug.Trace("[SNAnimGS] directed pose: " + ak.GetDisplayName() + " -> pool '" + vibe + "' -- S467")
+    EndIf
     If !_VibeIsTargeted(vibe)
         Debug.Trace("[SNAnimGS] variant pick skipped: dice-by-exception pool '" + vibe + "' (REV-167b D-1 verdict) -- shipped dice draw")
         _PoseVibe(ak, vibe, label, "", 2, None)
@@ -3205,7 +3221,7 @@ EndFunction
 ; exact move (CLIP), parsed in OnMuseConsideration and fired through
 ; _PoseVibe's sForceEvent leg. No decision callback exists on this path.
 
-Function _PacifyGS(Actor ak, Bool on)
+Function _PacifyGS(Actor ak, Bool on, Bool abRecordFallback = False)
     If !ak
         ; REV-167b finding 13 / C-5 (justified silence): every CALLER of this
         ; service is itself null-guarded and sentinel'd at its own altitude (the
@@ -3223,18 +3239,64 @@ Function _PacifyGS(Actor ak, Bool on)
         If StorageUtil.GetIntValue(ak, "GSAnim.Pacified", 0) == 0 && StorageUtil.GetIntValue(ak, "SNBaka.Pacified", 0) == 0
             StorageUtil.SetFloatValue(ak, "SNBaka.OrigAggr", ak.GetActorValue("Aggression"))
             StorageUtil.SetIntValue(ak, "GSAnim.Pacified", 1)
+            StorageUtil.SetIntValue(ak, "GSAnim.PacInCombat", ak.IsInCombat() as Int)   ; S458 calm guard (Baka's S381 AE6 rule)
         ElseIf StorageUtil.GetIntValue(ak, "GSAnim.Pacified", 0) == 0
             StorageUtil.SetIntValue(ak, "GSAnim.Pacified", 1)   ; Baka owns the original; we ride it
         EndIf
+        ; S458 calm guard: every calm is listed, so the pose sweep and the load alias can free one whose pose is gone
+        StorageUtil.FormListAdd(None, "GSAnim.Calmed", ak, False)
+        StorageUtil.SetFloatValue(ak, "GSAnim.CalmedAt", Utility.GetCurrentRealTime())
         ak.SetActorValue("Aggression", 0.0)
         ak.StopCombatAlarm()
         ak.StopCombat()
     ElseIf StorageUtil.GetIntValue(ak, "GSAnim.Pacified", 0) == 1
         ; [REV-161 PR#2 fold (2)] release only when the LAST pacify owner goes.
         If StorageUtil.GetIntValue(ak, "SNBaka.Pacified", 0) == 0
-            ak.SetActorValue("Aggression", StorageUtil.GetFloatValue(ak, "SNBaka.OrigAggr", 1.0))
+            ; S458 calm guard (Baka's S381 AE6 rule): a saved 0 on an actor that was fighting when it was calmed (or any
+            ; actor the sweep frees) gives way to the aggression in its own record, unless DeD holds it non-violent
+            Float orig = StorageUtil.GetFloatValue(ak, "SNBaka.OrigAggr", 1.0)
+            If orig <= 0.0 && (abRecordFallback || StorageUtil.GetIntValue(ak, "GSAnim.PacInCombat", 0) == 1) && !DeDService.IsNonViolent(ak)
+                Int rec = DeDService.GetRecordAggression(ak)
+                If rec > 0
+                    Debug.Trace("[SNAnimGS] pose calm: " + ak.GetDisplayName() + " had a saved aggression of 0 - its record's " + rec + " is restored instead -- S458 calm guard")
+                    orig = rec as Float
+                    StorageUtil.SetFloatValue(ak, "SNBaka.OrigAggr", orig)
+                EndIf
+            EndIf
+            ak.SetActorValue("Aggression", orig)
         EndIf
         StorageUtil.SetIntValue(ak, "GSAnim.Pacified", 0)
+    EndIf
+    If !on
+        StorageUtil.UnsetIntValue(ak, "GSAnim.PacInCombat")
+        StorageUtil.UnsetFloatValue(ak, "GSAnim.CalmedAt")
+        StorageUtil.FormListRemove(None, "GSAnim.Calmed", ak, True)
+    EndIf
+EndFunction
+
+; S458 calm guard (user: "Make sure the GS pose calm is guarded so that it can't get stuck"): an actor GS calmed for a pose
+; whose pose is no longer live gets its calm released - a pose that ended without its release, a save made mid-pose. Runs on
+; every pose sweep and at every load. A calm younger than 10 s is left alone (the pose is still being fired).
+Function SweepPoseCalm(String asWhy)
+    Float now = Utility.GetCurrentRealTime()
+    Int i = StorageUtil.FormListCount(None, "GSAnim.Calmed") - 1
+    While i >= 0
+        Actor ak = StorageUtil.FormListGet(None, "GSAnim.Calmed", i) as Actor
+        If !ak || StorageUtil.GetIntValue(ak, "GSAnim.Pacified", 0) == 0
+            StorageUtil.FormListRemoveAt(None, "GSAnim.Calmed", i)
+        ElseIf ak.IsDead() || (StorageUtil.GetStringValue(ak, "GSAnim.Pose", "") == "" && (asWhy == "load" || now - StorageUtil.GetFloatValue(ak, "GSAnim.CalmedAt", 0.0) > 10.0))
+            Debug.Trace("[SNAnimGS] pose calm released by the sweep (" + asWhy + "): " + ak.GetDisplayName() + " has no live pose -- S458 calm guard")
+            _PacifyGS(ak, False, True)
+        EndIf
+        i -= 1
+    EndWhile
+EndFunction
+
+; S458 calm guard: the load alias re-arms the pose sweep when posers are listed (a save made mid-pose still times them out).
+Function KickPoseSweep()
+    If StorageUtil.FormListCount(None, "GSAnim.Posing") > 0
+        Debug.Trace("[SNAnimGS] pose sweep re-armed at load: " + StorageUtil.FormListCount(None, "GSAnim.Posing") + " poser(s) listed -- S458 calm guard")
+        RegisterForSingleUpdate(3.0)
     EndIf
 EndFunction
 
@@ -3294,6 +3356,17 @@ Bool Function _PoseVibe(Actor ak, String vibe, String label, String sForceEvent 
         ; REV-166 2.2 sentinel: this was the one genuinely SILENT return in the pose
         ; fire chain (no receipt of any class) -- it now names itself in Trace.
         Debug.Trace("[SNAnimGS] pose fire refused: player actor (defensive guard, REV-166; PlayerTargetable OFF per A34c)")
+        Return False
+    EndIf
+    ; S467 (S466: the AI's own picks overruled a Director direction): while a direction holds this actor (DeDService, 30 s)
+    ; no pose starts on them - unless the pose is the directed one (its own 3 s window).
+    If ak == _dirPassActor
+        _dirPassActor = None   ; S467: the directed pose passes its own hold once
+    ElseIf DeDService.DirectorHolds(ak, None) && !DeDService.DirectorDirected(ak)
+        Debug.Trace("[SNAnimGS] pose fire refused: Director hold on " + ak.GetDisplayName() + " (route " + aiRoute + ") -- S467")
+        If StorageUtil.GetIntValue(ak, "GSAnim.IdleHold", 0) == 1
+            _ReleaseIdleHold(ak)
+        EndIf
         Return False
     EndIf
     ; REV-85 Phase B: gender gate routes through _GenderAdmits (the rev-26 vibe-level
@@ -3604,6 +3677,7 @@ EndFunction
 ; Monitor: free casual posers who entered combat / timed out; submission stays unless dead.
 Event OnUpdate()
     _VariantPendingSweep(Utility.GetCurrentRealTime())   ; REV-167b D-5 leg 2: lost variant-pick answers fall to dice
+    SweepPoseCalm("tick")   ; S458 calm guard
     Int i = StorageUtil.FormListCount(None, "GSAnim.Posing") - 1
     Bool anyLeft = False
     While i >= 0
@@ -3712,13 +3786,13 @@ Int   iOdCooldownFloor   = 10        ; T2 (Fix B, 4f): floor ON applies to all 2
                                      ;   spam confirmed in the 4e re-test). USER TASTE CALL 2026-09-10:
                                      ;   10s; retune here, recompile. OFF restores 0 (live-config parity).
                                      ;   Int — SetActionCooldown takes cooldownTimeSeconds as int.
-Float fOdT3IntervalSec  = 15.0      ; T3 (REV-137f 3.3, user ruling 2026-10-22 "I want chaos --
+Float fOdT3IntervalSec  = 60.0      ; T3 (REV-137f 3.3, user ruling 2026-10-22 "I want chaos --
                                      ;   multiple posers and poses at the same time"): a NEW candidate
                                      ;   fires every interval with overlapping pose lifetimes permitted
                                      ;   (planner overdrive cadence 15s; the 40s silence floor is RETIRED —
                                      ;   the one-at-a-time constraint it enforced is the subdued feel)
 Float fOdCueSeconds      = 20.0      ; T1: ambience cue cadence
-Float fMuseNudgeIntervalSec = 30.0   ; muse (v1.2 redesign, docs/MUSE_REDESIGN_DESIGN.md): nudge loop — ONE
+Float fMuseNudgeIntervalSec = 60.0   ; muse (v1.2 redesign, docs/MUSE_REDESIGN_DESIGN.md): nudge loop — ONE
                                      ;   consideration call per interval. REV-25 Task 2b (user tempo ruling,
                                      ;   formally accepted + recorded): 100s -> 30s. BUDGET RULING RECORDED
                                      ;   (user decision, standing): ~120 calls/hr is the accepted standing
@@ -4444,13 +4518,13 @@ Function _MuseTick()
     ; hash-matched its dist yet the 10-22 dogfood log printed 100.000000s) -- a fresh key
     ; carries no such residue, so the ruled 30s cadence finally takes effect. First-read
     ; sentinel per ruleset 5 rides the first-gate trace below.
-    Float fInterval = StorageUtil.GetFloatValue(None, "GSAnim.NudgeInterval", fMuseNudgeIntervalSec)
+    Float fInterval = StorageUtil.GetFloatValue(None, "GSAnim.NudgeInterval", 60.0)
     If !_bMuseGateLogged
         _bMuseGateLogged = True
         Debug.Trace("[SNAnimGS] sanguine mode gate (first check this boot): fNow=" + fNow \
             + " stamp=" + fLastGlobal + " delta=" + (fNow - fLastGlobal) \
             + " interval=" + fInterval + " (key of record GSAnim.NudgeInterval, default " \
-            + fMuseNudgeIntervalSec + "s; REV-137f save-residue member retired)")
+            + "60s (S458); REV-137f save-residue member retired)")
     EndIf
     If fNow - fLastGlobal < fInterval
         ; REV-137d 3.2 full-chain receipt (user ruling 2026-10-22): the tick-opportunity
@@ -5004,7 +5078,7 @@ String Function _MusePackContext(Actor ak, Int anPool, Actor akAudience = None, 
     If sPlayerF != ""
         s = s + ",\"player\":" + sPlayerF
     EndIf
-    s = s + ",\"cadenceBand\":\"" + _GSCadenceBand(asCadenceKey, fMuseNudgeIntervalSec) + "\""
+    s = s + ",\"cadenceBand\":\"" + _GSCadenceBand(asCadenceKey, 60.0) + "\""
     s = s + ",\"selectionMethod\":\"" + _GSSelectionMethodWord(asMethodKey, aiMethodDefault) + "\""
     ; [REV-178b Leg 1] the moments fact line (recent-fire ledger, plain facts
     ; only -- the spread GUIDANCE lives in the prompt task text, ruled): rides
@@ -5728,11 +5802,7 @@ EndFunction
 ; the arm pass re-asserts the registry entry on the motherboard heartbeat, so a mid-
 ; session change reads correctly at the next guard evaluation.
 Bool Function _BakaPoseHalfPresent()
-    Form kHost = Game.GetFormFromFile(0xD62, "SkyrimNet_BakaIntegration.esp")
-    If !kHost
-        Return False
-    EndIf
-    Return StorageUtil.GetIntValue(kHost, "SNBaka.Svc.pose.baka-half", 0) == 1
+    Return DeDService.HasService("pose.baka-half")   ; S457 L7: the module registry, not Baka's esp
 EndFunction
 
 ; REV-105 S2: the busy-state service probe — the same soft-read mirror as
@@ -5745,11 +5815,7 @@ EndFunction
 ; re-asserts the entry on the motherboard heartbeat, so a mid-session change
 ; reads correctly at the next guard evaluation.
 Bool Function _BakaBusyServicePresent()
-    Form kHost = Game.GetFormFromFile(0xD62, "SkyrimNet_BakaIntegration.esp")
-    If !kHost
-        Return False
-    EndIf
-    Return StorageUtil.GetIntValue(kHost, "SNBaka.Svc.busy.baka-half", 0) == 1
+    Return DeDService.HasService("busy.baka-half")   ; S457 L7: the module registry, not Baka's esp
 EndFunction
 
 ; REV-105 S2 one-shot sentinels (the _bMuseDebugArmedThisBoot pattern): the busy
@@ -5810,7 +5876,7 @@ Function _OverdriveOn()
     ; and the policy mode are trace-receipted. Census of the armed machinery
     ; (REV-137f): poll 15s, T3 every-15s multi-poser (silence floor RETIRED), expire 3600s (REV-169 leg 6).
     Debug.Trace("[SNAnimGS] sheogorath mode ON (REV-137f receipt): armed -- poll 15s, T3 multi-poser every " \
-        + fOdT3IntervalSec + "s (one-at-a-time silence floor retired; overlapping lifetimes permitted), expire " + fOdExpireSeconds \
+        + StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", 60.0) + "s (S458 default 60; one-at-a-time silence floor retired; overlapping lifetimes permitted), expire " + fOdExpireSeconds \
         + "s, T3 pool policy mode " + _GenderPolicy() + " (REV-137d 3.1 blanket)")
     Debug.Notification("Sheogorath Mode - A haze of madness shimmers in the air.")   ; REV-174a D5 USER-VERBATIM
     _OdCue()                 ; first ambience cue right away (sets GSAnim.LastOdCue)
@@ -5888,7 +5954,7 @@ Function _OverdriveTick()
     ; Poses page) carried on the fresh key GSAnim.T3Interval (default = the
     ; historic compiled member -- the 137f save-residue-safe pattern; existing
     ; installs keep 15s).
-    Float fT3Interval = StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", fOdT3IntervalSec)
+    Float fT3Interval = StorageUtil.GetFloatValue(None, "GSAnim.T3Interval", 60.0)
     If fNow - fLastT3 >= fT3Interval
         StorageUtil.SetFloatValue(None, "GSAnim.LastT3Fire", fNow)
         Debug.Trace("[SNAnimGS] sheogorath mode tick: T3 multi-poser fire (clock " + (fNow - fLastT3) \

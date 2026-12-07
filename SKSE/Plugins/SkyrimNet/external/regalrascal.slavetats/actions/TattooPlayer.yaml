@@ -1,4 +1,4 @@
-name: MarkPlayer
+name: TattooPlayer
 description: |
   An NPC who wants to humiliate the player, or mark ownership of them, applies a
   tattoo to the player's skin.
@@ -11,12 +11,15 @@ description: |
   Only when the character genuinely has the power or standing to do this to the
   player. 
   
+  NOT THIS ACTION:
+  - Asking the player first, so they can say no: that is AskTattoo
+
   CONSEQUENCES:
   - The chosen tattoo appears on the player's skin and stays until removed
   - Anyone who sees it can react to the specific mark
 
-questEditorId: SkyrimNet_BakaIntegration
-scriptName: SkyrimNet_BakaIntegration
+questEditorId: DeD_SlaveTatsHost
+scriptName: DeD_SlaveTatsHost
 executionFunctionName: MarkPlayer_Execute
 
 parameterMapping:

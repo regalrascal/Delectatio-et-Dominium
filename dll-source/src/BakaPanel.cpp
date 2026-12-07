@@ -24,7 +24,7 @@ namespace
         {21,"Play Privates",false},{15,"Fondle",false},{22,"Investigate",false},{23,"Inspect",false} };
     // Old page DOWNED_ACTIONS (ids 0-11 = _DispatchDownedAction's own range; the other tabs ride +100).
     constexpr Act kDown[] = { {4,"Help Up",false},{12,"Talk",false},{3,"Stand Back",false},{1,"Investigate",false},{2,"Inspect",false},{0,"Choke Down",false},
-        {6,"Tie Up",false},{7,"Untie",false},{10,"Strip",false},{11,"Allow to dress",false},{8,"Apply Tattoo",false},{13,"Force Makeup",false},{9,"Remove Tattoos",false},
+        {6,"Tie Up",false},{7,"Untie",false},{10,"Strip",false},{11,"Allow to dress",false},{8,"Force Tattoo",false},{13,"Force Makeup",false},{9,"Remove Tattoos",false},
         {14,"Enslave [DOM]",false},{5,"Execute",false} };   // S436: 14 = Enslave [DOM] (Diary of Mine + DeD Defeat only)
     // Old page MIDCOMBAT_ACTIONS.
     constexpr Act kGrapple[] = { {0,"Subdue",true},{1,"Choke Behind",true} };

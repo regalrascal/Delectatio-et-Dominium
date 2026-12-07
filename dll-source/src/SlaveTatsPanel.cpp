@@ -151,7 +151,7 @@ void DeDPanelClient::OnGameLoaded() noexcept
     CallModule("OnGameLoaded", RE::MakeFunctionArguments());
 }
 
-// The actor-bound picker (Down-menu Apply Tattoo, player-initiated CommandTattoo) on the panel: opens the
+// The actor-bound picker (Down-menu Apply Tattoo, player-initiated AskTattoo) on the panel: opens the
 // SlaveTats section on that actor. False = no panel; the caller opens the Phase 1 picker view.
 bool DeDPanelClient::OpenSTPanelPicker(const std::string& json) noexcept
 {

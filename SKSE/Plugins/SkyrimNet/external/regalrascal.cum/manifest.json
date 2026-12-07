@@ -1,0 +1,12 @@
+{
+  "id": "regalrascal.cum",
+  "type": "bundle",
+  "title": "DeD Cum",
+  "tagline": "Characters notice what a scene left behind.",
+  "description": "DeD's cum module: where a scene left cum on a character, how long it stays, and who notices. The narrator and characters read it from the character bio and the scene instructions; the WipeCum action lets a character clean up with a cloth.",
+  "author": "regalrascal",
+  "tags": ["nsfw", "triggers", "actions"],
+  "nsfw": true,
+  "version": "0.1.0",
+  "min_skyrimnet_version": "0.25.0"
+}

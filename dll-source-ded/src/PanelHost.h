@@ -45,6 +45,8 @@ namespace DeD
 
 		// Api2 surface (any thread).
 		bool SetHandler(const char* a_module, DeDUI::PanelFn a_fn, void* a_user);
+		// S457 L4: the framework bridge's own handler (ModuleBridge); SetHandler refuses other DLLs for those modules.
+		bool SetHandlerOwn(const char* a_module, DeDUI::PanelFn a_fn, void* a_user);
 		bool Push(const char* a_module, const char* a_json);
 		bool SettingResult(const char* a_module, const char* a_json);
 

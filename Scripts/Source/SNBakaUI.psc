@@ -37,6 +37,8 @@ Function SetNoCollision(Actor akActor, Bool abDisable) Global Native
 ; True if the furniture is an alchemy lab or enchanting table.  Used to make a
 ; female bent over one of those a high-temptation spank target for SkyrimNet.
 Bool Function IsCraftingTemptation(ObjectReference akFurniture) Global Native
+; S460: the actors at an alchemy lab or enchanting table within 1500 units of akPlayer in their cell (akPlayer included); at most 32.
+Actor[] Function CraftingTemptationActors(Actor akPlayer) Global Native
 
 ; Opens the multi-step SexLab encounter setup wizard (Roles -> Intensity ->
 ; Flavor -> Type).  The player's picks come back as "role;intensity;flavor;type"

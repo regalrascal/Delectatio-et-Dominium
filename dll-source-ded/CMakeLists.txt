@@ -21,6 +21,12 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/PanelHost.cpp
         src/Preview.cpp
         src/Downed.cpp
+        src/Struggle.cpp
+        src/Registry.cpp
+        src/ModuleBridge.cpp
+        src/Director.cpp
+        src/SlaveTatsNative.cpp
+        src/TattooVision.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)

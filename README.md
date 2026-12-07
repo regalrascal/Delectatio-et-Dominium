@@ -19,15 +19,27 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-066) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-067) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.6
+What's new in 0.6.7
 -------------------
+
+**0.6.7 "Director's Cut"** - run the installer again and choose Replace; make sure the new module plugins
+(DeD_Cum.esp, DeD_FHU.esp, DeD_SlaveTats.esp) are enabled.
+- **Director Mode:** from the DeD menu, pick an action, who does it, to whom and why. The Director overrules settings,
+  can knock the target down first, and names whatever still stops an action.
+- **Ask first:** "NPCs May Target You" has a middle level; a box asks you before each action starts (Allow, Refuse,
+  Refuse silently).
+- **Ask to tattoo and Agree to tattoo** (SlaveTats) are separate actions; tattoos chosen by the AI work again.
+- **No SexLab requests in the middle of an action** for 15 seconds after it starts (setting Hold SexLab Starts).
+- **DeD Defeat:** who may do what to whom, by sex; Skyrim VR (port by unitek1); a button-mash struggle (StruggleLab);
+  level scaling; sales to SkyrimNet Slave Auction; creature victors.
+- **Cleaner modules:** Cum, FHU Inflation and SlaveTats each run from their own plugin; none requires another.
 
 **0.6.6 "Consent and Constraint"** - run the installer again and choose Replace.
 - **Ask to tattoo** (SlaveTats): ask anyone from the DeD menu; they decide for themselves, and a yes opens their tattoo menu.
@@ -248,8 +260,9 @@ Installer options
 | Option | Ticked by default | What it adds | Needs |
 |---|---|---|---|
 | **Framework** | always installed | DeD Service, the DeD menu, the MCM, the DeD Interact power | [Magelight UI](https://www.nexusmods.com/skyrimspecialedition/mods/193303) |
-| **Baka Interactions** | yes | Interactions, escalation, capture, creatures, Mephala / Molag Bal, cum narration, spank packs | Baka Motion Data Pack |
+| **Baka Interactions** | yes | Interactions, escalation, capture, creatures, Mephala / Molag Bal, spank packs | Baka Motion Data Pack |
 | **GS Poses** | yes | The pose grid, pose actions, Sanguine / Sheogorath | GSPoses |
+| **Cum** | when OCum is found | Where cum landed and how long it stays, the narration, the wipe action (DeD_Cum.esp) | OCum |
 | **FHU Inflation** | when FHU is found | Inflation narration | Fill Her Up — Baka Edition |
 | **SlaveTats** | when SlaveTats is found | Tattoos, makeup, descriptions, the tattoo section | SlaveTats |
 | **DeD Defeat** | yes | Downs instead of deaths, the encounter, the struggle, robbery and the thief quest, companions, parley | — |
@@ -267,12 +280,12 @@ Requirements
 | **Scenes (at least one)** | [SexLab Framework](https://www.loverslab.com/files/file/20058-sexlab-se-sex-animation-framework-v166d-08292026/) · OStim Standalone. Without either, escalation simply won't start a scene. |
 | **Per module** | [GSPoses by Gunslicer](https://www.patreon.com/Gunslicer/posts/pose-mod-02-06-159933025) (GS Poses) · [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) (FHU) · [SlaveTats](https://www.loverslab.com/files/file/619-slavetats/) + JContainers (SlaveTats; [SlaveTats NG](https://www.loverslab.com/files/file/35989-slavetatsng/) recommended) |
 | **Recommended** | [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet) (scene hand-off) · an arousal framework (OSL Aroused or SL Aroused NG; also raises the chance of a scene after a defeat) · [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909) · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663) (the injured look for beaten enemies) · [SeverActions](https://github.com/Severause/SeverActions) |
-| **Optional** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) or SLACS 2 + SCO (cum decals) · a SlaveTats cum pack (the Extra Decal Source) · Bathing in Skyrim (baths and wash rags clear cum; the wipe animation) · [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) (tattoo live preview) · Devious Devices (restraints) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/) (Sell to Slavery) · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/) (Enslave Follower) · Diary of Mine (Enslave [DOM]) · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296) · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374) |
+| **Optional** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) or SLACS 2 + SCO (cum decals) · a SlaveTats cum pack (the Extra Decal Source) · Bathing in Skyrim (baths and wash rags clear cum; the wipe animation) · [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470) (tattoo live preview) · Devious Devices (restraints) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/) (Sell to Slavery) · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/) (Enslave Follower) · SkyrimNet Slave Auction (sales) · Diary of Mine (Enslave [DOM]) · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296) · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374) |
 | **No longer needed** | PrismaUI (since 0.5.0) · Acheron (since 0.6.0) |
 
 **Game versions:** SE 1.5.97 and AE 1.6.x are tested in-house. The DLLs use Address Library, so 1.7 with matching SKSE
-should load, but is untested. **VR** is not supported yet: the DLLs load on VR, but the menus and keys have not been
-tested there.
+should load, but is untested. **VR:** DeD Defeat supports Skyrim VR 1.4.15 (port by unitek1, not yet tested in-house);
+the rest of DeD loads on VR, but its menus and keys have not been tested there.
 
 * * *
 
@@ -355,6 +368,8 @@ Credits
   permission and his generous full-takeover grant (2026-10-07 / 2026-10-12). It has grown a long way since — new
   modules, menus and systems — but the lineage is his, and this project would not exist without him.
 - **Oldcustard** — bug hunting, the creature-struggle fixes and Execute contributions.
+- **unitek1** — DeD Defeat on Skyrim VR.
+- **The StruggleLab contributors** — the button-mash struggle and its HUD (MIT), used with their permission.
 - **Gunslicer** (GSPoses) and **Baka** (Baka Motion Data Pack, Fill Her Up — Baka Edition) — the source mods DeD builds on.
 - **Min and the [SkyrimNet](https://github.com/MinLL/SkyrimNet-GamePlugin) project** — the framework this whole mod lives inside.
 - **The authors of [Magelight UI](https://www.nexusmods.com/skyrimspecialedition/mods/193303), [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab), [OStimNet](https://github.com/tetherball88/OStimNet), [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470), Acheron and SeverActions** — whose work DeD

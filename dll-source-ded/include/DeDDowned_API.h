@@ -125,6 +125,10 @@ namespace DeDDowned
 		// ---- S381 AE4: the Downed timer of an actor waits (does not count down) while held. The hold ends by itself
 		// when the actor leaves the Downed phase or is downed afresh.
 		void (*HoldTimer)(std::uint32_t actorFormId, bool hold);
+
+		// ---- S457 L7 (module separation): the module registry (DeDService.RegisterModule). True when the module's
+		// host registered this load. The Defeat module asks it instead of reading another module's plugin.
+		bool (*RegistryModuleActive)(const char* moduleId);
 	};
 
 #ifndef DEDDOWNED_API_NO_LOADER

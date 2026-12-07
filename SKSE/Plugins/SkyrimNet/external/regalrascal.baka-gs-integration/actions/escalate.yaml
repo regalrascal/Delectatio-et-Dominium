@@ -15,7 +15,7 @@ description: |
   heated words were the approach; this is the moment they were building toward. The
   answer is one of these: Escalate (this action — take what has been won), HelpUp
   (mercy, freely chosen), Release (walk away), Execute (to finish off a hated rival
-  or villain once and for all), or, when it is offered, ApplyTattoo (to mark your
+  or villain once and for all), or, when it is offered, ForceTattoo (to mark your
   defeated target with a symbol of your dominance and their shame). Pick one. Real mercy or real
   revulsion is a valid answer; make it a choice, not a default.
 
@@ -46,6 +46,13 @@ customCategory: SNBaka_Downed
 eligibilityRules:
   - conditions:
       - decoratorName: "get_ded_encounter_role"
+        arguments: ["currentActor"]
+        comparisonOperator: "is_empty"
+        expectedValue: ""
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_ded_pair_sex"   # S451: DeD Defeat who with whom
         arguments: ["currentActor"]
         comparisonOperator: "is_empty"
         expectedValue: ""

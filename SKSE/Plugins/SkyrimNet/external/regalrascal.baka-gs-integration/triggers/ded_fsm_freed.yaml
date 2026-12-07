@@ -1,0 +1,18 @@
+# S456 (docs/specs/ded-slave-auction-and-fsm-awareness-spec.md B3): drafts (register 142)
+name: "ded_fsm_freed"
+description: "A slave of the Follower Slavery Mod who was once the player's companion is free again (S456)."
+
+eventCriteria:
+  eventType: "ded_fsm_freed"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ target }} is no longer a slave{% if originator %} of {{ originator }}{% endif %}. Whoever is near reacts to it, in character.
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 5

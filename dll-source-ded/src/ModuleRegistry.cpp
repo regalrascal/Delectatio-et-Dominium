@@ -122,6 +122,12 @@ namespace DeD
 					// S328: a descriptor with no rail entry (no "panel" block) may still serve Settings through DeD_MCM
 					// ("framework": the global DeD settings of the rail-foot Settings).
 					if (m.settingsVia.empty()) m.settingsVia = j.value("settingsVia", std::string{});
+					m.panelScript = j.value("panelScript", std::string{});   // S457 L4 (ModuleBridge)
+					m.panelOnLoad = j.value("panelOnLoad", false);
+					if (j.contains("director") && j["director"].is_object()) m.director = j["director"].dump();   // S457 Director
+					for (const auto& rp : j.value("retiredPowers", nlohmann::json::array())) {   // S457 L7: "0x80E" strings
+						if (rp.is_string()) m.retiredPowers.push_back(static_cast<std::uint32_t>(std::strtoul(rp.get<std::string>().c_str(), nullptr, 16)));
+					}
 					if (!DllLoaded(requiredDll)) {
 						SKSE::log::info("[DeDService][UI] registry: module '{}' not installed -- '{}' is not loaded.", m.id, requiredDll);
 						if (m.hasPanel) absent.push_back(std::move(m));

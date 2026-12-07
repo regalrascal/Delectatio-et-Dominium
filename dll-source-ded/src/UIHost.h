@@ -32,6 +32,8 @@ namespace DeD
 
 		// DeDUI::Api1 implementation (any thread).
 		bool SetHandler(const char* a_module, DeDUI::PickFn a_pick, DeDUI::ClosedFn a_closed, void* a_user);
+		// S457 L4: the framework bridge's own view handler (ModuleBridge); SetHandler refuses other DLLs for those modules.
+		bool SetHandlerOwn(const char* a_module, DeDUI::PickFn a_pick, DeDUI::ClosedFn a_closed, void* a_user);
 		bool OpenView(const char* a_module, const char* a_view, const char* a_jsCall, std::uint32_t a_flags);
 		bool InvokeView(const char* a_module, const char* a_view, const char* a_script);
 		bool CloseView(const char* a_module, const char* a_view);
@@ -39,6 +41,8 @@ namespace DeD
 
 		// Phase 2 (PanelHost). Any thread.
 		bool HasView(const char* a_module, const char* a_view);
+		// S453: the view exists and its page has loaded (the button mash paints only then; InvokeView would queue)
+		bool ViewReady(const char* a_module, const char* a_view);
 		// Show the Framework panel, hand the page its open context ("dedOpen"), take UI mode.
 		bool OpenPanelView(bool a_pause, const std::string& a_ctxJson);
 		// window.<channel>(text) or the SDK channel of that name; queued until the page is ready.

@@ -13,8 +13,8 @@ description: |
   - The makeup appears on the target's face and stays until removed
   - Anyone who sees it can react to the look
 
-questEditorId: SkyrimNet_BakaIntegration
-scriptName: SkyrimNet_BakaIntegration
+questEditorId: DeD_SlaveTatsHost
+scriptName: DeD_SlaveTatsHost
 executionFunctionName: ApplyMakeup_Execute
 
 parameterMapping:

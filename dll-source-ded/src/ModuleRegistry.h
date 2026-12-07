@@ -74,6 +74,14 @@ namespace DeD
 		std::string            tagline;
 		std::string            settingsVia;   // S323: "mcm" = the panel's Settings for this module are served by DeD_MCM (Phase 3)
 		int                    order = 100;
+		// S457 L4: a Papyrus-only module served by the framework bridge (ModuleBridge): its Global script, and whether
+		// every game load calls <panelScript>.OnGameLoaded().
+		std::string            panelScript;
+		bool                   panelOnLoad = false;
+		// S457 L7: the module's old menu powers (local form ids in its required plugin) the DeD power replaces.
+		std::vector<std::uint32_t> retiredPowers;
+		// S457 Director Mode: the module's "director" block (its directable actions), kept as JSON text; "" = none.
+		std::string            director;
 		std::vector<PanelRule> rules;
 	};
 

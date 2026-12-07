@@ -129,7 +129,7 @@ EndFunction
 ; stale reads self-heal as the new session's clock advances past the old
 ; stamp, and the load-time latch resets already clear the owning flows.
 ; Documented degradation; polish note in cum-effects.md REV-122.
-Function ClampStaleRTStamps(SkyrimNet_BakaIntegration akHost) Global
+Function ClampStaleRTStamps(DeD_CumHost akHost) Global
     RebasePlayClock()    ; S365 leg 2: the play clock credits nothing for the load gap
     Float nowRT = Utility.GetCurrentRealTime()
     Int clamped = 0
@@ -199,7 +199,7 @@ EndFunction
 ; Registers the cum.* state family + the ambient timer rule (module "cum").
 ; Idempotent (the DLL treats re-registration as update); called from the
 ; motherboard's _ArmModules() so it rides every arm/re-arm pass.
-Function ArmStateLayer(SkyrimNet_BakaIntegration akHost) Global
+Function ArmStateLayer(DeD_CumHost akHost) Global
     If !DeD_ServicePresent()
         akHost._Log("[SNBaka] cum-v2 state layer: DeDService absent -- wiring inert (v1 behavior)")
         Return
@@ -267,7 +267,7 @@ EndFunction
 ; 1/2/3 all drive the same SLACS-family lane -- the distinction is the source the
 ; user declares to apply and track (SLACS-2+SCO renders its replacer textures over
 ; the same spells when installed).
-String Function _SelectedDecalLane(SkyrimNet_BakaIntegration akHost, String asSceneSource) Global
+String Function _SelectedDecalLane(DeD_CumHost akHost, String asSceneSource) Global
     Int sel = 0
     If akHost
         sel = akHost.iDecalSource
@@ -310,7 +310,7 @@ String Function _MoreCumExtras(String asLocation) Global
     Return ""
 EndFunction
 
-Function _WriteCumState(SkyrimNet_BakaIntegration akHost, Actor akTarget, String asLocation, String asSource) Global
+Function _WriteCumState(DeD_CumHost akHost, Actor akTarget, String asLocation, String asSource) Global
     If !akTarget || !DeD_ServicePresent()
         Return
     EndIf
@@ -435,7 +435,7 @@ EndFunction
 ; only (Target == None guard).
 ; REV-96: this is the MOVED BODY of the motherboard's OnOCumApplied event (signature
 ; verbatim; the motherboard forwards Self + the event args).
-Function HandleOCumApplied(SkyrimNet_BakaIntegration akHost, Form akOrgasmer, Form akTarget, Float afAmountML, String asArea, String asSceneID) Global
+Function HandleOCumApplied(DeD_CumHost akHost, Form akOrgasmer, Form akTarget, Float afAmountML, String asArea, String asSceneID) Global
     If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !Installed()
         Return
     EndIf
@@ -471,7 +471,7 @@ EndFunction
 ; REV-65: the npc_scene variant carries ThreadID as a 3rd (Int) push, so it needs its
 ; own 6-arg handler. Identical gating/cue logic; thread id is logged in the sentinel.
 ; REV-96: MOVED BODY of the motherboard's OnOCumAppliedNPCScene event.
-Function HandleOCumAppliedNPCScene(SkyrimNet_BakaIntegration akHost, Form akOrgasmer, Form akTarget, Int aiThreadID, Float afAmountML, String asArea, String asSceneID) Global
+Function HandleOCumAppliedNPCScene(DeD_CumHost akHost, Form akOrgasmer, Form akTarget, Int aiThreadID, Float afAmountML, String asArea, String asSceneID) Global
     If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !Installed()
         Return
     EndIf
@@ -526,7 +526,7 @@ String Function _LocationPhrase(String asArea, Actor akTarget = None) Global
     ElseIf asArea == "butt"
         Return "the cum pumps across " + t + "'s ass, basting them with thick globules"
     ElseIf asArea == "chest"
-        If akTarget && SkyrimNet_BakaIntegration._SexOf(akTarget) == 0
+        If akTarget && _SexOf(akTarget) == 0
             Return "the cum pumps across " + t + "'s chest, trickling sluggishly down their chest"
         EndIf
         Return "the cum pumps across " + t + "'s chest, trickling sluggishly down their breasts"
@@ -561,7 +561,7 @@ EndFunction
 ; Returns True (no log) on a valid source; False with the ownership sentinel
 ; on a female non-futa source. None sources return False silently (the
 ; reconciliation leg's honest-skip case -- handled by its own logging).
-Bool Function _EventSourceOwnsCum(SkyrimNet_BakaIntegration akHost, Actor akSource) Global
+Bool Function _EventSourceOwnsCum(DeD_CumHost akHost, Actor akSource) Global
     If akSource && _HasSchlong(akSource)    ; S365 G3: futas (TNG / SoS via OStim, P+ override) own cum too
         Return True
     EndIf
@@ -579,7 +579,7 @@ EndFunction
 ; REV-112: asArea param added (location-variant wording; "" = fallback). The
 ; v1 dedupe/cooldown is UNTOUCHED; unknown areas and the no-target legs keep
 ; the v1 wording verbatim.
-Function _FireCumCue(SkyrimNet_BakaIntegration akHost, Actor orgasmer, Actor target, String asArea = "") Global
+Function _FireCumCue(DeD_CumHost akHost, Actor orgasmer, Actor target, String asArea = "") Global
     ; REV-118 SOURCE-VALIDATION (register entry 19 note of record, user-edited:
     ; the location wordings "only make sense for male or futa characters
     ; cumming with/in/on a partner"). Interim actor-model rule: the SOURCE of a
@@ -650,7 +650,7 @@ EndFunction
 ; REV-65: signature derived from the sender's ACTUAL pushes (sslThreadModel
 ; PPLUS V2.18.1, SetupThreadEvent: PushInt(thread_id), PushBool(HasPlayer) -- 2 args).
 ; REV-96: MOVED BODY of the motherboard's OnSLStageEnd event.
-Function HandleSLStageEnd(SkyrimNet_BakaIntegration akHost, Int aiThreadID, Bool abHasPlayer) Global
+Function HandleSLStageEnd(DeD_CumHost akHost, Int aiThreadID, Bool abHasPlayer) Global
     ; REV-116 instrumentation (report-only; PROJECT_STATE 125 open item):
     ; entry receipt BEFORE the gate chain + a named per-gate trace, so
     ; "HookStageEnd never delivered" is distinguishable from "delivered but
@@ -798,7 +798,7 @@ EndFunction
 
 ; P+ listener: HandleSLApplyCumFX receives (TargetRef, SourceRef, aiType).
 ; Gated like every detection handler; idles harmlessly on vanilla SL.
-Function HandleSLApplyCumFX(SkyrimNet_BakaIntegration akHost, Form akTarget, Form akSource, Int aiType) Global
+Function HandleSLApplyCumFX(DeD_CumHost akHost, Form akTarget, Form akSource, Int aiType) Global
     If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !SkyrimNet_BakaSL.Installed()
         Return
     EndIf
@@ -951,7 +951,7 @@ Function _ClearCumVisual(Actor akTarget) Global
     EndIf
     ; S365 G4: DeD's own SlaveTats cum decals + the OCum-extras flag.
     Int nst = StorageUtil.StringListCount(akTarget, "DeD_Cum_STApplied")
-    If nst > 0 && SNBaka_SlaveTatsModule.Installed()
+    If nst > 0 && _SlaveTatsPresent()
         Int ist = 0
         While ist < nst
             String[] pst = PapyrusUtil.StringSplit(StorageUtil.StringListGet(akTarget, "DeD_Cum_STApplied", ist), "|")
@@ -980,7 +980,7 @@ EndFunction
 ; clear TOGETHER; only the WEARER OF RECORD is affected (a bath by anyone else
 ; touches nothing -- the singular-wearer state model). Registration is
 ; presence-gated on the motherboard (Game.IsPluginInstalled("SLACS_2_Plus_SCO.esp")).
-Function HandleBathClean(SkyrimNet_BakaIntegration akHost, Form akBathing) Global
+Function HandleBathClean(DeD_CumHost akHost, Form akBathing) Global
     ; S365 leg 2: any tracked actor, not only the wearer of record.
     HandleBathWash(akHost, akBathing, "Dirt and Blood")
 EndFunction
@@ -995,7 +995,7 @@ EndFunction
 ; swimming / rain / snow -> clear (C6/C7); play-clock expiry -> clear; else maintenance (OCum recast + the
 ; SexLab P+ hold) and the prompt window. Then one subjectless ambient cue about the most recent marked actor.
 ; The failsafe (lifetime + 2 cadences after the LAST application) clears everyone left.
-Function HandleCumAmbientDue(SkyrimNet_BakaIntegration akHost, Float afNumArg, Form akSender) Global
+Function HandleCumAmbientDue(DeD_CumHost akHost, Float afNumArg, Form akSender) Global
     If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !DeD_ServicePresent()
         Return
     EndIf
@@ -1393,7 +1393,7 @@ EndFunction
 ; P+ SexLabClearCum(Form actor, Int type): its timer, its swim clean, SkyrimNet-SexLab's clean action, any
 ; ClearCum caller. Reconcile after the sender settles (SkyrimNet-SexLab clears everything, then re-adds the
 ; places left) instead of mirroring events one by one.
-Function HandleSexLabClearCum(SkyrimNet_BakaIntegration akHost, Form akActor, Int aiType) Global
+Function HandleSexLabClearCum(DeD_CumHost akHost, Form akActor, Int aiType) Global
     Actor a = akActor as Actor
     If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled || !_IsTracked(a)
         Return
@@ -1436,7 +1436,7 @@ Function HandleSexLabClearCum(SkyrimNet_BakaIntegration akHost, Form akActor, In
 EndFunction
 
 ; SLACS Sexlab_ClearCum(Form actor): its timer, rain or swim clean (SLACS_CumEffectHandler.OnUpdate).
-Function HandleSLACSClearCum(SkyrimNet_BakaIntegration akHost, Form akActor) Global
+Function HandleSLACSClearCum(DeD_CumHost akHost, Form akActor) Global
     Actor a = akActor as Actor
     If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled || !_IsTracked(a)
         Return
@@ -1457,7 +1457,7 @@ Function HandleSLACSClearCum(SkyrimNet_BakaIntegration akHost, Form akActor) Glo
 EndFunction
 
 ; Bathing in Skyrim (BiS_WashActorFinish / BiS_CleanActorDirt) and Dirt and Blood (DnB_CleanActorDirt).
-Function HandleBathWash(SkyrimNet_BakaIntegration akHost, Form akActor, String asSource) Global
+Function HandleBathWash(DeD_CumHost akHost, Form akActor, String asSource) Global
     Actor a = akActor as Actor
     If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled || !_IsTracked(a)
         Return
@@ -1627,7 +1627,7 @@ String Function WipeCum(Actor akWiper, Actor akTarget, String asPart, String asS
     Else
         ; Neither OCum nor SexLab can clear one place: clear the visual, then redraw what is left.
         _ClearCumVisual(akTarget)
-        SkyrimNet_BakaIntegration host = StorageUtil.GetFormValue(None, "SNBaka.Cum.Host", None) as SkyrimNet_BakaIntegration
+        DeD_CumHost host = StorageUtil.GetFormValue(None, "SNBaka.Cum.Host", None) as DeD_CumHost   ; S457: the Cum host
         String lane = DeDService.GetStateString(akTarget, "cum.last_source", "")
         If host
             lane = _SelectedDecalLane(host, lane)
@@ -1802,7 +1802,7 @@ Bool Function _HasSchlong(Actor a) Global
     If !a
         Return False
     EndIf
-    If SkyrimNet_BakaIntegration._SexOf(a) == 0
+    If _SexOf(a) == 0
         Return True
     EndIf
     If Game.IsPluginInstalled("OStim.esp")
@@ -1870,7 +1870,7 @@ Int Function _ExtraSource() Global
     Int k = StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1)
     If k == 1 && !Installed()
         k = -1
-    ElseIf k == 2 && !SNBaka_SlaveTatsModule.Installed()
+    ElseIf k == 2 && !_SlaveTatsPresent()
         k = -1
     EndIf
     If k >= 0
@@ -1878,7 +1878,7 @@ Int Function _ExtraSource() Global
     EndIf
     If Installed()
         Return 1
-    ElseIf SNBaka_SlaveTatsModule.Installed()
+    ElseIf _SlaveTatsPresent()
         Return 2
     EndIf
     Return 0
@@ -1928,7 +1928,7 @@ Function _ApplyExtraDecal(Actor akTarget, String asLocation) Global
 EndFunction
 
 ; P2 listener body: P+ AddCumFx just wrote its stamp -- re-hold it for a tracked actor.
-Function HandleSexLabApplyCum(SkyrimNet_BakaIntegration akHost, Form akActor, Int aiType) Global
+Function HandleSexLabApplyCum(DeD_CumHost akHost, Form akActor, Int aiType) Global
     Actor a = akActor as Actor
     If a && akHost.bEnabled && akHost.bCumDetectionEnabled && _IsTracked(a)
         _HoldSexLabDecal(a)
@@ -1948,7 +1948,7 @@ Function _PlayWipeAnim(Actor akWiper, Actor akTarget) Global
     StorageUtil.UnsetIntValue(akWiper, "DeD_Cum_WipeAnim")
     If akWiper == akTarget && Game.IsPluginInstalled("Bathing in Skyrim.esp")
         String ev = "mzinBatheA" + Utility.RandomInt(1, 3) + "_S1_Cloth"
-        If SkyrimNet_BakaIntegration._SexOf(akWiper) == 0
+        If _SexOf(akWiper) == 0
             ev = "mzinBatheMA" + Utility.RandomInt(1, 3) + "_S1_Cloth"
         EndIf
         Debug.SendAnimationEvent(akWiper, ev)
@@ -2232,4 +2232,124 @@ Function _Emit(String asType, String asDesc, Actor akA, Actor akB) Global
         Return
     EndIf
     SkyrimNetApi.RegisterEvent(asType, asDesc, akA, akB)
+EndFunction
+
+; ---- S457 (module separation): local helpers that used to be Baka's / DeD SlaveTats module's ----
+Int Function _SexOf(Actor akActor) Global
+    If !akActor
+        Return -1
+    EndIf
+    ActorBase bse = akActor.GetLeveledActorBase()
+    If !bse
+        bse = akActor.GetActorBase()
+    EndIf
+    If !bse
+        Return -1
+    EndIf
+    Return bse.GetSex()
+EndFunction
+
+; The SlaveTats framework itself (SlaveTats.esp, SE or NG) - the cum decals' source 2. A load-order probe: no
+; GetFormFromFile, so no Papyrus error when it is absent.
+Bool Function _SlaveTatsPresent() Global
+    Return Game.GetModByName("SlaveTats.esp") != 255 || Game.GetLightModByName("SlaveTats.esp") != 65535
+EndFunction
+
+; S468 (the [REV-239] test: an OStim climax in a climax idle - no sex action in that scene - left no mark on the
+; receiver): OCum marks only from the climax scene's own actions. DeD resolves the receiver from that scene, else the
+; thread's last sex scene, and when nothing marked them within 3 s marks them itself (state, cue, decal by the lane).
+Function HandleOStimOrgasm(DeD_CumHost akHost, String asSceneID, Float afThreadID, Form akSender) Global
+    If !akHost.bEnabled || !akHost.bCumDetectionEnabled
+        Return
+    EndIf
+    Actor cummer = akSender as Actor
+    Int tid = afThreadID as Int
+    Actor[] acts = OThread.GetActors(tid)
+    If !cummer || !acts
+        Return
+    EndIf
+    Int ci = acts.Find(cummer)
+    If ci < 0 || !OActorUtil.HasSchlong(cummer)
+        Return
+    EndIf
+    String sc = asSceneID
+    Int ri = _OStimReceiver(sc, ci)
+    If ri < 0
+        String sLast = StorageUtil.GetStringValue(None, "DeD.OStim.SexScene." + tid, "")
+        If sLast != "" && sLast != sc
+            sc = sLast
+            ri = _OStimReceiver(sc, ci)
+        EndIf
+    EndIf
+    If ri < 0 || ri >= acts.Length || acts[ri] == cummer || !acts[ri]
+        Debug.Trace("[SNBaka] OStim climax: no receiver for " + cummer.GetDisplayName() + " in " + asSceneID + " or the last sex scene -- S468")
+        Return
+    EndIf
+    Actor cummed = acts[ri]
+    String area = _OStimReceiverArea(sc, ci)
+    Float before = DeDService.GetStateFloat(cummed, "cum.last_applied_rt", 0.0)
+    Utility.Wait(3.0)
+    If DeDService.GetStateFloat(cummed, "cum.last_applied_rt", 0.0) != before
+        Debug.Trace("[SNBaka] OStim climax: " + cummed.GetDisplayName() + " was marked (OCum) - no fallback -- S468")
+        Return
+    EndIf
+    Debug.Trace("[SNBaka] OStim climax FALLBACK: " + cummer.GetDisplayName() + " -> " + cummed.GetDisplayName() + " (" + area + ", scene " + sc + "): nothing marked them -- S468")
+    _WriteCumState(akHost, cummed, area, "ocum")
+    _FireCumCue(akHost, cummer, cummed, area)
+    _ApplyCumVisual(cummed, area, _SelectedDecalLane(akHost, "ocum"))
+EndFunction
+
+; S468: the receiver's index for the cummer at aiIndex (the one with the penis: actor of vaginal / anal sex, target of a
+; blowjob / deepthroat; oral wins, as in the Fill module), or -1.
+Int Function _OStimReceiver(String asSceneID, Int aiIndex) Global
+    Int r = -1
+    Int k = OMetadata.FindActionForActor(asSceneID, aiIndex, "vaginalsex")
+    If k != -1
+        r = OMetadata.GetActionTarget(asSceneID, k)
+    EndIf
+    k = OMetadata.FindActionForActor(asSceneID, aiIndex, "analsex")
+    If k != -1
+        r = OMetadata.GetActionTarget(asSceneID, k)
+    EndIf
+    k = OMetadata.FindActionForTarget(asSceneID, aiIndex, "blowjob")
+    If k == -1
+        k = OMetadata.FindActionForTarget(asSceneID, aiIndex, "deepthroat")
+    EndIf
+    If k != -1
+        r = OMetadata.GetActionActor(asSceneID, k)
+    EndIf
+    Return r
+EndFunction
+
+String Function _OStimReceiverArea(String asSceneID, Int aiIndex) Global
+    If OMetadata.FindActionForTarget(asSceneID, aiIndex, "blowjob") != -1 || OMetadata.FindActionForTarget(asSceneID, aiIndex, "deepthroat") != -1
+        Return "mouth"
+    ElseIf OMetadata.FindActionForActor(asSceneID, aiIndex, "analsex") != -1
+        Return "rectum"
+    EndIf
+    Return "vagina"
+EndFunction
+
+; S468: the thread's last scene with a sex action (OStim's scene change), for a climax in a scene without one (a
+; climax idle). StorageUtil DeD.OStim.SexScene.<thread>; cleared at the thread's start. Both the Fill and the Cum
+; modules keep it (neither needs the other).
+Function RememberSexScene(Int aiThreadID) Global
+    String sc = OThread.GetScene(aiThreadID)
+    Actor[] acts = OThread.GetActors(aiThreadID)
+    If sc == "" || !acts
+        Return
+    EndIf
+    Int i = 0
+    While i < acts.Length
+        If OMetadata.FindActionForActor(sc, i, "vaginalsex") != -1 || OMetadata.FindActionForActor(sc, i, "analsex") != -1 \
+            || OMetadata.FindActionForTarget(sc, i, "blowjob") != -1 || OMetadata.FindActionForTarget(sc, i, "deepthroat") != -1
+            StorageUtil.SetStringValue(None, "DeD.OStim.SexScene." + aiThreadID, sc)
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function ForgetSexScene(Int aiThreadID) Global
+    StorageUtil.UnsetStringValue(None, "DeD.OStim.SexScene." + aiThreadID)
 EndFunction

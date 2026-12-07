@@ -10,6 +10,10 @@
 #include "PanelHost.h"
 #include "Preview.h"
 #include "Downed.h"
+#include "Struggle.h"
+#include "Registry.h"
+#include "ModuleBridge.h"   // S457 L4
+#include "Director.h"       // S457 Director Mode
 
 #include <atomic>
 #include <filesystem>
@@ -47,6 +51,28 @@ namespace DeD
 		SKSE::log::info("[DeDService] decorator get_ded_encounter_role {} (S409).",
 			ok ? "registered natively" : (reg ? "REFUSED by SkyrimNet - Baka's script registers it" : "not possible with this SkyrimNet - Baka's script registers it"));
 	}
+
+	// S451: who with whom for Baka's downed actions - one decorator per lane, on the actor who would act: "" while that
+	// actor may do it to someone, "refused" when DeD Defeat's settings allow them no one (the action is then not offered).
+	// The target is not known to an eligibility rule; Baka's entry checks the pair itself (DeDService.DefeatPairAllowed).
+	std::atomic_bool g_pairDecorators{ false };   // DeDService.IsPairDecoratorNative
+
+	void RegisterPairDecorators(HMODULE a_skyrimNet, int a_version)
+	{
+		using Fn = bool (*)(const char*, const char*, std::function<std::string(RE::Actor*)>);
+		const auto reg = a_version >= 5 ? reinterpret_cast<Fn>(GetProcAddress(a_skyrimNet, "PublicRegisterDecorator")) : nullptr;
+		bool ok = reg != nullptr;
+		for (const char* lane : { "sex", "harass", "tie", "trade" }) {
+			if (!reg) break;
+			const std::string name = std::string("get_ded_pair_") + lane;
+			const std::string l = lane;
+			ok = reg(name.c_str(), "DeD Defeat who with whom: empty while the actor may do this to someone, refused when not",
+				[l](RE::Actor* a) -> std::string { return Downed::GetSingleton().LaneOpen(a, l) ? std::string{} : std::string("refused"); }) && ok;
+		}
+		g_pairDecorators = ok;
+		SKSE::log::info("[DeDService] decorators get_ded_pair_sex / _harass / _tie / _trade {} (S451).",
+			ok ? "registered natively" : (reg ? "REFUSED by SkyrimNet - Baka's script registers them" : "not possible with this SkyrimNet - Baka's script registers them"));
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -63,8 +89,9 @@ public:
         return &instance;
     }
 
-    RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const*,
+    RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_events,
                                           RE::BSTEventSource<RE::InputEvent*>*) override {
+        DeD::Struggle::OnFrame(a_events);   // S453: the button mash (reads, never consumes, input)
         DeD::Scheduler::GetSingleton().Drive();
         return RE::BSEventNotifyControl::kContinue;
     }
@@ -251,10 +278,14 @@ static void SyncPanelPower()
     int removed = 0;
     if (panel && power) {
         if (!player->HasSpell(power)) player->AddSpell(power);
-        const std::pair<RE::FormID, const char*> old[] = { { 0x80E, "SkyrimNet_BakaIntegration.esp" }, { 0xD63, "SkyrimNet_AnimationsGS.esp" } };
-        for (const auto& [id, file] : old) {
-            auto* sp = dh->LookupForm<RE::SpellItem>(id, file);
-            if (sp && player->HasSpell(sp)) { player->RemoveSpell(sp); ++removed; }
+        // S457 L7: each installed module names its old menu powers in its descriptor ("retiredPowers", local ids in
+        // its "requires" plugin); DeDService names no module's plugin.
+        for (const auto& m : DeD::ModuleRegistry::GetSingleton().Modules()) {
+            if (m.requiredPlugin.empty()) continue;
+            for (const auto id : m.retiredPowers) {
+                auto* sp = dh->LookupForm<RE::SpellItem>(id, m.requiredPlugin);
+                if (sp && player->HasSpell(sp)) { player->RemoveSpell(sp); ++removed; }
+            }
         }
     } else if (power && player->HasSpell(power)) {
         player->RemoveSpell(power);
@@ -355,6 +386,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                         snVer,
                         DeD::ActorContextStore::GetSingleton().PublicFormIDToUUID ? "LIVE" : "MISS-only");
                     DeD::RegisterRoleDecorator(hSN, snVer);   // S409
+                    DeD::RegisterPairDecorators(hSN, snVer);  // S451
                 } else {
                     SKSE::log::info("[DeDService] SkyrimNet not loaded -- ActorContext MISS-only.");
                 }
@@ -368,13 +400,21 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                 const auto dedRoot = std::filesystem::path(exe).parent_path() / L"Data" / L"Magelight" / L"DeD";
                 DeD::ModuleRegistry::GetSingleton().Load(dedRoot);
                 DeD::UIHost::GetSingleton().Init(dedRoot);
+                DeD::ModuleBridge::Init();   // S457 L4: Papyrus-only modules served by the framework
             }
             // Tattoo-overhaul T2 (S330): the Phantasm client for live previews (soft dependency, D-T4).
             DeD::Preview::GetSingleton().Init();
             break;
+        case SKSE::MessagingInterface::kPreLoadGame:
+            DeD::Struggle::OnPreLoad();   // S453
+            DeD::Registry::GetSingleton().Clear();   // S457: the hosts register again from their OnPlayerLoadGame
+            break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:
+            DeD::Struggle::OnGameLoaded();   // S453
             DeD::Preview::GetSingleton().OnGameLoad();
+            DeD::ModuleBridge::OnGameLoaded();   // S457 L4
+            DeD::Director::OnGameLoaded();       // S457 Director Mode
             SyncPanelPower();
             break;
         }

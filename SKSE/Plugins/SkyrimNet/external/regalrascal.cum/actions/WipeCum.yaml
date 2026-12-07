@@ -17,10 +17,10 @@ description: |
   - The cum is gone from the chosen place (or from everywhere with "all")
   - The speaker's cloth is spent
 
-questEditorId: SkyrimNet_BakaIntegration
-scriptName: SkyrimNet_BakaIntegration
+questEditorId: DeD_CumHost
+scriptName: DeD_CumHost
 executionFunctionName: WipeCum_Execute
-eligibilityScriptName: SkyrimNet_BakaIntegration
+eligibilityScriptName: DeD_CumHost
 eligibilityFunctionName: WipeCum_IsEligible
 
 parameterMapping:

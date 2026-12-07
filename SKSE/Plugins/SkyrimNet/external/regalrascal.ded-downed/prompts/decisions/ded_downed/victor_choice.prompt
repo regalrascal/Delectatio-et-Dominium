@@ -3,7 +3,9 @@
    offer (object: an outcome key -> true when the user allows it and its module is installed; offer.rob = ask the
    robbery question), again (true = "keep going" re-ask), done (what this victor already did, text).
    Read by question id and option key: target -> a targets[].key; action -> an offered key (all probabilities kept,
-   DeDDowned.dll weights and rolls them, spec D-A66); rob -> yes / no (noul). LLM-facing; DRAFT at the user's pen. S444: targets[].bound (tied up). S444b: sell / enslave tie the person up first, then wait a while. #}
+   DeDDowned.dll weights and rolls them, spec D-A66); rob -> yes / no (noul). LLM-facing; DRAFT at the user's pen. S444: targets[].bound (tied up). S444b: sell / enslave tie the person up first, then wait a while. S451: targetonly (true = only the
+   target question; who with whom allows different outcomes per target, so DeDDowned.dll asks the outcome after, about
+   the picked target alone, with only what is allowed for it). #}
 {% set victor = formid_to_uuid(victorId) %}
 
 [ state victor ]
@@ -33,6 +35,7 @@
 [ end question ]
 {% endif %}
 
+{% if not targetonly %}
 [ question action choice ]
     What does {{ decnpc(victor).name }} do to that person {% if again %}next, after what they have already done{% else %}now{% endif %}, true to their character in `victor` (an enemy who just won, not a friend)?
     [ criteria ]
@@ -53,4 +56,5 @@
 [ question rob noul ]
     Does {{ decnpc(victor).name }} also go through that person's belongings and take what they want, true to their character in `victor`?
 [ end question ]
+{% endif %}
 {% endif %}

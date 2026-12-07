@@ -68,6 +68,9 @@ namespace DeD
 		std::string GetEncounterRole(std::uint32_t a_actor) const;
 		void ClearRoster();
 		bool EncounterHolds(std::uint32_t a_actor) const;   // role "party" (AA1)
+		// S451: DeD Defeat's who with whom (DeDDowned's settings); True whenever DeDDowned is absent or switched off
+		bool PairAllowed(const std::string& a_lane, RE::Actor* a_doer, RE::Actor* a_receiver) const;
+		bool LaneOpen(RE::Actor* a_doer, const std::string& a_lane) const;
 		void ScenePacifyBegin(std::uint32_t a_actor);
 		void ScenePacifyEnd(std::uint32_t a_actor);
 		void SetRestrained(std::uint32_t a_actor, bool a_on, const std::string& a_source, float a_gameHours = 0.0f);

@@ -2,7 +2,9 @@
    Context from DeDDowned.dll: companionId (FormID), targets (list of {key, id, name}), location (text), offer (an
    outcome key -> true when the user allows it and its module is installed). Read by question id and option key:
    target -> a targets[].key; action -> an offered key (all probabilities kept, DeDDowned.dll weights them by the
-   user's levels and rolls). LLM-facing; DRAFT at the user's pen (register 104). ASCII. #}
+   user's levels and rolls). LLM-facing; DRAFT at the user's pen (register 104). ASCII. S451: targetonly (true = only the
+   target question; who with whom allows different outcomes per target, so DeDDowned.dll asks the outcome after, about
+   the picked target alone, with only what is allowed for it). #}
 {% set companion = formid_to_uuid(companionId) %}
 
 [ state companion ]
@@ -27,6 +29,7 @@
 [ end question ]
 {% endif %}
 
+{% if not targetonly %}
 [ question action choice ]
     What does {{ decnpc(companion).name }} do to that beaten enemy now, true to their character in `companion`?
     [ criteria ]
@@ -39,3 +42,4 @@
     {% endif %}leave: leaves them where they lie
     [ end criteria ]
 [ end question ]
+{% endif %}
