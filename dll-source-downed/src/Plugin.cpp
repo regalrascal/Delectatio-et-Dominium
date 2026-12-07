@@ -1458,6 +1458,10 @@ namespace
 	template <class T>
 	void CallHook(const char* a_name, REL::RelocationID a_id, std::size_t a_se, std::size_t a_ae)
 	{
+		if (REL::Module::IsVR()) {
+			SKSE::log::warn("{} HOOK {} skipped on VR: call-site offset is unverified.", kTag, a_name);
+			return;
+		}
 		REL::Relocation<std::uintptr_t> at{ a_id, REL::VariantOffset(a_se, a_ae, a_se) };
 		const auto op = *reinterpret_cast<const std::uint8_t*>(at.address());
 		if (op != 0xE8) {
@@ -11049,6 +11053,22 @@ namespace
 		SKSE::log::info("{} WOUNDED-IDLE list: {} idle(s).", kTag, n);
 	}
 
+	bool ValidVRHookTarget(REL::VariantID a_vtable, std::size_t a_slot)
+	{
+		REL::Relocation<std::uintptr_t> table{ a_vtable };
+		const auto slot = table.address() + sizeof(std::uintptr_t) * a_slot;
+		MEMORY_BASIC_INFORMATION info{};
+		if (!::VirtualQuery(reinterpret_cast<const void*>(slot), &info, sizeof(info)) ||
+			info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+			slot + sizeof(std::uintptr_t) > reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize) return false;
+		const auto target = *reinterpret_cast<const std::uintptr_t*>(slot);
+		if (!::VirtualQuery(reinterpret_cast<const void*>(target), &info, sizeof(info)) ||
+			info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+		const auto protection = info.Protect & 0xFF;
+		return protection == PAGE_EXECUTE || protection == PAGE_EXECUTE_READ ||
+		       protection == PAGE_EXECUTE_READWRITE || protection == PAGE_EXECUTE_WRITECOPY;
+	}
+
 	void Arm()
 	{
 		auto* data = RE::TESDataHandler::GetSingleton();
@@ -11066,10 +11086,32 @@ namespace
 		if (acheron)
 			SKSE::log::warn("{} Acheron is installed: DeD Downed stays off while Acheron's own Enabled toggle is on (D-A58; "
 			                "DeD_MCM reports the toggle each reload).", kTag);
-		if (REL::Module::IsVR()) {
-			g_api->SetModuleArmed(false);
-			SKSE::log::warn("{} VR: hooks unavailable (indexes unverified), lethal-blow conversion off.", kTag);
-			return;
+		const bool vr = REL::Module::IsVR();
+		const std::size_t healthDamageSlot = vr ? 0x106 : 0x104;
+		const std::size_t combatUpdateSlot = vr ? 0xE6 : 0xE4;
+		const std::size_t playerUpdateSlot = vr ? 0xAF : 0xAD;
+		const std::size_t clampDamageSlot = vr ? 0x129 : 0x127;
+		const std::size_t drinkPotionSlot = vr ? 0x111 : 0x10F;
+		if (vr) {
+			const auto version = REL::Module::get().version();
+			if (version != REL::Version{ 1, 4, 15, 0 }) {
+				g_api->SetModuleArmed(false);
+				SKSE::log::warn("{} VR hooks disabled: unsupported runtime {}.", kTag, version.string());
+				return;
+			}
+			if (!ValidVRHookTarget(RE::VTABLE_Character[0], healthDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], healthDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], combatUpdateSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], clampDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], clampDamageSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_Character[0], drinkPotionSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], drinkPotionSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_PlayerCharacter[0], playerUpdateSlot) ||
+				!ValidVRHookTarget(RE::VTABLE_TESNPC[0], 0x37)) {
+				g_api->SetModuleArmed(false);
+				SKSE::log::warn("{} VR hooks disabled: target validation failed; no vtable hooks installed.", kTag);
+				return;
+			}
 		}
 		g_slFaction = RE::TESForm::LookupByEditorID<RE::TESFaction>("SexLabAnimatingFaction");
 		g_brawlQuest = RE::TESForm::LookupByEditorID<RE::TESQuest>("DGIntimidateQuest");   // S374 27.5
@@ -11080,10 +11122,10 @@ namespace
 		SKSE::log::info("{} scene factions: SexLab={} OStim={}; follower faction={}.", kTag, g_slFaction != nullptr,
 			g_osFaction != nullptr, g_followerFaction != nullptr);
 
-		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], 0x104);
-		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], 0x104);
-		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], 0xE4);
-		if (!REL::Module::IsVR()) {   // S374 AA5
+		Hook<HealthDamageNPC>("H1/H2 Character::HandleHealthDamage", RE::VTABLE_Character[0], healthDamageSlot);
+		Hook<HealthDamagePlayer>("H1/H2 PlayerCharacter::HandleHealthDamage", RE::VTABLE_PlayerCharacter[0], healthDamageSlot);
+		Hook<UpdateCombatNPC>("H3 Character::UpdateCombat", RE::VTABLE_Character[0], combatUpdateSlot);
+		if (!vr) {   // S374 AA5
 			REL::Relocation<std::uintptr_t> tpsVtbl{ RE::VTABLE_ThirdPersonState[0] };
 			g_tpsUpdate = reinterpret_cast<CamUpdateFn>(*reinterpret_cast<std::uintptr_t*>(tpsVtbl.address() + 8 * 0x3));
 			Hook<BleedoutCamUpdate>("AA5 BleedoutCameraState::Update", RE::VTABLE_BleedoutCameraState[0], 0x3);
@@ -11092,11 +11134,11 @@ namespace
 			idm->AddEventSink<RE::InputEvent*>(&g_inputSink);
 			SKSE::log::info("{} INPUT sink registered: the crawl and the camera read the keys, sticks and mouse while you are down (AA5).", kTag);
 		}
-		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], 0x127);
-		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], 0x127);
-		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], 0x10F);
-		Hook<DrinkPlayer>("S363 G2 PlayerCharacter::DrinkPotion", RE::VTABLE_PlayerCharacter[0], 0x10F);
-		Hook<PlayerUpdate>("H4 PlayerCharacter::Update", RE::VTABLE_PlayerCharacter[0], 0xAD);
+		Hook<ClampNPC>("S363 DIAG Character::CheckClampDamageModifier", RE::VTABLE_Character[0], clampDamageSlot);
+		Hook<ClampPlayer>("S363 DIAG PlayerCharacter::CheckClampDamageModifier", RE::VTABLE_PlayerCharacter[0], clampDamageSlot);
+		Hook<DrinkNPC>("S363 G2 Character::DrinkPotion", RE::VTABLE_Character[0], drinkPotionSlot);
+		Hook<DrinkPlayer>("S363 G2 PlayerCharacter::DrinkPotion", RE::VTABLE_PlayerCharacter[0], drinkPotionSlot);
+		Hook<PlayerUpdate>("H4 PlayerCharacter::Update", RE::VTABLE_PlayerCharacter[0], playerUpdateSlot);
 		Hook<ActivateNPC>("H5 TESNPC::Activate", RE::VTABLE_TESNPC[0], 0x37);
 		SKSE::AllocTrampoline(64);   // S363 L2: Acheron's call sites (DoDetect, DoesMagicHitApply)
 		CallHook<DetectHook>("L2 DoDetect", REL::RelocationID(41659, 42742), 0x526, 0x67B);
