@@ -1,5 +1,422 @@
 # Changelog
 
+## v0.7.0 — Talk Dirty to Me (beta)
+
+**DeD Dirty Talk is here.** SkyrimNet characters now have something to say in sex scenes, and a reason to start one:
+everyone in or watching a scene gets a short cue card (who the others are to them, their kinks, how aroused they are),
+quiet scenes fill with talk, and aroused characters can walk up to someone and make a pass. You can too. Also new: stripped
+clothes are held until they are given back, a Baka interaction wheel, a DeD-styled popup for every DeD question, and an
+optional VR camera fix.
+
+**This is a beta release for community testing,** ahead of the Plugin Hub release: something fun for the weekend, and a
+chance to hear what works and what does not. Dirty Talk has been tested in pieces for weeks, but this is its first wide
+test, and some of it is new since the last test round. Feedback and bug reports are very welcome; see the end for which
+logs to send.
+
+**Upgrading:** run the installer again and choose **Replace**. Tick **DeD Dirty Talk** to get the new module. VR players
+without a camera spin fix can tick the new **VR camera fix** option. Saves carry over.
+
+
+### DeD Dirty Talk (new module)
+
+**Where everything lives:** open the DeD menu on a character (your DeD menu key, or the DeD power) and pick **Dirty Talk**
+in the module list. It has seven tabs: **Cue card**, **Kinks**, **Sexual behavior**, **Relationships**, **Reactions**,
+**Custom** and **Approach**. Its settings are under the menu's Settings, in the Dirty Talk groups. Every group but the first starts
+folded; click a group's name to open it. In a scene, a tap of the DeD menu key opens the menu on your scene partner, so the
+Cue card tab shows their real card.
+
+**Adults only.** Nothing in Dirty Talk ever applies to a child: no kinks, no card, no approach, no turn in a scene. If a
+child is in a running scene, nobody gets a card.
+
+#### What characters know: the cue card
+
+- **The cue card** is a short block in each speaker's prompt while they are in or watching a scene. It says who is there,
+  what each of them is to the speaker, what is going on that matters to them, their kinks, their arousal, and facts from
+  the other DeD modules. Characters use it to colour their lines; they are told not to quote it.
+- **See it yourself:** the **Cue card** tab shows the card as the AI gets it. With no scene running, it builds a sample card
+  as if the character were in a scene now: pick **In the scene** or **Watching**, and who with.
+- **Elements** are the things in a scene a character reacts to: Familial, Animal, Rape, Cheating, Being cheated on,
+  Submissive, Ovulation, Rough, Bound, Group, Watched, Cum, Anal, Public risk, Oral, Toys, Feet and Dunmer, plus a Lovers
+  guideline. Each is worked out for each speaker: the same scene can be "Cheating" for one person and "Being cheated on" for
+  the spouse watching it. Victims and onlookers get a shorter card.
+- **Reactions by arousal and kink:** each element suggests a way to react, by how aroused the character is (not yet,
+  slightly, fully) and whether they have the matching kink. Someone with the Incest kink reacts to a family scene very
+  differently from someone without it.
+- **One thing on their mind:** with **Draw a focus element** on (on by default), each of a character's lines puts one
+  element first, drawn by its weight. A drawn element rests for a few lines, so smaller ones get a turn. An element that
+  fulfils one of their kinks counts double in that draw.
+- **Kinks always reach the card.** A kink the scene fulfils is written out in full right after the focus, and every other
+  kink they have is named too. Only the first place changes from line to line.
+- **A quiet background line:** their orientation and Sexual Behavior traits ("drawn to men; playful"), as a base for how
+  the rest reads, never the focus (setting **Orientation and traits on the card**, on).
+- **Arousal** comes from OSL Aroused or SL Aroused NG, whichever you have. In OStim scenes it follows OStim's own
+  excitement. The thresholds are **Slightly aroused from** (34) and **Fully aroused from** (67).
+- **Facts from other DeD modules** (setting **Facts from other DeD modules**, on): cum, inflation, defeat, restraints,
+  spanking and tattoos are named on the card when those modules are installed.
+- **What the card says:** **Guide reactions** (the default: suggested reactions) or **Facts only** (who is who, what is
+  going on, kinks and arousal; the AI decides how they react).
+- **Keep everyday acts quiet** (on): Anal, Oral, Toys, Feet and Dunmer stay off the card of someone without that kink while
+  something weightier is going on.
+- **Elements (importance, 0 = off):** a slider per element. Set one to 0 to remove it from every card.
+- **Reactions tab:** every suggested reaction is a text you can change. Pick a group, edit a line, **Save**. **Reset all of
+  these to default** puts a group back. Your edits apply to every save.
+
+#### Kinks
+
+- **The Kinks tab** lists the character's own kinks with a badge for where each came from (Random, Manual, SA, Custom).
+  Hover a kink for its description. **Add a kink** opens the rest; picking one of their kinks asks before removing it.
+- **40 kinks:** the SeverActions set plus Consensual non-consent, Breeding, both cuckold kinks and Voyeurism. SeverActions'
+  Age Play is left out. Dominant and Submissive are on the Sexual behavior tab.
+- **Random kinks:** adults you talk with get kinks at random, once (setting **Random kinks**, on; **Random kinks per person,
+  up to** 2, range 0-4). The chance of each kink is in the folded group **Kink chances (0 = never)**.
+- **With SeverActions:** a kink you set is also written to the character's SeverActions bio (**Write kinks to SeverActions
+  bios**, on), and kinks set in SeverActions show up here. **Random kinks into SeverActions bios** (on) does the same for
+  random ones; turn it off to keep random kinks on the cue card only.
+- **Without SeverActions:** **Add kinks to character bios** (off) has DeD add a kinks section to the bio itself, during
+  scenes only.
+
+#### Sexual behavior
+
+- **The Sexual behavior tab** sits next to Kinks and matches SeverActions' Sexual Behavior tab: who someone is drawn to, and
+  how they are in bed. These are not kinks.
+- **Orientation:** Straight, Gay / Lesbian, Bisexual or Asexual. Pick **Orientation** to change it. Everyone is Straight
+  unless you, SeverActions (its Homosexual trait) or SexLab's sexuality say otherwise. Gay / Lesbian is written to
+  SeverActions as its Homosexual trait; Bisexual and Asexual are DeD's own entries in its Sexual Behavior tab.
+- **Traits:** SeverActions' Sexual Behavior traits, such as Playful, Romantic, Shy, Gentle, Switch, Devoted, Depraved,
+  Dominant and Submissive, plus **Celibate** (a vow, not a lack of interest). **Add a trait** opens the rest.
+- **At random:** adults you talk with get up to 2 traits at random, once (**Random Sexual Behavior traits**, on;
+  SeverActions' own traits come first). **Random orientations** is **off**; on, it uses Straight 80, Bisexual 12, Gay /
+  Lesbian 6 and Asexual 2 (each a slider). SexLab's own gay or bisexual is kept.
+- **Approaches:** an NPC approaches by their orientation (setting **Who NPCs approach**: **By orientation** / Anything goes);
+  an asexual or celibate NPC starts none. The orientation of the one approached is never a barrier, though it may colour
+  their answer.
+
+#### Relationships
+
+- **The Relationships tab** lists who the character is to whom. **Add a relationship**: pick the other person, then the
+  tag. The other person gets the counterpart tag at once (a Father gets a Son or Daughter, a Rapist a Rape victim).
+- **Tags:** Friend, Ally, Lover, Husband, Wife, Enemy, Nemesis, Arch-nemesis, Leader, Great-leader, Disciple, Devoted
+  disciple, Rapist, Rape victim, and the family tags (parents, children, siblings, uncles and aunts, nephews and nieces,
+  step-family, cousins, grandparents and grandchildren).
+- **The game's own ties** are read too (setting **Read the game's relationships**, on): family and romance only. A tag you
+  set hides the game's tie of the same kind for that pair. With more than 8 ties the list groups them by type.
+- **Pick a tag** to see its bio line, edit it, reset it, or **Remove this tag** (both sides go).
+- **Bio lines during scenes only** (setting **Relationships in character bios during scenes**, on): while two people with a
+  tag are in or watching a scene, both bios carry a line about it, under "Personal Ties". Outside scenes the bio is left
+  alone, so everyday talk is not cluttered. Edit the default line for each tag under Reactions, in **Relationship texts
+  (bio)**.
+- **Animals** can only hold a relationship if they have a name of their own, like a horse you named.
+
+#### Tags that write themselves
+
+- **Rapist / Rape victim:** when a scene with a victim ends, each aggressor gets the Rapist tag toward the victim, and the
+  victim the Rape victim tag (setting **Tag rapists by themselves**, on).
+- **Lover:** two people who keep having consensual scenes together become Lovers (setting **Tag lovers by themselves**, on).
+  **Lovers after this many scenes** is 5: they become Lovers at the 6th scene.
+- Only scenes that ran 20 seconds or more count. These tags show the badge "Auto". **If you remove an Auto tag, it is never
+  written again** for that pair.
+
+#### Custom kinks and elements
+
+- **The Custom tab** lets you make your own. **New kink**: a name, a description and three cues. **New element**: a name, an
+  importance, six reactions (the no-kink row and the kink row, by arousal), the kink that picks the kink row, and one to
+  three conditions that must all hold (for example the scene's words, the partner's race, a relationship, a DeD state, how
+  many people, being watched, the place). Each condition can be turned around with "not".
+- Custom kinks appear in the Kinks tab with the badge "Custom", and in SeverActions' kinks tab when it is installed.
+- **Your own items are saved for every save.** You can also share them as packs: JSON files in
+  `Data/SKSE/Plugins/DeD/DirtyTalk/`. Pack items are read-only; **Copy to my own** makes an editable copy.
+- Text with an age word is refused ("Not saved: Dirty Talk is for adults only.").
+
+#### Talk in scenes
+
+- **Fill the silences** (on): when nobody has spoken for a few seconds in a scene, someone there or watching speaks up. It
+  never talks over another line. **Silence before someone speaks (s)** is 3.
+- **Who speaks:** the people in the scene first, by turns. Onlookers with a stake (a cheated-on spouse, family, an enemy)
+  come next; **Onlookers speak every Nth line (0 = never)** is 4. In a crowded room, not everybody says something.
+- **Your turn:** with **The LLM speaks for the player in scenes** off (the default), the talk pauses briefly for you to speak
+  or type. On, the AI writes your character's lines and you take turns with the others.
+- **One last line when a scene ends** (on): after an orgasm, the one who came last says one more thing.
+- **Scene phases** (on): scenes move through an opening, a build and a peak, read from the scene itself: in SexLab, its
+  first, middle and climax or last stages; in OStim, arousal and the first position change. A phase holds a few seconds
+  before it changes, so stepping back and forth between stages does not throw it. An orgasm mid-scene is reacted to; the
+  talk does not treat the scene as over until it ends.
+- **Narrate the scene:** **Off** (default), **Woven into lines** or **Narrator turns** (a narrator describes the scene every
+  few turns; **Narrate every Nth turn** is 6).
+
+**Taking over the scene's talk.** OStimNet and SkyrimNet SexLab narrate scenes too, and the more they talk, the less room
+Dirty Talk has. These settings in **Talk in scenes** let Dirty Talk run the talk instead. They use the other mod's own
+switch, act only during scenes Dirty Talk runs, and put your setting back afterwards.
+- **Mute OStimNet's comments in scenes** (off): Dirty Talk decides who speaks. With **React to scene events** (on), someone
+  reacts as the scene starts, when the position changes and when someone comes, so you lose nothing OStimNet used to say.
+- **Pause SexLab narration's silence nudge in scenes** (off): SkyrimNet SexLab's silence seconds are set to 0 while the scene
+  runs and restored when it ends.
+- **Dirty Talk leads the scene's talk** (off): SkyrimNet's own queued follow-up lines are cleared so Dirty Talk's rotation
+  decides who speaks next (an answer to you is kept).
+- **Steer SkyrimNet's choice of speaker** (on): tells SkyrimNet that the people in the scene are the main voices.
+
+#### Approaches
+
+Approaches are **off by default**. Turn on **Approaches** in the **Approaches** settings group. Approaches need SkyrimNet's
+decision model to be set up.
+
+**What happens.** Every 15 seconds Dirty Talk looks for someone aroused enough (**Arousal needed to approach**, 60) within
+20 m of you. It scores the pairs: a romance tie, family with the Incest kink, friends, a tattoo or cum on the target all
+count. Enemies, a Rapist / Rape victim tie and family without the Incest kink never pair. The AI then decides whether this
+person really does this, here, now. If yes:
+1. **The walk-over:** they walk to the one they want, and the narrator describes it (**Narrate the walk-over**, on). If they
+   stop getting closer, they are moved in front of them once. Once there, anything said or narrated on the way finishes
+   before the opening move. NPCs stand still once together; you are never held.
+2. **The opening move:** a line in their own words, with a gesture to match when Baka or GS Poses are installed: a sexy
+   dance, a pose, an explicit gesture, a hug, a flirt, a grope, a spank.
+3. **The answer:** the one approached says yes or no in their own voice. If you are the one approached, just answer in chat
+   or by voice (**Your time to answer (s)**, 8). Say nothing and they ask once more. Or turn on **Answer with a popup**:
+   **Accept the attentions**, **Reject the imprudent advance** or **Reject silently** (no words, it just ends).
+4. **A yes:** some foreplay (a kiss, a hug, a grope, a dance), then the scene starts through SkyrimNet SexLab or OStimNet when
+   installed, otherwise SexLab or OStim directly (**Approach scenes use**: Automatic (SexLab first), SexLab or OStim). A
+   blowjob or riding gesture, or an Oral, Anal or Breeding kink, picks the kind of scene. If you are in it, a popup offers
+   that scene or the usual scene popup.
+5. **A no:** they take it in their own way, or try once more another way (**Tries before taking no for an answer**, 2). With
+   **Forced actions after a no** on, an NPC may force a Baka action instead (Baka's own settings still apply). Someone who
+   turned another down stays cool toward them for a while.
+
+**Approaching someone yourself.** Open Dirty Talk on them, tab **Approach**, **Approach them myself** (you must be within
+6 m), then close the menu. Popups lead you through it:
+- **How do you approach them?** **Take them by force...** (see below), **Words only**, or one of the opening moves you can use (Baka and GS Poses ones). You get the
+  moves of your own sex; **Every opener for you** (group **Approaches: methods**) lists them all.
+- **Seduction** (**Seduction when you approach**, on): after your opening move you and they talk for a few lines each
+  (**Seduction lines each**, 3), then they decide. **How hard to win over** (Always yes / Easy / **Maybe** / Hard to get /
+  Never) is a suggestion to the one deciding, not a rule.
+- **They say yes:** **Straight to it**, or pick the foreplay.
+- **They say no:** **Accept the refusal**, **Try again, another way**, or **Force it:** one of the forced actions. At the last
+  refusal you can still pick **Force the issue (struggle)** (an NPC target, with Baka installed): win and they go into Baka's
+  downed state; lose and they shake you off ("<name> is not interested and shakes you off.") and answer you in their own
+  words.
+- **The LLM speaks for you when you approach** (on) writes your character's lines; turn it off to speak for yourself. **The
+  LLM speaks for you when approached** (off) does the same when you are the one approached.
+
+**Other ways to start one.** On the **Approach** tab, **Have them approach me now** sends that character to you. The Director
+has an **Approach** action under **Dirty Talk**: pick who approaches whom, NPCs included. Approaches you order skip the
+cooldowns and the arousal check, but the bond rules still apply. If an order is refused because someone is already in an
+approach, the message says who; **Reset all approaches** on the **Approach** tab stops every approach and undoes its
+effects, so you can start again. Your own order also replaces an NPC's approach on you.
+
+**Taking someone by force.** A rougher variant, for you and, if you allow it, for NPCs.
+- **You:** the opener popup starts with **Take them by force...** (an NPC target, Baka installed). Pick how: Struggle, Choke hold,
+  Grope from behind, Forced kiss, or Drugged food. Win, and Baka's escalate window follows (its downed choices). If they
+  break free, they react in their own way and stay wary of you for a while. A forced kiss or grope they do not escape leads
+  to a rough scene. Someone with the Consensual non-consent or Submissive kink reacts in kind, and sheds no tears.
+- **NPCs:** **NPCs may take someone by force** is **off by default** (group **Approaches: by force**). On, a very aroused
+  character (**Arousal needed to take someone by force**, 85) who has the Dominant kink or feels stronger than someone may
+  grab them instead of flirting. **Where it may happen**: Never in public / **Where no guard is near** / Anywhere. Drugged
+  food is only used where food is at hand (an inn, a hall, a home). Who "feels stronger" comes from DeD's new dominance
+  score (see the Framework section).
+- **When you are the target,** Baka's own setting for actions on you decides; Dirty Talk shows the same setting as **Baka
+  actions on you (Baka's setting)**, and changing it there changes it in Baka too. On **Ask**, a popup says "<name> grabs
+  for you!": **Struggle**, **Submit** or **Shove them off**.
+- **Wary afterwards (min)** (60): after breaking free, the target stays wary and the same two wait this long. **Witnesses step
+  in** and **Guards treat it as assault** (a bounty for you; a guard confronts an NPC) are both off by default.
+
+**Who with whom, and how often.**
+- **NPCs may approach you:** Off / Ask first (a popup before they walk over) / **On**.
+- **Who with whom:** Anything goes / Opposite sex only / Same sex only / Only women are approached / Only men approach.
+- **Approaches: who** has ticks for who can approach and who can be approached (companions, other NPCs, men, women). By
+  default companions and NPCs may approach **you**; NPC-to-NPC approaches are off until you tick "Who can be approached:
+  companions" or "other NPCs". **Onlookers react** (on) lets people nearby notice one NPC making a pass at another.
+- NPCs also follow GS Poses' and Baka's own who-does-what settings. You can use every move.
+- **Cooldowns** (real time): **Between approaches (min)** 5, **Same approacher again after (min)** 30, **Same pair again
+  after (min)** 10. **Approaches at once** is 1 (up to 3).
+- **Approaches: methods** has a toggle for every move Baka and GS Poses offer, so you can switch single ones off.
+
+**Keeping the approach on track** (all on by default):
+- **Approaches with you take the conversation:** the talk going on stops and other people's follow-up lines are dropped, so
+  the approach plays out. NPC-to-NPC approaches are never affected.
+- **No other scenes during approaches:** the two people cannot be pulled into another SkyrimNet SexLab scene until the
+  approach starts its own.
+- **Quiet other modules during approaches:** Baka's and GS Poses' own reactions hold back; the two people talk about what
+  happens instead.
+- Walk away from an NPC's advance and it counts as a no. A save made mid-approach lets the held NPCs go at the next load.
+
+#### Popups
+
+- **Every Dirty Talk choice** opens on a DeD-styled popup page (the same look as the DeD menu). Arrows and Enter, or the
+  number keys, pick; Escape backs out. Long lists scroll. The game's own message box is only used if the page cannot open.
+- **Stuck controls after a load:** if a save loads with the menu, activate and camera keys dead (older test builds could
+  leave them so after a save made during a popup), Dirty Talk turns them back on 30 seconds after the load and says so:
+  "DeD: your controls were stuck after the load and have been restored."
+
+#### Requirements and other mods
+
+- **Needs:** DeD's core install, SkyrimNet, and SexLab or OStim. Approaches need SkyrimNet's decision model.
+- **Works with, if installed** (none of them is required):
+  - **OSL Aroused** or **SL Aroused NG:** arousal on the card and for approaches. Without one, every card says "barely
+    aroused" and NPCs never become aroused enough to approach on their own (ordered approaches still work).
+  - **SeverActions:** kinks and Sexual Behavior traits in character bios, both ways.
+  - **SexLab P+:** its sexuality counts as a character's orientation unless one is set.
+  - **SkyrimNet SexLab** and **OStimNet:** approach scenes start through them; the take-over settings mute or pause their
+    narration during scenes.
+  - **Baka Interactions:** hugs, kisses, gropes, spanks and the forced actions for approaches; Force the issue; taking
+    someone by force.
+  - **GS Poses:** dances, poses and explicit gestures for approaches.
+  - **The other DeD modules** (Cum, FHU Inflation, DeD Defeat, SlaveTats, Baka): their states show on the card as facts.
+  - **Fertility Mode:** the Ovulation element.
+- **No other DeD module needs Dirty Talk, and Dirty Talk needs none of them.** Without Baka or GS Poses, approaches are words
+  only.
+- **Dirty Talk on** (the first settings group) switches the whole module off and on. Your kinks and tags are kept.
+
+#### Getting started with Dirty Talk
+
+1. Run the installer and tick **DeD Dirty Talk**.
+2. Load a save. Open the DeD menu on a companion and pick **Dirty Talk**. The **Relationships** tab already shows the game's
+   family and romance ties. Add one of your own if you like.
+3. Look at the **Cue card** tab: with no scene running it shows a sample card. Give them a kink in **Kinks** and watch the
+   sample change.
+4. Start a scene with them, with someone else nearby. Let it go quiet and listen: someone will speak up. Tap the DeD menu
+   key during the scene to see the real card.
+5. For approaches, start with **Approach them myself** on the **Approach** tab, or **Have them approach me now**. When you
+   like how they play, turn on **Approaches** in the settings and let them happen by themselves.
+6. If OStimNet or SkyrimNet SexLab talk over everything, try **Mute OStimNet's comments in scenes** or **Pause SexLab
+   narration's silence nudge in scenes**.
+
+
+### Baka Interactions
+
+**Stripped clothes are held (new)**
+- When someone strips **you**, your clothes go into a holding chest, out of your reach, held by the one who stripped you.
+  You can no longer just put them back on. Devious Devices items and items marked "no strip" are never taken.
+- You get them back in your pack when:
+  - the one holding them gives them back. They have a new action, **Allow to dress**, which they can use once the shortest
+    hold has passed. Ask them for your clothes; the AI decides whether they agree.
+  - your DeD Defeat down ends,
+  - the longest hold has passed, or
+  - you press **EMERGENCY: return my clothes** (in the MCM's Settings page, or the DeD menu's Settings, Framework group). Use
+    it if nothing else gives them back.
+  A note says "Your clothes are back in your pack." when they return.
+- When **you** strip someone, they stay stripped until you give their clothes back: **Allow to dress** on the downed menu's
+  Down tab while they are down, or on the **Affection** tab of the DeD menu once they are up. Turn on **Your Strips Follow
+  the Same Rules** if you want them to get their clothes back when their down ends, or after the longest hold, as NPCs'
+  strips do.
+- When an NPC strips another NPC, the victim gets their clothes back when the down ends, or after the longest hold.
+- Settings, in the DeD menu under Baka Interactions > **Stripped Clothes**: **Shortest Hold** (0-300 seconds, 30 by
+  default), **Longest Hold** (1-60 minutes, 5 by default), **Your Strips Follow the Same Rules** (off by default).
+
+**The interaction wheel (new)**
+- A wheel for Baka actions, like the GS Poses pose ring. It has no key until you set one: **Interaction wheel** in the MCM
+  (Settings > Keys), or in the DeD menu under Settings > **Hotkeys**.
+- Look at someone and press the key. First pick **What kind?** (Affection, Forced or Sexual, the same tabs as the menu's
+  Interact page), then **Which one?**. Press the key again or click to confirm the slice under the cursor. The centre or
+  Escape goes back.
+- A pick runs exactly as if you chose it from the DeD menu, with all of Baka's usual checks.
+- When the wheel does not fit, the key opens the usual DeD menu instead: nobody in front of you, you are in a sex scene, or
+  the target is dead, bleeding out, a creature, in a scene, fighting you, or downed or tied up.
+
+**Tied victims**
+- **Take Them:** when a downed victim is tied, the downed menu offers **Take Them**, which goes straight to the scene with no
+  choke first. **Choke Down** is greyed out with "They are tied - use Take Them".
+- You can now act on a victim another aggressor tied, once that aggressor is idle. An aggressor can also tie up its own
+  downed victim (this was refused before).
+
+**The DeD menu in a sex scene**
+- Tap the **Open DeD** key during a sex scene: the DeD menu opens, paused, on the partner you are looking at (or the first
+  partner). Settings can be changed there.
+- Hold the same key: the spank ring opens. Release on a name to spank them.
+- The power button (your Shout key) does the same in a sex scene, because SexLab locks powers during scenes. Outside a scene
+  it works as before.
+- The DeD power in a sex scene now opens the DeD menu as well (in 0.6.7 it opened the spank ring). The spank key itself is
+  unchanged: tap for the next partner, hold for the ring.
+
+**Mephala and Molag Bal modes:** hover the mode buttons at the foot of the DeD menu for a short description of each mode.
+
+### GS Poses
+- The pose ring has a new look: sapphire and silver, with an ornate frame. It works as before.
+- Sanguine Mode (Muse) and Sheogorath Mode (T3): hover their buttons at the foot of the DeD menu for a short description.
+- GS poses can be opening moves in Dirty Talk approaches.
+
+### SlaveTats
+- A tied captive counts as bound: you can tattoo them without their agreement.
+
+### DeD Defeat
+- **"Where do you come to?"** (when Defeat is set to ask) now shows on the new DeD choice card: **Where I fell** or
+  **Somewhere safer**. Escape picks Somewhere safer.
+- The end of a down gives back clothes that were taken from you (see Baka Interactions).
+
+### Cum and FHU Inflation
+- No changes of their own; their states now show on Dirty Talk's cue card.
+
+### The Framework and the DeD menu
+
+**The DeD choice card (new)**
+- DeD's questions no longer use the game's small message box, which cut long options off. They open a card styled like the
+  DeD menu: its fonts and colours, long labels wrap, and the text grows with your screen size. The game pauses while it is
+  open.
+- It is used for the **Ask first** question ("<name> wants to ..." **Allow** / **Refuse** / **Refuse silently**) and DeD
+  Defeat's "Where do you come to?"; Dirty Talk's popups use the same look.
+- Keys: Up / Down (or W / S), Home / End, Enter or Space to pick, 1-9 to pick directly. Escape picks the last button (for Ask
+  first, Refuse silently).
+- If the DeD menu is open at that moment, or Magelight is missing, the game's message box shows as before.
+
+**The wheels:** all three wheels share a new ornate frame: the GS pose ring in sapphire and silver, the Baka interaction
+wheel and the spank ring in dark red and antique gold.
+
+**Settings**
+- A setting whose choices have long names now puts its buttons under its text, so the text no longer runs under them.
+- **Dominance** (Settings, folded): DeD can work out who feels stronger than whom from rank, level, fighting style, traits
+  and the moment. Turn **Use the dominance score** off to let the AI judge from the bios alone. The other rows set how much
+  each part counts. For now only Dirty Talk uses it (who may take someone by force).
+
+### VR
+- **VR camera fix (new installer option):** paired animations pin your body in place, and in VR that can make the camera
+  spin. **VR camera fix (VRSceneBridge, by UniteK)** locks your view to your body during those scenes. Skyrim VR only: leave
+  it off in flat Skyrim, and leave it off if you already use a camera spin fix. It needs Skyrim VR 1.4.15, SKSEVR and VRIK,
+  and it stays out of SexLab and OStim scenes. F8 switches it off if something goes wrong; F7 toggles the head tilt. It is
+  GPL-3.0; its source is in the archive under `fomod/vr`.
+
+### Fixes
+- **Stripped clothes:** a stripped player could dress again at once, and a later strip then refused with "already
+  stripped".
+- **Tied victims:** your actions on a victim another aggressor had tied were refused; an aggressor could not tie its own
+  downed victim.
+- **The power button in a sex scene** did nothing (SexLab locks powers in scenes). It now opens the DeD menu.
+- **Settings text** no longer runs under its buttons on rows with long choices.
+- **Popups** no longer cut long options off (the new choice card).
+
+### Known limits / not yet tested
+- **Taking someone by force is new and untested.** For now an NPC who takes someone by force decides with the ordinary
+  approach prompt, and the lines are the ordinary ones; its own words (a menacing narrator, the target's reaction, the
+  onlookers' alarm) come next. **Submit** goes straight to the scene. A guard who sees an NPC do it only confronts them in
+  words.
+- **Force the issue**, the stripped-clothes hold and the VR camera fix have not been tested in game yet.
+- **New since the last test round, not yet tested:** the Sexual behavior tab and its random traits, approaches by
+  orientation, the card's kink changes, phases from SexLab stages, Reset all approaches and the walk-over changes.
+- **The facts from other DeD modules** (tied, on the ground, spanked, cum marks, inflation) never reached the card in earlier
+  test builds. That is fixed in this build but not yet tested in game.
+- **SexLab scenes** have had less testing of the talk than OStim scenes. Scene-event reactions (start, position change,
+  orgasm) are OStim only; in SexLab scenes SkyrimNet SexLab keeps voicing those itself.
+- **With several narrating mods,** Dirty Talk gets fewer turns unless you turn on the take-over settings.
+- **"No other scenes during approaches"** stops the two people from starting a SkyrimNet SexLab scene themselves, but not a
+  third person starting one with them, and it does not cover OStimNet.
+- **Woven narration:** some voices may read the narration's asterisks aloud.
+- **SkyrimNet with the Prisma UI host** has not been checked with the turn pauses.
+- **Kinks written to SeverActions** stay in the SeverActions bio (they are meant to). A kink that SeverActions applies on
+  every save, or by faction, comes back after you remove it here.
+- **A custom kink you delete** stays on characters until the next game start.
+- **The wording** of new menus, popups and prompts is still being tuned during testing.
+
+### Upgrading
+- Run the installer again and choose **Replace**.
+- **DeD Dirty Talk** is a new installer option. It needs no other DeD module, and none needs it.
+- New installer group **VR** with one option, **VR camera fix (VRSceneBridge, by UniteK)**. Off by default; tick it only on
+  Skyrim VR without another camera spin fix.
+- No new plugins. SkyrimNet_BakaIntegration.esp gains one record (the clothes holding chest).
+- Saves carry over.
+
+### Credits
+- **UniteK** for VRSceneBridge, the VR camera fix, shipped unchanged with its GPL-3.0 source.
+- **unitek1** for the partial VR integration (DeD Defeat on Skyrim VR and the VR load-crash fix).
+- **The StruggleLab authors** for the button-mash struggle and its HUD, used with their permission (MIT).
+
+**Bug reports:** please attach `DeDDirtyTalk.log` and `DeDService.log` (in `Documents\My Games\Skyrim Special
+Edition\SKSE\`), `DeDDowned.log`, `Papyrus.0.log`, and SkyrimNet's logs for anything Dirty Talk.
+
 ## v0.6.7 — Director's Cut
 
 Tell anyone nearby what to do, and they do it: Director Mode puts the scene in your hands. DeD is also cut into cleaner

@@ -52,6 +52,9 @@ Function ShowEncounterMenu(Actor akAggressor, Actor akVictim) Global Native
 ;   0 = Escalate, 1 = Investigate, 2 = Inspect, 3 = Stand Back, <0 = cancel/stay down.
 Function ShowDownedMenu(Actor akCaster, Actor akVictim) Global Native
 
+; S472: whether the next downed menu's victim is tied (Take Them shows, Choke Down greys). Call right before ShowDownedMenu.
+Function SetDownedTied(Bool abTied) Global Native
+
 ; Show the in-combat "Grapple" menu (target is hostile and actively fighting the caster). The pick
 ; comes back to SkyrimNet_BakaIntegration._DispatchMidCombatAction(choice, caster, target):
 ;   5 = Struggle (Phase 1 only), <0 = cancel.
@@ -72,6 +75,8 @@ Bool Function ShowSpankRing(String asJson) Global Native
 ; S418: the spank key went up - the ring commits the slice under the cursor, or cancels in the middle.
 Function SpankRingRelease() Global Native
 Bool Function IsSpankRingOpen() Global Native
+; S474: the DeD menu during a scene (the menu key's tap, the DeD power) on a scene partner; Baka's claim skipped.
+Bool Function OpenPanelInScene(Actor akTarget) Global Native
 
 ; Ground truth for who just hit akTarget, cached natively at the exact moment TESHitEvent fired.
 ; GetCombatTarget() is reliable enough for a follower victim (real AI targeting) but not necessarily

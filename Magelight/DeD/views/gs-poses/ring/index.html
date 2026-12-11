@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <title>GS Poses Ring</title>
-<!-- S438: the pose ring. The Pose ring key opens it on step 1 (who), then the same key (or a click) confirms the slice
+<!-- S487: themed sapphire and silver (the ornate frame shared with the Baka wheel).
+     S438: the pose ring. The Pose ring key opens it on step 1 (who), then the same key (or a click) confirms the slice
      under the cursor and moves on: who -> what kind -> which one, and the last pick plays. The centre or Escape goes
      back one step (closes on step 1). Pick sent: "<target index>|GS<n>|desc|category", or "-1" = cancelled. -->
 <style>
@@ -11,32 +12,42 @@
   body { width: 100vw; height: 100vh; overflow: hidden; background: transparent;
          font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, serif; }
   #wrap { position: fixed; inset: 0; opacity: 0; pointer-events: none; transition: opacity .12s ease;
-          background: radial-gradient(circle at 50% 50%, rgba(0,0,0,.35) 0, rgba(0,0,0,0) 60%); }
+          background: radial-gradient(circle at 50% 50%, rgba(6,22,64,.50) 0, rgba(2,10,32,.28) 34%, rgba(0,0,0,0) 62%); }
   #wrap.visible { opacity: 1; pointer-events: all; }
   svg { position: absolute; left: 50%; top: 50%; width: 900px; height: 760px; margin: -380px 0 0 -450px; overflow: visible; }
-  .slice { fill: rgba(14,10,5,.86); stroke: rgba(139,105,20,.55); stroke-width: 1.5; cursor: pointer; transition: fill .08s ease; }
-  .slice.on { fill: rgba(92,48,30,.92); stroke: #c4a248; }
-  .slice.dim { fill: rgba(14,10,5,.45); stroke: rgba(139,105,20,.2); cursor: default; }
-  .slice.dim.on { fill: rgba(40,30,20,.6); }
-  .tick { stroke: rgba(196,162,72,.35); stroke-width: 1; }
-  .label { fill: #d6c8a8; font-size: 17px; dominant-baseline: middle; pointer-events: none; letter-spacing: .03em;
-           paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: 3px; }
-  .label.on { fill: #f0deb0; }
-  .label.dim { fill: rgba(214,200,168,.35); }
-  .num { fill: rgba(214,200,168,.75); font-size: 13px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
-  .num.on { fill: #f0deb0; }
-  .hub { fill: rgba(8,6,3,.92); stroke: rgba(139,105,20,.45); stroke-width: 1.5; cursor: pointer; }
-  .hub.on { stroke: #c4a248; }
-  .hubhead { fill: rgba(214,200,168,.6); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
-             letter-spacing: .08em; text-transform: uppercase; }
-  .hubtext { fill: #e8d8b0; font-size: 15px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
-  .hubhint { fill: rgba(214,200,168,.5); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+  .slice { fill: url(#gSlice); stroke: rgba(150,190,255,.5); stroke-width: 1.5; cursor: pointer; }
+  .slice.on { fill: url(#gHot); stroke: #d8ecff; stroke-width: 2; }
+  .slice.dim { fill: url(#gDim); stroke: rgba(150,190,255,.18); cursor: default; }
+  .slice.dim.on { fill: url(#gDim); stroke: rgba(150,190,255,.4); }
+  .halo { fill: none; stroke: rgba(90,170,255,.55); stroke-width: 9; pointer-events: none; opacity: 0; }
+  .halo.on { opacity: 1; }
+  .halo.dim.on { opacity: .25; }
+  .label { fill: #d6e4fb; font-size: 17px; dominant-baseline: middle; pointer-events: none; letter-spacing: .03em;
+           paint-order: stroke; stroke: rgba(0,4,16,.9); stroke-width: 3.5px; }
+  .label.on { fill: #ffffff; }
+  .label.dim { fill: rgba(214,228,251,.35); }
+  .num { fill: rgba(214,228,251,.8); font-size: 13px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+  .num.on { fill: #ffffff; }
+  .rim { fill: none; stroke: #a9c8f5; stroke-width: 1.6; pointer-events: none; }
+  .rimthin { fill: none; stroke: rgba(150,190,255,.45); stroke-width: 1; pointer-events: none; }
+  .beads { fill: none; stroke: rgba(190,220,255,.7); stroke-width: 2.2; stroke-dasharray: 1.5 7; stroke-linecap: round; pointer-events: none; }
+  .gem { fill: url(#gGem); stroke: #e6f1ff; stroke-width: 1; pointer-events: none; }
+  .flour { fill: #a9c8f5; stroke: rgba(0,6,24,.9); stroke-width: 1; pointer-events: none; }
+  .hub { fill: url(#gHub); stroke: #a9c8f5; stroke-width: 1.8; cursor: pointer; }
+  .hub.on { stroke: #e6f4ff; stroke-width: 2.4; }
+  .star { fill: rgba(150,190,255,.06); stroke: rgba(150,190,255,.2); stroke-width: 1; pointer-events: none; }
+  .hubhead { fill: rgba(170,205,255,.85); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             letter-spacing: .14em; text-transform: uppercase; }
+  .hubtext { fill: #eef5ff; font-size: 15px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             paint-order: stroke; stroke: rgba(0,4,16,.85); stroke-width: 3px; }
+  .hubhint { fill: rgba(170,205,255,.6); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             letter-spacing: .06em; }
 </style>
 </head>
 <body>
 <div id="wrap"><svg id="ring" viewBox="-450 -380 900 760"></svg></div>
 <script>
-var R_OUT = 240, R_IN = 120, DEAD = 110, R_LABEL = 262;
+var R_OUT = 240, R_IN = 120, DEAD = 110, R_LABEL = 282;   // S487: labels outside the ornate frame
 var NS = 'http://www.w3.org/2000/svg';
 // Draft texts (register entry 132): the user pens the wording in game.
 var T_YOU = 'You', T_STEP = ['Who?', 'What kind?', 'Which one?'], T_BACK = 'Back', T_CANCEL = 'Cancel',
@@ -48,15 +59,63 @@ var _stage = 0, _t = -1, _c = -1, _items = [], _hot = -1, _open = false, _sent =
 function _el(n, a) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); return e; }
 function _pt(r, ang) { return [r * Math.sin(ang), -r * Math.cos(ang)]; }   // 0 = up, clockwise
 
-function _arc(a0, a1) {
-  var o0 = _pt(R_OUT, a0), o1 = _pt(R_OUT, a1), i1 = _pt(R_IN, a1), i0 = _pt(R_IN, a0);
+function _arc(a0, a1, ro, ri) {
+  ro = ro || R_OUT; ri = ri || R_IN;
+  var o0 = _pt(ro, a0), o1 = _pt(ro, a1), i1 = _pt(ri, a1), i0 = _pt(ri, a0);
   var big = (a1 - a0) > Math.PI ? 1 : 0;
   if (_items.length === 1) {
-    return 'M 0 ' + (-R_OUT) + ' A ' + R_OUT + ' ' + R_OUT + ' 0 1 1 0 ' + R_OUT + ' A ' + R_OUT + ' ' + R_OUT + ' 0 1 1 0 ' + (-R_OUT) +
-           ' M 0 ' + (-R_IN) + ' A ' + R_IN + ' ' + R_IN + ' 0 1 0 0 ' + R_IN + ' A ' + R_IN + ' ' + R_IN + ' 0 1 0 0 ' + (-R_IN) + ' Z';
+    return 'M 0 ' + (-ro) + ' A ' + ro + ' ' + ro + ' 0 1 1 0 ' + ro + ' A ' + ro + ' ' + ro + ' 0 1 1 0 ' + (-ro) +
+           ' M 0 ' + (-ri) + ' A ' + ri + ' ' + ri + ' 0 1 0 0 ' + ri + ' A ' + ri + ' ' + ri + ' 0 1 0 0 ' + (-ri) + ' Z';
   }
-  return 'M ' + o0[0] + ' ' + o0[1] + ' A ' + R_OUT + ' ' + R_OUT + ' 0 ' + big + ' 1 ' + o1[0] + ' ' + o1[1] +
-         ' L ' + i1[0] + ' ' + i1[1] + ' A ' + R_IN + ' ' + R_IN + ' 0 ' + big + ' 0 ' + i0[0] + ' ' + i0[1] + ' Z';
+  return 'M ' + o0[0] + ' ' + o0[1] + ' A ' + ro + ' ' + ro + ' 0 ' + big + ' 1 ' + o1[0] + ' ' + o1[1] +
+         ' L ' + i1[0] + ' ' + i1[1] + ' A ' + ri + ' ' + ri + ' 0 ' + big + ' 0 ' + i0[0] + ' ' + i0[1] + ' Z';
+}
+
+// S487 theme (sapphire and silver): the slices darken toward the hub and brighten toward the rim.
+function _defs(svg) {
+  var defs = _el('defs', {});
+  function rad(id, stops, user) {
+    var g = _el('radialGradient', user ? { id: id, gradientUnits: 'userSpaceOnUse', cx: 0, cy: 0, r: R_OUT, fx: 0, fy: 0 }
+                                       : { id: id, cx: '50%', cy: '40%', r: '65%' });
+    for (var i = 0; i < stops.length; i++) g.appendChild(_el('stop', { offset: stops[i][0], 'stop-color': stops[i][1], 'stop-opacity': stops[i][2] }));
+    defs.appendChild(g);
+  }
+  var f = R_IN / R_OUT;
+  rad('gSlice', [[0, '#020614', .92], [f, '#040c22', .92], [0.82, '#0c1e48', .93], [1, '#173470', .95]], true);
+  rad('gHot',   [[0, '#06163c', .95], [f, '#0a2154', .95], [0.78, '#1a4fa8', .96], [1, '#3a7ee0', .97]], true);
+  rad('gDim',   [[0, '#020614', .5], [1, '#0a1838', .5]], true);
+  rad('gHub',   [[0, '#0f2a5e', .96], [0.7, '#06122e', .96], [1, '#010510', .97]], false);
+  rad('gGem',   [[0, '#e2f3ff', 1], [0.45, '#3b8cff', 1], [1, '#061a5a', 1]], false);
+  svg.appendChild(defs);
+}
+
+// The frame around the slices: silver rims, a bead ring, cardinal flourishes and sapphires between the slices.
+function _decor(svg) {
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 20, 'class': 'rimthin' }));
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 13, 'class': 'beads' }));
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 6, 'class': 'rim' }));
+  for (var c = 0; c < 4; c++) {
+    var a = c * Math.PI / 2, tip = _pt(R_OUT + 30, a), l = _pt(R_OUT + 16, a - 0.035), r = _pt(R_OUT + 16, a + 0.035), b = _pt(R_OUT + 9, a);
+    svg.appendChild(_el('path', { d: 'M ' + tip[0] + ' ' + tip[1] + ' L ' + l[0] + ' ' + l[1] + ' L ' + b[0] + ' ' + b[1] + ' L ' + r[0] + ' ' + r[1] + ' Z', 'class': 'flour' }));
+  }
+}
+
+function _gems(svg, n, step) {
+  if (n < 2) return;
+  for (var i = 0; i < n; i++) {
+    var a = i * step - step / 2, p = _pt(R_OUT + 6, a), s = n > 12 ? 4 : 6;
+    svg.appendChild(_el('path', { d: 'M ' + p[0] + ' ' + (p[1] - s) + ' L ' + (p[0] + s * .7) + ' ' + p[1] + ' L ' + p[0] + ' ' + (p[1] + s) +
+      ' L ' + (p[0] - s * .7) + ' ' + p[1] + ' Z', 'class': 'gem', transform: 'rotate(' + (a * 180 / Math.PI) + ' ' + p[0] + ' ' + p[1] + ')' }));
+  }
+}
+
+function _star(svg, r1, r2, pts) {
+  var d = '';
+  for (var i = 0; i < pts * 2; i++) {
+    var p = _pt(i % 2 ? r2 : r1, i * Math.PI / pts);
+    d += (i ? ' L ' : 'M ') + p[0] + ' ' + p[1];
+  }
+  svg.appendChild(_el('path', { d: d + ' Z', 'class': 'star' }));
 }
 
 // The items of the current step: {label, dim}
@@ -82,14 +141,23 @@ function _build() {
   _fill();
   var svg = document.getElementById('ring');
   while (svg.firstChild) svg.removeChild(svg.firstChild);
+  _defs(svg);
   var n = _items.length, step = 2 * Math.PI / Math.max(n, 1);
   var many = n > 10;   // long lists: numbers on the slices, the full label in the centre on hover
-  for (var i = 0; i < n; i++) {
-    var a0 = i * step - step / 2, a1 = a0 + step;
-    var s = _el('path', { d: _arc(a0, a1), 'class': 'slice' + (_items[i].dim ? ' dim' : ''), 'data-i': i });
+  _decor(svg);
+  for (var h = 0; h < n; h++) {
+    var h0 = h * step - step / 2;
+    svg.appendChild(_el('path', { d: _arc(h0, h0 + step, R_OUT + 2, R_IN - 2), 'class': 'halo' + (_items[h].dim ? ' dim' : ''), 'data-i': h, 'fill-rule': 'evenodd' }));
+  }
+  for (var q = 0; q < n; q++) {
+    var q0 = q * step - step / 2;
+    var s = _el('path', { d: _arc(q0, q0 + step), 'class': 'slice' + (_items[q].dim ? ' dim' : ''), 'data-i': q });
     s.setAttribute('fill-rule', 'evenodd');
-    (function (k) { s.addEventListener('click', function (e) { e.stopPropagation(); _setHot(k); _press(); }); })(i);
+    (function (k) { s.addEventListener('click', function (e) { e.stopPropagation(); _setHot(k); _press(); }); })(q);
     svg.appendChild(s);
+  }
+  _gems(svg, n, step);
+  for (var i = 0; i < n; i++) {
     var mid = i * step, lp = _pt(R_LABEL, mid), sn = Math.sin(mid);
     var anchor = Math.abs(sn) < 0.15 ? 'middle' : (sn > 0 ? 'start' : 'end');
     var t = _el('text', { x: lp[0], y: lp[1] + (Math.abs(sn) < 0.15 ? (Math.cos(mid) > 0 ? -8 : 8) : 0),
@@ -108,6 +176,8 @@ function _build() {
   var hub = _el('circle', { cx: 0, cy: 0, r: R_IN - 6, 'class': 'hub', id: 'hub' });
   hub.addEventListener('click', function (e) { e.stopPropagation(); _back(); });
   svg.appendChild(hub);
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_IN - 14, 'class': 'rimthin' }));
+  _star(svg, R_IN - 20, R_IN - 54, 8);
   svg.appendChild(_el('text', { x: 0, y: -42, 'class': 'hubhead', id: 'hubhead' }));
   svg.appendChild(_el('text', { x: 0, y: 0, 'class': 'hubtext', id: 'hubtext' }));
   svg.appendChild(_el('text', { x: 0, y: 22, 'class': 'hubtext', id: 'hubtext2' }));

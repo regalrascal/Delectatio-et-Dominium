@@ -500,8 +500,8 @@
       <div class="footer-buttons">
         <!-- REV-145 3.6: ambient mode buttons (GS footer-button pattern -> SNBaka.* keys;
              blind send, Papyrus arbitrates: flips the StorageUtil mode flag + notification). -->
-        <button class="btn" id="btn-mephala" onclick="toggleMephala()">Mephala Mode</button>
-        <button class="btn" id="btn-molagbal" onclick="toggleMolagBal()">Molag Bal Mode</button>
+        <button class="btn" id="btn-mephala" title="Temporary mode: every so often a nearby NPC is moved to use a Baka action on someone, and the AI gives them a reason in Mephala&#39;s spirit - whispers, seduction, schemes. Time between acts and the narration after are in settings. Turns itself off after an hour. Best in a crowd." onclick="toggleMephala()">Mephala Mode</button>
+        <button class="btn" id="btn-molagbal" title="Temporary mode: nearby NPCs use Baka actions on others without waiting for the AI to choose, several at once, and the story catches up in Molag Bal&#39;s spirit - domination and force. Time between acts and the narration after are in settings. Turns itself off after an hour. Best in a crowd." onclick="toggleMolagBal()">Molag Bal Mode</button>
         <button class="btn hidden" id="btn-back" onclick="goBack()">← Back</button>
         <button class="btn btn-cancel" onclick="cancel()">Cancel</button>
       </div>
@@ -531,6 +531,8 @@ const BASE_ACTIONS = {
     { id: 17, label: 'Tease Breasts' },
     { id: 18, label: 'Tease Below'   },
     { id: 12, label: 'Ogle Body'     },
+    // S498c: give back the clothes of someone you stripped, once they are up (the Down tab has its own, id 11)
+    { id: 25, label: 'Allow to dress' },
   ],
   forced: [
     { id: 4,  label: 'Grab Hold',     qte: true },

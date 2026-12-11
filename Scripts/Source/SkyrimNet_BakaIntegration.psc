@@ -364,6 +364,17 @@ Bool _bCooldownActive       = False
 ; Set by Play* helpers when a QTE completes with the attacker winning (victim dominated).
 ; Cleared by LockBoth at the start of every new animation.
 Bool _bQTEDefeated          = False
+Bool _bDTPlayerOK           = False   ; S494c (the user, F1): the player said yes to a Dirty Talk approach: its call passes the player-target gate
+Bool _bDTCall               = False   ; S494c: an approach method runs: a refused IsEligible is reported back as "failed"
+Bool _bDTRefused            = False
+Bool _bDTNoTears            = False   ; S494k: the approach's target has CNC / Submissive: no tears or sad face
+Bool _bDTSeize              = False   ; S494g (AG-1, spec 8.9): an aggressive approach's seize: a win goes on to Baka's escalate (the ground window)
+String _sDTTicket            = ""      ; S494g: the seize's ticket, answered as soon as the outcome is known (before the window)
+Bool _bDTAnswered           = False
+Bool _bDTForceIssue         = False   ; S494e: the player forced the issue after the last no: the struggle ends the usual Baka way
+String _sDTAct              = ""      ; S494d: the action the approach call claimed (its first eligibility check); others running meanwhile are not covered
+Bool _bDTApproachRun        = False   ; S485 (DT-6b): a struggle / choke / drug run for a Dirty Talk approach (D-DT48)
+String _sDTOutcome          = ""      ; S485: its outcome for Dirty Talk (won / escaped)
 ; In-combat "grapple takedown" (interact power, aggressive-menu path): True for the duration of a
 ; paired animation the PLAYER started against a target they're still actively fighting. Consumed by
 ; _SetupPair (skip ghosting the player) and _ShouldAbort (abort if the player takes a fresh hit).
@@ -514,6 +525,11 @@ EndEvent
 
 Function Setup()
     StorageUtil.ClearIntValuePrefix("SNBaka.DDScenePacify")   ; S343: DeDService drops scene pacify on load too
+    If PlayerRef && StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld") > 0   ; S498: the clothes hold survives a load
+        _bStripHoldActive = True
+        _ArmRealtimeTimer()
+        Debug.Trace("[SNBaka] clothes hold: " + StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld") + " kind(s) still held after the load - the watch is running -- S498")
+    EndIf
     ; REV-123: the D5 stale-cosave-stamp clamp moved HERE from the quest's
     ; OnPlayerLoadGame (dead site -- a Quest script never receives that event;
     ; see the REV-123 receipts: no clamp sentinel at the 10-17 01:59:31 load
@@ -797,7 +813,26 @@ EndFunction
 ; S467 (S466: a directed hug was refused by the player-target policy, and the AI's picks overruled the direction): the
 ; Director's marks (DeDService). The directed action passes the consent gate; while a direction holds (30 s), nothing
 ; else of Baka's starts on its pair from anyone else, nor on either of them with someone else.
+; S494c: the eligibility check, wrapped so a Dirty Talk approach call learns of a refusal (the action never played)
 Bool Function IsEligible(Actor akA1, Actor akA2, Bool abAllowMidCombat = False, String asAction = "")
+    If _bDTCall && _sDTAct == ""   ; S494d: the method's own check comes first; claim its action name
+        _sDTAct = asAction
+        If _sDTAct == ""
+            _sDTAct = "-"
+        EndIf
+    EndIf
+    Bool ok = _IsEligibleDT(akA1, akA2, abAllowMidCombat, asAction)
+    If !ok && _bDTCall
+        If asAction == _sDTAct || (asAction == "" && _sDTAct == "-")
+            _bDTRefused = True
+        Else
+            Debug.Trace("[SNBaka][DT] approach call: a refusal of " + asAction + " (another action, not the approach's " + _sDTAct + ") is not counted -- S494d")
+        EndIf
+    EndIf
+    Return ok
+EndFunction
+
+Bool Function _IsEligibleDT(Actor akA1, Actor akA2, Bool abAllowMidCombat = False, String asAction = "")
     Bool dir = akA1 && DeDService.DirectorDirected(akA1)
     If !dir && (_DirectorDowned(akA1) || _DirectorDowned(akA2))   ; S468: a Director down takes directed actions only
         _Log("[SNBaka] IsEligible: blocked - a Director down: only directed actions reach them -- S468")
@@ -1282,6 +1317,10 @@ Bool Function _PlayerTargetAdmitted(Actor akInitiator, Actor akTarget, String as
         Return True
     EndIf
     If akInitiator == PlayerRef
+        Return True
+    EndIf
+    If _bDTPlayerOK && _sDTAct != "" && (asAction == _sDTAct || (asAction == "" && _sDTAct == "-"))   ; S494d: only the approach's own action
+        _Log("[SNBaka] player-target ADMITTED: the player said yes to a Dirty Talk approach (site=" + asSite + ", action=" + asAction + ") -- S494c")
         Return True
     EndIf
     String sWho = "None"
@@ -3664,6 +3703,10 @@ Function _ActionLaneFire(Actor akInitiator, Actor akTarget, String asAction)
         Return
     EndIf
     _SLStartHold(akInitiator, akTarget, asAction)   ; S470: before any fan skip - every action that starts
+    If _DTQuiet(akInitiator) || _DTQuiet(akTarget)
+        Debug.Trace("[SNBaka][DT] action-lane fan held back during a Dirty Talk approach: " + asAction + " -- S486")
+        Return
+    EndIf
     ; S467: an action about to be refused, or held by a direction, is not narrated. S467b (user: "I don't want to turn
     ; off reactions for director mode actions ... The target reacting to the action is fine, and wanted"): a directed
     ; action fans as any other; the 15 s hold keeps other actions off the pair while it plays.
@@ -4670,9 +4713,25 @@ Bool Function _IsGroundWindowOwner(Actor akA1, Actor akA2)
     Return False
 EndFunction
 
+; S472: the player acting on a TIED victim whose only lock is another aggressor's ground window: that aggressor is
+; between actions (not locked) and no scene runs on the victim. The window's lock keeps third parties off a beaten
+; victim; a prisoner the player holds bound is the player's to use (user: "make all downed actions available after
+; tie-up when the player does it").
+Bool Function _PlayerTiedCarveOut(Actor akA1, Actor akA2)
+    If akA1 != PlayerRef || !akA2 || IsActorLocked(akA1) || StorageUtil.GetIntValue(akA2, "SNBaka.Tied", 0) != 1 || IsInSexAnimation(akA2)
+        Return False
+    EndIf
+    Actor owner = StorageUtil.GetFormValue(akA2, "SNBaka.GroundWindowAggressor") as Actor
+    Return owner && owner != akA1 && !IsActorLocked(owner)
+EndFunction
+
 Bool Function LockBoth(Actor akA1, Actor akA2)
     Bool alreadyLocked = IsActorLocked(akA1) || IsActorLocked(akA2)
     Bool windowOwner    = alreadyLocked && _IsGroundWindowOwner(akA1, akA2)
+    If alreadyLocked && !windowOwner && _PlayerTiedCarveOut(akA1, akA2)
+        windowOwner = True
+        Debug.Trace("[SNBaka] LockBoth: the player acts on the tied " + akA2.GetDisplayName() + " (another's ground window, idle) -- S472")
+    EndIf
     If alreadyLocked && !windowOwner
         _Log("[SNBaka] LockBoth: refused — " + akA1 + "/" + akA2 + " already locked (A1=" + IsActorLocked(akA1) + " A2=" + IsActorLocked(akA2) + "), not the ground-window owner pair")
         If DeDService.DirectorDirected(akA1)   ; S468
@@ -6144,6 +6203,10 @@ Function _Recover(Actor akVictim, Bool abFullRescue = True)
 EndFunction
 
 Function _StartTears(Actor akVictim)
+    If _bDTNoTears && _bDTApproachRun   ; S494k
+        Debug.Trace("[SNBaka][DT] tears skipped: the approach's target has CNC / Submissive -- S494k")
+        Return
+    EndIf
     If !bAnimatedTearsEnabled || !akVictim
         _Log("[SNBaka] _StartTears: GATED — enabled=" + bAnimatedTearsEnabled + " victim=" + akVictim)
         Return
@@ -6224,6 +6287,9 @@ EndFunction
 ; (SpankedActors formlist, SpankTatFadeRate), and floors TearHeat at one intensity
 ; step so the streak is visible even with no prior spanks.
 Function _ApplySexTears(Actor akVictim)
+    If _bDTNoTears && _bDTApproachRun   ; S494k
+        Return
+    EndIf
     If !bAnimatedTearsEnabled || !akVictim || _SexOf(akVictim) != 1
         Return
     EndIf
@@ -6260,6 +6326,10 @@ EndFunction
 
 Function _ApplyMoodExpression(Actor akActor, String mood)
     If !akActor
+        Return
+    EndIf
+    If _bDTNoTears && _bDTApproachRun && (mood == "Sad" || mood == "Fear")   ; S494k
+        Debug.Trace("[SNBaka][DT] " + mood + " face skipped: the approach's target has CNC / Submissive -- S494k")
         Return
     EndIf
     ; MFG face-morph expressions only work on humanoid face rigs — creatures (wolves, trolls, spiders,
@@ -6431,6 +6501,10 @@ Function PlayPairedLoopAnim(Actor akA1, Actor akA2, \
 
             Bool escaped = _PollResist(akA1, akA2, loopDur, sResistA1, sResistA2, holdA1, holdA2)
             _Log("[SNBaka] LoopAnim: _PollResist done. escaped=" + escaped + " _bQTEDefeated=" + _bQTEDefeated)
+            If escaped && _bDTSeize && _bDTApproachRun && !_bDTAnswered   ; S494k (the user's test: Saadia escaped a grab, the approach went on)
+                Debug.Trace("[SNBaka][DT] approach seize escaped inside the method (LoopAnim) -> escaped -- S494k")
+                _DTAnswerNow(akA1, "escaped")
+            EndIf
 
             If escaped
                 Debug.SendAnimationEvent(akA1, sStopA1)
@@ -6508,6 +6582,10 @@ Function PlayPairedSimpleAnim(Actor akA1, Actor akA2, \
 
         Bool escaped = _PollResist(akA1, akA2, duration, "Babo_DefeatResist_A1_S1", "Babo_DefeatResist_A2_S1", animA1, animA2)
         _Log("[SNBaka] SimpleAnim: _PollResist done. escaped=" + escaped + " _bQTEDefeated=" + _bQTEDefeated)
+        If escaped && _bDTSeize && _bDTApproachRun && !_bDTAnswered   ; S494k (the user's test: Saadia escaped a grab, the approach went on)
+            Debug.Trace("[SNBaka][DT] approach seize escaped inside the method (SimpleAnim) -> escaped -- S494k")
+            _DTAnswerNow(akA1, "escaped")
+        EndIf
 
         If escaped
             Debug.SendAnimationEvent(akA1, "Babo_DefeatResist_A1_S2")
@@ -6949,6 +7027,10 @@ Function PlayPairedSequence(Actor akA1, Actor akA2, \
             EndIf
             escaped = _bAELStruggleComplete && _bAELVictimEscaped
             _Log("[SNBaka] PlayPairedSequence: QTE done. complete=" + _bAELStruggleComplete + " escaped=" + escaped)
+            If escaped && _bDTSeize && _bDTApproachRun && !_bDTAnswered   ; S494k (the user's test: Saadia escaped a grab, the approach went on)
+                Debug.Trace("[SNBaka][DT] approach seize escaped inside the method (PlayPairedSequence) -> escaped -- S494k")
+                _DTAnswerNow(akA1, "escaped")
+            EndIf
             If _bAELStruggleComplete && !escaped
                 _bQTEDefeated = True
                 ; Finish remaining time in the current stage first.
@@ -8446,10 +8528,16 @@ Function _DoEscalation(Actor akA1, Actor akA2)
     _LogPair("Escalation", akA1, akA2, ox, oy, orot, angZ + orot)
 
     ; Roles: A1 (attacker) plays A2_S1 (crouching straddler), A2 (victim) plays A1_S1 (downed).
-    Debug.SendAnimationEvent(akA1, "Babo_DefeatResist_A2_S1")
-    Debug.SendAnimationEvent(akA2, "Babo_DefeatResist_A1_S1")
-    _StartTears(akA2)
-    _WaitOrAbort(akA1, akA2, 8.0)
+    ; S472: a TIED victim needs no choke - bound hands do not fight it off; straight on to the scene.
+    If StorageUtil.GetIntValue(akA2, "SNBaka.Tied", 0) == 1
+        Debug.Trace("[SNBaka] _DoEscalation: " + akA2.GetDisplayName() + " is tied - no choke, straight to the scene -- S472")
+        _StartTears(akA2)
+    Else
+        Debug.SendAnimationEvent(akA1, "Babo_DefeatResist_A2_S1")
+        Debug.SendAnimationEvent(akA2, "Babo_DefeatResist_A1_S1")
+        _StartTears(akA2)
+        _WaitOrAbort(akA1, akA2, 8.0)
+    EndIf
 
     ; Transition directly to SexLab aggressive scene.
     Debug.SendAnimationEvent(akA1, "IdleForceDefaultState")
@@ -8903,6 +8991,10 @@ String Function _RoleplayHint(String sType, Actor akAtk, Actor akVic)
 EndFunction
 
 Function _CueOngoing(String sType, String sDesc, Actor akAtk, Actor akVic, Float afSeconds = 25.0)
+    If _DTQuiet(akAtk) || _DTQuiet(akVic)
+        Debug.Trace("[SNBaka][DT] ongoing cue held back during a Dirty Talk approach: " + sType + " -- S486")
+        Return
+    EndIf
     If akAtk && akVic
         SkyrimNetApi.RegisterShortLivedEvent("baka_scene_" + akAtk.GetFormID(), \
             sType, sDesc + _RoleplayHint(sType, akAtk, akVic), "", (afSeconds * 1000.0) as Int, akAtk, akVic)
@@ -8917,6 +9009,10 @@ Function _CueOngoing(String sType, String sDesc, Actor akAtk, Actor akVic, Float
 EndFunction
 
 Function _CueOutcome(String sType, String sSummary, Actor akAtk, Actor akVic)
+    If _DTQuiet(akAtk) || _DTQuiet(akVic)
+        Debug.Trace("[SNBaka][DT] outcome cue held back during a Dirty Talk approach: " + sType + " -- S486")
+        Return
+    EndIf
     If akAtk && akVic
         SkyrimNetApi.RegisterEvent(sType, sSummary, akAtk, akVic)
     EndIf
@@ -9195,6 +9291,14 @@ Function _SetupPair(Actor akAtk, Actor akVic, Float xLocal, Float yLocal, Float 
             mk2.SetPosition(mk2.GetPositionX(), mk2.GetPositionY(), mk2.GetPositionZ() - 2.0 + _fPlayerZAdjust)
         EndIf
         akVic.SetVehicle(mk2)
+    EndIf
+    If (akAtk == PlayerRef || akVic == PlayerRef) && DeDService.IsVR()   ; S498: the VR camera spin comes from this pin
+        Int vrsb = SKSE.GetPluginVersion("VRSceneBridge")
+        If vrsb > 0
+            Debug.Trace("[SNBaka] pair setup on VR: the player is pinned; VRSceneBridge is loaded (version " + vrsb + ") and holds the camera -- S498")
+        Else
+            Debug.Trace("[SNBaka] pair setup on VR: the player is pinned; VRSceneBridge is not loaded - the camera may spin unless another fix runs -- S498")
+        EndIf
     EndIf
     _HoldPinned(akAtk)
     _HoldPinned(akVic)
@@ -10054,6 +10158,18 @@ Function Struggle_Execute(Actor akInitiator, Actor akTarget, Bool abFromHit = Fa
     EndIf
     PlayPairedSequence(akInitiator, akTarget, fStruggleLeft, yFront, 0.0, a1, a2, fSequenceStageTimer, True)
 
+    If _bDTApproachRun && _bDTForceIssue   ; S494e (the user): the forced issue ends the usual way (a win -> the downed state)
+        If _bQTEDefeated || !_bAELVictimEscaped
+            _sDTOutcome = "won"
+        Else
+            _sDTOutcome = "escaped"
+            Debug.Notification(akTarget.GetDisplayName() + " is not interested and shakes you off.")
+        EndIf
+        Debug.Trace("[SNBaka][DT] approach forced issue: " + _sDTOutcome + " (" + akTarget.GetDisplayName() + "), the usual struggle ending -- S494e")
+    ElseIf _bDTApproachRun   ; S485 (DT-6b, D-DT48): in an approach the struggle leads only to the scene; Dirty Talk starts it
+        _DTStruggleOutcome(akInitiator, akTarget)
+        Return
+    EndIf
     If _bQTEDefeated
         _Log("[SNBaka] Execute: QTE defeated — calling DefeatGroundWindow. attacker=" + akInitiator.GetDisplayName() + " victim=" + akTarget.GetDisplayName())
         _bQTEDefeated = False
@@ -10148,6 +10264,10 @@ Function ChokeHug_Execute(Actor akInitiator, Actor akTarget, Bool abFromHit = Fa
     EndIf
     PlayPairedSequence(akInitiator, akTarget, 0.0, 0.0, 0.0, a1, a2, fSequenceStageTimer, True)
 
+    If _bDTApproachRun   ; S485 (DT-6b, D-DT48): in an approach the struggle leads only to the scene; Dirty Talk starts it
+        _DTStruggleOutcome(akInitiator, akTarget)
+        Return
+    EndIf
     If _bQTEDefeated
         _Log("[SNBaka] Execute: QTE defeated — calling DefeatGroundWindow. attacker=" + akInitiator.GetDisplayName() + " victim=" + akTarget.GetDisplayName())
         _bQTEDefeated = False
@@ -10288,6 +10408,16 @@ Function DrugFood_Execute(Actor akInitiator, Actor akTarget)
             "What you slipped into " + akTarget.GetDisplayName() + "'s food is taking hold. Nobody else knows.")
     EndIf
     Debug.Trace("[SNBaka] DrugFood S448 covert: woozy event registered (" + akTarget.GetDisplayName() + ")")
+    If _bDTApproachRun && _bDTSeize   ; S494g (D-DT132): a seize's drugged meal goes on to the escalate window
+        _sDTOutcome = "won"
+        _DTAnswerNow(akInitiator, "won")
+        Debug.Trace("[SNBaka][DT] approach seize won (drugged): " + akTarget.GetDisplayName() + " goes to the escalate window -- S494g")
+    ElseIf _bDTApproachRun   ; S485 (DT-6b, D-DT48): in an approach the drugged meal leads only to the scene
+        _sDTOutcome = "won"
+        UnlockBoth(akInitiator, akTarget)
+        Debug.Trace("[SNBaka][DT] approach drug outcome: won, no defeat window -- S485")
+        Return
+    EndIf
     _bDruggedEscalation = True
     _UnlockAttackerOnly(akInitiator)
     _DefeatGroundWindow(akInitiator, akTarget)
@@ -10453,7 +10583,13 @@ Function PowerPressed(Actor akCaster, Actor akTarget)
     EndIf
     Debug.Trace("[SNBaka][PANEL] PowerPressed: caster=" + akCaster.GetDisplayName() + " target=" + tName)
     If IsInSexAnimation(akCaster)
-        If akCaster == PlayerRef && _SpankRingFromPower()   ; S469: the ring, not the menu (it took no clicks in a scene)
+        ; S474 (the user): in a scene the DeD power and the menu key's tap open the DeD menu again (paused: settings, the
+        ; real cue cards); the spank ring is the menu key's hold (MenuKeyInScene) or the spank key. S469's click ring retired.
+        If akCaster == PlayerRef && Utility.GetCurrentRealTime() - _menuKeyAt < 2.0
+            Debug.Trace("[SNBaka][PANEL] PowerPressed in a scene: the button press already opened it -- S476")
+            Return
+        EndIf
+        If akCaster == PlayerRef && _OpenMenuInScene()
             Return
         EndIf
         Debug.Trace("[SNBaka][PANEL] PowerPressed -> spank menu (caster in a scene)")
@@ -10526,6 +10662,7 @@ Function Interact_ShowMenu(Actor akTarget, Actor akCaster, Bool abFromPower = Fa
         _Log("[SNBaka] interact menu: " + akTarget.GetDisplayName() + " is downed (_IsDownedAny) — routing to downed menu")
         _pendingCaster = akCaster
         _pendingTarget = akTarget
+        SNBakaUI.SetDownedTied(StorageUtil.GetIntValue(akTarget, "SNBaka.Tied", 0) == 1)   ; S472: Take Them / Choke Down greyed
         SNBakaUI.ShowDownedMenu(akCaster, akTarget)
         _PushModeStates()   ; REV-147 Feature B: initial button state at panel open
         Return
@@ -10765,6 +10902,9 @@ Function _DispatchInteractAction(Int choice)
         CapturedInspect_Execute(cst, tgt)  ; Inspect (captured)
     ElseIf choice == 24
         ArmHold_Execute(cst, tgt)          ; Arm Hold (affectionate)
+    ElseIf choice == 25
+        Debug.Trace("[SNBaka] Allow to dress from the interaction menu: " + tgt.GetDisplayName() + " (held strip items: " + StorageUtil.FormListCount(tgt, "SNBaka.StripQueue") + ") -- S498c")
+        _StripRestore_Execute(cst, tgt)    ; S498c: Allow to dress once the victim is up
     ElseIf choice == 25
         LapSitPlayer_Execute(cst, tgt)     ; Sit on Lap (plugin: Immersive Lap Sitting; validates + notifies)
     EndIf
@@ -12187,9 +12327,13 @@ Function TieUp_Execute(Actor akBinder, Actor akTarget)
         _Log("[SNBaka] TieUp: blocked — target is not downed")
         Return
     EndIf
-    If IsActorLocked(akTarget) || IsInSexAnimation(akTarget)
+    ; S472: the window's own aggressor may tie its victim (the same carve-out LockBoth gives its follow-ups)
+    If IsInSexAnimation(akTarget) || (IsActorLocked(akTarget) && !_IsGroundWindowOwner(akBinder, akTarget))
         _Log("[SNBaka] TieUp: blocked — target mid-interaction/scene")
         Return
+    EndIf
+    If IsActorLocked(akTarget)
+        Debug.Trace("[SNBaka] TieUp: " + akBinder.GetDisplayName() + " ties its own ground-window victim " + akTarget.GetDisplayName() + " -- S472")
     EndIf
     If StorageUtil.GetIntValue(akTarget, "SNBaka.Tied", 0) == 1
         _Log("[SNBaka] TieUp: already tied")
@@ -12715,10 +12859,27 @@ Function _Strip_Execute(Actor akCaster, Actor akVictim)
     If _ChildBoundaryRefused(akCaster, akVictim, "Strip")
         Return
     EndIf
-    If StorageUtil.FormListCount(akVictim, "SNBaka.StripQueue") > 0
-        _Log("[SNBaka] Strip REFUSE [already]: " + akVictim.GetDisplayName() + " already stripped by us - Allow to Dress first")
+    ; S498: "already stripped" only while the clothes are really held (the player) or still off (NPCs); a list left
+    ; behind by someone who dressed again is cleared, so the strip can run again.
+    If akVictim == PlayerRef && StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld") > 0
+        Actor holder = StorageUtil.GetFormValue(PlayerRef, "SNBaka.ClothesHolder") as Actor
+        String holderName = "someone"
+        If holder
+            holderName = holder.GetDisplayName()
+        EndIf
+        _Log("[SNBaka] Strip REFUSE [already]: the player's clothes are already held by " + holderName + " -- S498")
         _Notify(akVictim.GetDisplayName() + " is already stripped - use Allow to Dress first.")
         Return
+    EndIf
+    If StorageUtil.FormListCount(akVictim, "SNBaka.StripQueue") > 0
+        If akVictim != PlayerRef && _StripQueueStillOff(akVictim)
+            _Log("[SNBaka] Strip REFUSE [already]: " + akVictim.GetDisplayName() + " already stripped by us - Allow to Dress first")
+            _Notify(akVictim.GetDisplayName() + " is already stripped - use Allow to Dress first.")
+            Return
+        EndIf
+        StorageUtil.FormListClear(akVictim, "SNBaka.StripQueue")
+        StorageUtil.UnsetFloatValue(akVictim, "SNBaka.StripRT")
+        _Log("[SNBaka] Strip: a stale strip list on " + akVictim.GetDisplayName() + " cleared (dressed again) - stripping anew -- S498")
     EndIf
     Int nTaken = 0
     If SkyrimNet_BakaSL.Installed()
@@ -12763,6 +12924,15 @@ Function _Strip_Execute(Actor akCaster, Actor akVictim)
     String sDesc = akCaster.GetDisplayName() + " strips the downed " + akVictim.GetDisplayName() + " of their clothes and armor, leaving them exposed and helpless on the ground."
     SkyrimNetApi.RegisterEvent("sdb_stripped", sDesc, akCaster, akVictim)
     _Log("[SNBaka] Strip: APPLIED " + nTaken + " item(s) -> sdb_stripped cue fired")
+    If akVictim == PlayerRef
+        ClothesTake(akCaster, _ClothesMinSetting(), _ClothesMaxSetting(), False)   ; S498: the stripper keeps them; the watch times the hold
+    Else
+        StorageUtil.SetFloatValue(akVictim, "SNBaka.StripRT", Utility.GetCurrentRealTime())   ; S498: the longest-hold release
+        StorageUtil.SetFormValue(akVictim, "SNBaka.StripBy", akCaster)   ; S498b: the player's strips wait for the player
+        If akCaster == PlayerRef && !_StripTimed(akVictim)
+            Debug.Trace("[SNBaka] strip: " + akVictim.GetDisplayName() + " stays stripped until you give the clothes back (Allow to Dress) -- S498b")
+        EndIf
+    EndIf
     ; REV-146a Task 9.3: the RE-EQUIP BLOCK WINDOW (the 9.1 verdict: the re-equip
     ; is engine-side AI outfit re-evaluation, traceless in Papyrus/native logs).
     ; Keyed to OUR tracked queue: every 0.5s (the OnUpdate multiplexer; REV-162
@@ -12805,20 +12975,33 @@ Function _StripHoldWatch()
             If StorageUtil.GetIntValue(akV, "SeverOutfit_LockActive", 0) == 1
                 ; their lock, their rules - never fight a SeverActions lock
             Else
-                Form[] akQ = StorageUtil.FormListToArray(akV, "SNBaka.StripQueue")
-                Int q = 0
-                While q < akQ.Length
-                    If akQ[q] && akV.IsEquipped(akQ[q])
-                        akV.UnequipItem(akQ[q])
-                        _Log("[SNBaka] strip-hold re-unequip: " + akV.GetDisplayName() + " re-equipped " + akQ[q].GetName() + " (engine re-equip reverted, queue held) -- REV-146a")
-                    EndIf
-                    q += 1
-                EndWhile
-                nHeld += 1
+                Float nowS = Utility.GetCurrentRealTime()
+                Float atS = StorageUtil.GetFloatValue(akV, "SNBaka.StripRT", -1.0)
+                If atS < 0.0 || atS > nowS
+                    StorageUtil.SetFloatValue(akV, "SNBaka.StripRT", nowS)   ; S498: no stamp yet, or one from an earlier session
+                    atS = nowS
+                EndIf
+                If _StripTimed(akV) && nowS - atS >= _ClothesMaxSetting()
+                    _StripRestoreQueue(akV, "the longest hold passed")   ; S498 (S498b: setting; never the player's strips by default)
+                Else
+                    Form[] akQ = StorageUtil.FormListToArray(akV, "SNBaka.StripQueue")
+                    Int q = 0
+                    While q < akQ.Length
+                        If akQ[q] && akV.IsEquipped(akQ[q])
+                            akV.UnequipItem(akQ[q])
+                            _Log("[SNBaka] strip-hold re-unequip: " + akV.GetDisplayName() + " re-equipped " + akQ[q].GetName() + " (engine re-equip reverted, queue held) -- REV-146a")
+                        EndIf
+                        q += 1
+                    EndWhile
+                    nHeld += 1
+                EndIf
             EndIf
         EndIf
         i += 1
     EndWhile
+    If _ClothesHoldTick()   ; S498: the player's clothes hold keeps the watch running
+        nHeld += 1
+    EndIf
     If nHeld == 0 && _bStripHoldActive
         _bStripHoldActive = False
         _Log("[SNBaka] strip-hold disarmed: no tracked strip queues remain -- REV-146a")
@@ -13019,6 +13202,16 @@ Function _DispatchDownedAction(Int choice, Actor akCaster, Actor akVictim)
     ElseIf choice == 6
         TieUp_Execute(akCaster, akVictim)
         Return
+    ElseIf choice == 15
+        ; S472 (user: "enable the immediate scene start for the player too when a defeated enemy is tied"): Take Them - a tied
+        ; victim goes straight to the scene; no choke, no struggle (_DoEscalation skips the choke for a tied victim).
+        If StorageUtil.GetIntValue(akVictim, "SNBaka.Tied", 0) != 1
+            Debug.Trace("[SNBaka][DOWNED] Take Them refused: " + akVictim.GetDisplayName() + " is not tied -- S472")
+            Return
+        EndIf
+        Debug.Trace("[SNBaka][DOWNED] Take Them: " + akCaster.GetDisplayName() + " takes the tied " + akVictim.GetDisplayName() + " -- S472")
+        Escalate_Execute(akCaster, akVictim)
+        Return
     ElseIf choice == 7
         Untie_Execute(akCaster, akVictim)
         Return
@@ -13164,6 +13357,21 @@ Function _StripRestore_Execute(Actor akCaster, Actor akVictim)
         _Notify(akVictim.GetDisplayName() + " is under a SeverActions outfit lock - their system owns re-dressing.")
         Return
     EndIf
+    _StripRestoreQueue(akVictim, "Allow to Dress")   ; S498: the restore itself is shared with the time / recovery release
+EndFunction
+
+; S498: put an NPC victim's tracked strip list back on them (SexLab UnstripActor, else equip) and clear the list.
+; A SeverActions outfit lock owns their re-dress: the list is dropped without equipping.
+Function _StripRestoreQueue(Actor akVictim, String asWhy)
+    If !akVictim || StorageUtil.FormListCount(akVictim, "SNBaka.StripQueue") == 0
+        Return
+    EndIf
+    If StorageUtil.GetIntValue(akVictim, "SeverOutfit_LockActive", 0) == 1
+        StorageUtil.FormListClear(akVictim, "SNBaka.StripQueue")
+        StorageUtil.UnsetFloatValue(akVictim, "SNBaka.StripRT")
+        _Log("[SNBaka] strip list dropped on " + akVictim.GetDisplayName() + " (" + asWhy + "): a SeverActions outfit lock owns their re-dress -- S498")
+        Return
+    EndIf
     ; [REV-187 / Spec ddng-force-strip-guard v1.2, Component 2.5 call site (a)] DDNG's armor-update
     ; hook re-strips redressed actors ~1s after each equip when its per-actor "stripped" bookkeeping
     ; went stale (ISSUE-6: survives save/load into the cosave). Clear it BEFORE the re-equip equips
@@ -13197,9 +13405,256 @@ Function _StripRestore_Execute(Actor akCaster, Actor akVictim)
         _Log("[SNBaka] All to Dress: vanilla re-equip restored " + nRestored + "/" + akRestore.Length)
     EndIf
     StorageUtil.FormListClear(akVictim, "SNBaka.StripQueue")
-    _Log("[SNBaka] All to Dress: APPLIED " + nRestored + "/" + akRestore.Length + " back on " + akVictim.GetDisplayName() + " (queue cleared)")
+    StorageUtil.UnsetFloatValue(akVictim, "SNBaka.StripRT")
+    StorageUtil.UnsetFormValue(akVictim, "SNBaka.StripBy")
+    _Log("[SNBaka] All to Dress: APPLIED " + nRestored + "/" + akRestore.Length + " back on " + akVictim.GetDisplayName() + " (queue cleared; " + asWhy + ") -- S498")
 EndFunction
 
+
+; ============================================================================
+; S498: THE PLAYER'S CLOTHES HOLD. A strip of the player moves the stripped gear out of their inventory into a
+; holding chest (SNBaka_ClothesHold, placed at run time in WIDeadBodyCleanupCell), held "by" the stripper. It comes
+; back to the player's INVENTORY (never equipped) when: the holder's AllowDress action runs (after the minimum),
+; the down ends (DeD_Recovered; unless a caller asked to keep it past that), the maximum passes, or the player uses
+; the settings button "EMERGENCY: return my clothes" (empties the whole chest). Devious Devices and SexLab NoStrip
+; items are never taken. Captivity Quests may call ClothesTake / ClothesReturn with their own times.
+; Keys on the player: SNBaka.ClothesHeld (forms) / .ClothesHeldN (counts) / .ClothesHolder / .ClothesTakenRT /
+; .ClothesMinSec / .ClothesMaxSec / .ClothesKeep. On None: SNBaka.ClothesChest.
+; ============================================================================
+
+ObjectReference Function _ClothesChest()
+    ObjectReference c = StorageUtil.GetFormValue(None, "SNBaka.ClothesChest") as ObjectReference
+    If c
+        Return c
+    EndIf
+    Form base = Game.GetFormFromFile(0x000DA6, "SkyrimNet_BakaIntegration.esp")
+    If !base
+        Debug.Trace("[SNBaka] clothes hold: the chest record (SkyrimNet_BakaIntegration.esp 0xDA6) is missing - nothing is taken -- S498")
+        Return None
+    EndIf
+    ObjectReference marker = Game.GetFormFromFile(0x1037F2, "Skyrim.esm") as ObjectReference   ; the XMarker in WIDeadBodyCleanupCell
+    If marker
+        c = marker.PlaceAtMe(base, 1, True, False)
+    EndIf
+    If !c
+        c = PlayerRef.PlaceAtMe(base, 1, True, True)   ; fallback: at the player, disabled
+    EndIf
+    If c
+        StorageUtil.SetFormValue(None, "SNBaka.ClothesChest", c)
+        Debug.Trace("[SNBaka] clothes hold: chest placed " + c + " (at the holding-cell marker: " + (marker != None) + ") -- S498")
+    EndIf
+    Return c
+EndFunction
+
+Bool Function _ClothesTakeable(Form f)
+    If !f
+        Return False
+    EndIf
+    Keyword k = Keyword.GetKeyword("zad_Lockable")
+    If k && f.HasKeyword(k)
+        Return False
+    EndIf
+    k = Keyword.GetKeyword("zad_InventoryDevice")
+    If k && f.HasKeyword(k)
+        Return False
+    EndIf
+    k = Keyword.GetKeyword("SexLabNoStrip")
+    If k && f.HasKeyword(k)
+        Return False
+    EndIf
+    Return True
+EndFunction
+
+; Take the player's gear into the holding chest, held by akHolder. Takes the player's tracked strip list when there is
+; one (what a strip just took off), else what they wear in the 32 armor slots. Returns the number of item kinds held.
+Int Function ClothesTake(Actor akHolder, Float afMinSec = 30.0, Float afMaxSec = 300.0, Bool abKeepPastRecovery = False)
+    ObjectReference chest = _ClothesChest()
+    If !chest || !PlayerRef
+        Return 0
+    EndIf
+    Form[] src = StorageUtil.FormListToArray(PlayerRef, "SNBaka.StripQueue")
+    If !src || src.Length == 0
+        src = New Form[32]
+        Int k = 0
+        While k < 32
+            src[k] = PlayerRef.GetWornForm(Math.LeftShift(1, k))
+            k += 1
+        EndWhile
+    EndIf
+    Int kinds = 0
+    Int i = 0
+    While i < src.Length
+        Form f = src[i]
+        If f && _ClothesTakeable(f) && StorageUtil.FormListFind(PlayerRef, "SNBaka.ClothesHeld", f) < 0
+            Int n = PlayerRef.GetItemCount(f)
+            If n > 0
+                PlayerRef.RemoveItem(f, n, True, chest)
+                StorageUtil.FormListAdd(PlayerRef, "SNBaka.ClothesHeld", f, True)
+                StorageUtil.IntListAdd(PlayerRef, "SNBaka.ClothesHeldN", n, True)
+                kinds += 1
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    StorageUtil.FormListClear(PlayerRef, "SNBaka.StripQueue")   ; the chest holds them now, not the player's inventory
+    If StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld") == 0
+        Debug.Trace("[SNBaka] clothes hold: nothing to take from the player -- S498")
+        Return 0
+    EndIf
+    StorageUtil.SetFormValue(PlayerRef, "SNBaka.ClothesHolder", akHolder)
+    StorageUtil.SetFloatValue(PlayerRef, "SNBaka.ClothesTakenRT", Utility.GetCurrentRealTime())
+    StorageUtil.SetFloatValue(PlayerRef, "SNBaka.ClothesMinSec", afMinSec)
+    StorageUtil.SetFloatValue(PlayerRef, "SNBaka.ClothesMaxSec", afMaxSec)
+    StorageUtil.SetIntValue(PlayerRef, "SNBaka.ClothesKeep", abKeepPastRecovery as Int)
+    _bStripHoldActive = True
+    _ArmRealtimeTimer()
+    String holderName = "nobody"
+    If akHolder
+        holderName = akHolder.GetDisplayName()
+    EndIf
+    Debug.Trace("[SNBaka] clothes hold: " + kinds + " kind(s) taken into the chest, held by " + holderName + " (min " + afMinSec + " s, max " + afMaxSec + " s, keep past recovery " + abKeepPastRecovery + ") -- S498")
+    Return kinds
+EndFunction
+
+; Give everything held back to the player's inventory. Returns the number of item kinds returned.
+Int Function ClothesReturn(String asWhy)
+    Int n = StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld")
+    If n == 0
+        Return 0
+    EndIf
+    ObjectReference chest = _ClothesChest()
+    Int back = 0
+    Int i = 0
+    While i < n
+        Form f = StorageUtil.FormListGet(PlayerRef, "SNBaka.ClothesHeld", i)
+        Int cnt = StorageUtil.IntListGet(PlayerRef, "SNBaka.ClothesHeldN", i)
+        If f && chest
+            Int have = chest.GetItemCount(f)
+            If cnt > have
+                cnt = have
+            EndIf
+            If cnt > 0
+                chest.RemoveItem(f, cnt, True, PlayerRef)
+                back += 1
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    _ClothesClearKeys()
+    Debug.Trace("[SNBaka] clothes hold: " + back + "/" + n + " kind(s) back in the player's inventory (" + asWhy + ") -- S498")
+    If back > 0
+        Debug.Notification("Your clothes are back in your pack.")
+    EndIf
+    Return back
+EndFunction
+
+Function _ClothesClearKeys()
+    StorageUtil.FormListClear(PlayerRef, "SNBaka.ClothesHeld")
+    StorageUtil.IntListClear(PlayerRef, "SNBaka.ClothesHeldN")
+    StorageUtil.UnsetFormValue(PlayerRef, "SNBaka.ClothesHolder")
+    StorageUtil.UnsetFloatValue(PlayerRef, "SNBaka.ClothesTakenRT")
+    StorageUtil.UnsetFloatValue(PlayerRef, "SNBaka.ClothesMinSec")
+    StorageUtil.UnsetFloatValue(PlayerRef, "SNBaka.ClothesMaxSec")
+    StorageUtil.UnsetIntValue(PlayerRef, "SNBaka.ClothesKeep")
+EndFunction
+
+; The settings button: everything in the holding chest goes to the player, whatever the bookkeeping says.
+Int Function ClothesPanicReturn()
+    ObjectReference chest = StorageUtil.GetFormValue(None, "SNBaka.ClothesChest") as ObjectReference
+    Int n = 0
+    If chest
+        n = chest.GetNumItems()
+        If n > 0
+            chest.RemoveAllItems(PlayerRef, False, True)
+        EndIf
+    EndIf
+    _ClothesClearKeys()
+    Debug.Trace("[SNBaka] clothes hold: EMERGENCY return - " + n + " kind(s) moved from the chest " + chest + " to the player -- S498")
+    Return n
+EndFunction
+
+; The watch's leg (0.5 s): True while a hold lives. The maximum ends it; real time from an earlier game session restarts
+; the clock (a load starts the minimum and the maximum again).
+Bool Function _ClothesHoldTick()
+    If !PlayerRef || StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld") == 0
+        Return False
+    EndIf
+    Float now = Utility.GetCurrentRealTime()
+    Float taken = StorageUtil.GetFloatValue(PlayerRef, "SNBaka.ClothesTakenRT", -1.0)
+    If taken < 0.0 || taken > now
+        StorageUtil.SetFloatValue(PlayerRef, "SNBaka.ClothesTakenRT", now)
+        Debug.Trace("[SNBaka] clothes hold: the clock restarted (a new game session) -- S498")
+        Return True
+    EndIf
+    Float maxS = StorageUtil.GetFloatValue(PlayerRef, "SNBaka.ClothesMaxSec", 300.0)
+    If maxS > 0.0 && now - taken >= maxS
+        ClothesReturn("the hold's " + (maxS as Int) + " s are up")
+        Return False
+    EndIf
+    Return True
+EndFunction
+
+; Decorator get_ded_clothes_hold(actor): "" when this actor holds the player's clothes and may give them back now (the
+; minimum has passed); "no" otherwise. The AllowDress action is offered only on "".
+String Function GetDedClothesHold(Actor akActor) Global
+    Actor p = Game.GetPlayer()
+    If !akActor || !p || StorageUtil.FormListCount(p, "SNBaka.ClothesHeld") == 0
+        Return "no"
+    EndIf
+    If (StorageUtil.GetFormValue(p, "SNBaka.ClothesHolder") as Actor) != akActor
+        Return "no"
+    EndIf
+    Float now = Utility.GetCurrentRealTime()
+    Float taken = StorageUtil.GetFloatValue(p, "SNBaka.ClothesTakenRT", -1.0)
+    If taken < 0.0 || taken > now || now - taken < StorageUtil.GetFloatValue(p, "SNBaka.ClothesMinSec", 30.0)
+        Return "no"
+    EndIf
+    Return ""
+EndFunction
+
+; The AllowDress action (the holder gives the clothes back).
+Function ClothesAllowDress_Execute(Actor akHolder)
+    If GetDedClothesHold(akHolder) != ""
+        Debug.Trace("[SNBaka] AllowDress REFUSE: " + akHolder + " does not hold the player's clothes, or the minimum has not passed -- S498")
+        Return
+    EndIf
+    _ActionLaneFire(akHolder, PlayerRef, "AllowDress")
+    Int back = ClothesReturn("AllowDress by " + akHolder.GetDisplayName())
+    If back > 0
+        SkyrimNetApi.RegisterEvent("sdb_clothes_returned", akHolder.GetDisplayName() + " gives " + PlayerRef.GetDisplayName() + " their clothes back.", akHolder, PlayerRef)
+    EndIf
+EndFunction
+
+; S498b: the hold settings (DeD menu > Baka Interactions > Stripped clothes).
+Float Function _ClothesMinSetting()
+    Return StorageUtil.GetFloatValue(None, "SNBaka.Clothes.MinSec", 30.0)
+EndFunction
+
+Float Function _ClothesMaxSetting()
+    Return StorageUtil.GetFloatValue(None, "SNBaka.Clothes.MaxMin", 5.0) * 60.0
+EndFunction
+
+; S498b: True when an NPC victim's strip ends on its own (the end of the down, the longest hold). Someone the player
+; stripped waits for the player's Allow to Dress, unless "Your strips follow the same rules" is on.
+Bool Function _StripTimed(Actor akVictim)
+    If (StorageUtil.GetFormValue(akVictim, "SNBaka.StripBy") as Actor) != PlayerRef
+        Return True
+    EndIf
+    Return StorageUtil.GetIntValue(None, "SNBaka.Clothes.PlayerStripsTimed", 0) == 1
+EndFunction
+
+; S498: an NPC victim's strip list counts as "still off" while any listed item is not worn.
+Bool Function _StripQueueStillOff(Actor akVictim)
+    Form[] q = StorageUtil.FormListToArray(akVictim, "SNBaka.StripQueue")
+    Int i = 0
+    While q && i < q.Length
+        If q[i] && !akVictim.IsEquipped(q[i])
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
 
 ; --- Downed replay (Investigate / Inspect on an already-downed victim) ---
 ; Plays the inspection sequence to completion with NO QTE, then drops the victim back to the
@@ -14994,6 +15449,9 @@ Function _RegisterModEvents()
     _ostimTried = False   ; S381 AE10: the optional lookups run once more after each load
     _tearsTried = False
     RegisterForModEvent("DeD_DownedBounty",           "OnDeDBounty")       ; S384: the optional assault bounty
+    RegisterForModEvent("DeD_DT_ApproachMethod",      "OnDTApproachMethod")       ; S485 (DT-6b): Dirty Talk's approach methods
+    RegisterForModEvent("DeD_DT_ApproachMethodsAsk",  "OnDTApproachMethodsAsk")
+    _DTRegisterMethods()
     RegisterForModEvent("DeD_SLHoldTick",             "OnSLHoldTick")      ; S470: the SexLab start hold's release
     RegisterForModEvent("DeD_Recovered",              "OnDeDRecovered")    ; S381 AE6: DeD ended a down
     RegisterForModEvent("DeD_Recovering",             "OnDeDRecovered")
@@ -15205,6 +15663,8 @@ Function _RegisterDecorators()
     Debug.Trace("[SNBaka] decorator register: is_in_baka_animation rc=" + rc)
     rc = SkyrimNetApi.RegisterDecorator("get_spank_state",             "SkyrimNet_BakaIntegration", "GetSpankState")
     Debug.Trace("[SNBaka] decorator register: get_spank_state rc=" + rc)
+    rc = SkyrimNetApi.RegisterDecorator("get_ded_clothes_hold",        "SkyrimNet_BakaIntegration", "GetDedClothesHold")   ; S498
+    Debug.Trace("[SNBaka] decorator register: get_ded_clothes_hold rc=" + rc + " -- S498")
     rc = SkyrimNetApi.RegisterDecorator("get_nearby_furniture_actors", "SkyrimNet_BakaIntegration", "GetNearbyFurnitureActors")
     Debug.Trace("[SNBaka] decorator register: get_nearby_furniture_actors rc=" + rc)
     ; REV-129: get_ded_arousal -- FRAMEWORK-CLASS, MOTHERBOARD-owned (the §82/§138
@@ -16634,6 +17094,19 @@ Event OnDeDRecovered(String asEventName, String asStrArg, Float afNumArg, Form a
             EndIf
         EndIf
         _ReleaseAggressorBond(a, asEventName + " " + asStrArg)
+        If asEventName == "DeD_Recovered"   ; S498: the down is over - stripped clothes come back
+            If a == PlayerRef
+                If StorageUtil.FormListCount(PlayerRef, "SNBaka.ClothesHeld") > 0 && StorageUtil.GetIntValue(PlayerRef, "SNBaka.ClothesKeep", 0) == 0
+                    ClothesReturn("the down is over")
+                EndIf
+            ElseIf StorageUtil.FormListCount(a, "SNBaka.StripQueue") > 0
+                If _StripTimed(a)
+                    _StripRestoreQueue(a, "the down is over")
+                Else
+                    Debug.Trace("[SNBaka] the down is over for " + a.GetDisplayName() + ": stripped by you, they stay stripped until you give the clothes back -- S498b")
+                EndIf
+            EndIf
+        EndIf
     EndIf
 EndEvent
 
@@ -17272,7 +17745,61 @@ Bool Function _SpankRingFromPower()
     Return False
 EndFunction
 
+; S474 (the user): "put the DeD menu back on the menu key for a momentary press during a scene. A held press can still
+; bring up the spank wheel." The Open DeD key in a scene comes here (DeD_MCM): tap (released within 0.35 s) = the DeD menu,
+; hold = the spank ring (release on a name spanks, as the spank key's hold).
+Float _menuKeyAt = -10.0   ; S476: when a menu key / the power button was last pressed in a scene (real time)
+
+Function MenuKeyInScene(Int aiKey)
+    _menuKeyAt = Utility.GetCurrentRealTime()
+    If _spankKeyBusy
+        Debug.Trace("[SNBaka][RING] menu key: a spank press is still being handled - ignored -- S474")
+        Return
+    EndIf
+    Bool hold = False
+    If aiKey > 0
+        Utility.Wait(0.35)
+        hold = Input.IsKeyPressed(aiKey)
+    EndIf
+    Debug.Trace("[SNBaka][RING] menu key in a scene: hold " + hold + " -- S474")
+    If hold
+        _SpankPress(aiKey, True)
+    ElseIf !_OpenMenuInScene()
+        SexSpank_ShowMenu(PlayerRef)
+    EndIf
+EndFunction
+
+; S474: the DeD menu during a scene, on the scene partner the player looks at, else the first one (their real cue card
+; shows on Dirty Talk's Cue Card tab). False = no panel (the caller falls back).
+Bool Function _OpenMenuInScene()
+    Actor[] sceneNPCs = new Actor[8]
+    _GetSexSceneNPCs(PlayerRef, sceneNPCs)
+    Actor tgt = sceneNPCs[0]
+    Actor look = Game.GetCurrentCrosshairRef() as Actor
+    If look
+        Int i = 0
+        While i < 8 && sceneNPCs[i]
+            If sceneNPCs[i] == look
+                tgt = look
+            EndIf
+            i += 1
+        EndWhile
+    EndIf
+    String tName = "nobody"
+    If tgt
+        tName = tgt.GetDisplayName()
+    EndIf
+    Bool ok = SNBakaUI.OpenPanelInScene(tgt)
+    Debug.Trace("[SNBaka][PANEL] the DeD menu in a scene on " + tName + ": " + ok + " -- S474")
+    Return ok
+EndFunction
+
 Function SpankKeyDown(Int aiKey)
+    _SpankPress(aiKey, False)
+EndFunction
+
+; abHeld (S474): the caller already saw the key held (the menu key's hold): open the ring at once, no tap fallback.
+Function _SpankPress(Int aiKey, Bool abHeld)
     If _spankKeyBusy
         Debug.Trace("[SNBaka][RING] Spank key: a press is still being handled - ignored (S418)")
         Return
@@ -17297,8 +17824,8 @@ Function SpankKeyDown(Int aiKey)
         Return
     EndIf
     _spankKeyBusy = True
-    Bool hold = False
-    If aiKey > 0
+    Bool hold = abHeld
+    If aiKey > 0 && !abHeld
         Utility.Wait(0.35)
         hold = Input.IsKeyPressed(aiKey)
     EndIf
@@ -17330,6 +17857,8 @@ Function SpankKeyDown(Int aiKey)
                     SNBakaUI.SpankRingRelease()
                 EndIf
             EndIf
+        ElseIf abHeld
+            Debug.Trace("[SNBaka][RING] the ring did not open (menu key hold) - nothing spanked -- S474")
         Else
             Debug.Trace("[SNBaka][RING] the ring did not open - spanking the next partner instead (S418)")
             hold = False
@@ -17850,4 +18379,262 @@ Function DirectorDown_Execute(Actor akVictim)
             Return
         EndIf
     EndWhile
+EndFunction
+
+; ==================== S485 (DT-6b, spec 8.4): Dirty Talk's approach methods ====================
+; Dirty Talk offers only the methods registered here; it sends DeD_DT_ApproachMethod (sender = the approacher,
+; "ticket|owner|id|tag|target id|forced"), Baka runs it and answers DeD_DT_ApproachMethodDone ("ticket|result":
+; done / won / escaped / scene_started / failed). Neither module requires the other (rule 13): without Dirty Talk
+; nobody sends, without Baka nobody answers. Baka's own eligibility and settings still apply (IsEligible).
+Function _DTRegisterMethods()
+    SendModEvent("DeD_DT_ApproachMethodReg", "FrontHug|baka|opener|F|||Front hug|pulls them into a close, lingering embrace", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FlirtFace|baka|opener|F|||Caress face|tenderly caresses their face", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "Struggle|baka|opener|FM|d||Struggle|grabs them and wrestles them into a struggle", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "Flirt|baka|opener|M|t||Flirt|flirts with them and gets them to show themself off", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "ShowOffBody|baka|opener|M|t||Ogle body|looks them over openly while they show off their body", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FlirtBreast|baka|opener|M|f||Fondle breasts (flirt)|playfully fondles their breasts", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FlirtPussy|baka|opener|M|f||Hand between the legs (flirt)|slips a hand between their legs", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "TouchBreasts|baka|opener|M|f||Touch breasts|puts their hands on their breasts", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "SuckBreasts|baka|opener|M|f||Suck breasts|takes their breast in their mouth", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "ExaminePrivates|baka|opener|M|||Examine privates|looks closely at their privates", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PlayPrivates|baka|opener|M|||Play with privates|plays with their privates", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FondlePrivates|baka|opener|M|f||Fondle privates|fondles them between the legs", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "BackHugMolest|baka|opener|M|||Grope from behind|hugs them from behind and gropes them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "SpankButt|baka|opener|M|||Spank|spanks their butt", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "KissLove|baka|opener|F|||Steal a kiss|leans in and steals a kiss", 0.0)   ; S493e (the user): a wider pool
+    SendModEvent("DeD_DT_ApproachMethodReg", "BackHug|baka|opener|F|||Back hug|slips up behind them and wraps their arms around them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FrontHug|baka|yes|FM|||Front hug|pulls them into a close embrace", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "BackHug|baka|yes|FM|||Back hug|wraps their arms around them from behind", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "KissLove|baka|yes|FM|||Kiss|kisses them deeply", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "OralOnTarget|baka|yes|FM||oral|Oral on them|goes down on them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FlirtFace|baka|yes|F|||Caress face|cups their face and caresses it", 0.0)   ; S493e (the user): a wider foreplay pool
+    SendModEvent("DeD_DT_ApproachMethodReg", "TouchBreasts|baka|yes|M|f||Touch breasts|runs their hands over their breasts", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "SuckBreasts|baka|yes|M|f||Suck breasts|takes their breast in their mouth", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FondlePrivates|baka|yes|M|f||Fondle privates|fondles them between the legs", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PlayPrivates|baka|yes|M|||Play with privates|plays with their privates", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "BackHugMolest|baka|yes|M|||Grope from behind|holds them from behind and lets their hands roam", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "SpankButt|baka|yes|M|||Spank|gives their butt a playful spank", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "ForcedKiss|baka|forced|FM|||Forced kiss|forces a kiss on them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "BackHugMolest|baka|forced|FM|||Grope from behind|grabs them from behind and gropes them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "Struggle|baka|forced|FM|||Struggle|grabs them and wrestles them down", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "ChokeHug|baka|forced|FM|||Choke hold|gets an arm around their throat", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "DrugFood|baka|forced|FM|||Drugged food|slips something into their food", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FlirtPussy|baka|forced|FM|f||Hand between the legs (flirt)|shoves a hand between their legs", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PlayPrivates|baka|forced|FM|||Play with privates|plays with their privates without asking", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "FondlePrivates|baka|forced|FM|f||Fondle privates|gropes them between the legs", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "SlapFace|baka|forced|FM|||Slap face|slaps their face", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "SlapBreast|baka|forced|FM|f||Slap breasts|slaps their breasts", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "WombHit|baka|forced|FM|f||Belly punch|punches them in the belly", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "scene|baka|scene|FM|||Scene hand-off|-", 0.0)
+    Debug.Trace("[SNBaka][DT] approach methods registered with Dirty Talk (30) -- S485")
+EndFunction
+
+Event OnDTApproachMethodsAsk(String asEventName, String asStr, Float afNum, Form akSender)
+    _DTRegisterMethods()
+EndEvent
+
+; S486 (D-DT99): a Dirty Talk approach method is running on this actor with appr.quiet on: our own cues hold back
+Bool Function _DTQuiet(Actor ak)
+    Return ak && StorageUtil.GetFloatValue(ak, "DeD.DT.QuietUntil", 0.0) > Utility.GetCurrentGameTime()
+EndFunction
+
+Function _DTQuietMark(Actor akA, Actor akT, Bool abOn)
+    Float until = 0.0
+    If abOn
+        until = Utility.GetCurrentGameTime() + 0.05
+    EndIf
+    If akA
+        StorageUtil.SetFloatValue(akA, "DeD.DT.QuietUntil", until)
+    EndIf
+    If akT
+        StorageUtil.SetFloatValue(akT, "DeD.DT.QuietUntil", until)
+    EndIf
+EndFunction
+
+Event OnDTApproachMethod(String asEventName, String asStr, Float afNum, Form akSender)
+    String[] f = StringUtil.Split(asStr, "|")
+    If f.Length < 6 || f[1] != "baka"
+        Return
+    EndIf
+    Actor akA = akSender as Actor
+    Actor akT = Game.GetFormEx(f[4] as Int) as Actor
+    String sId = f[2]
+    String res = "failed"
+    If akA && akT && akA != akT
+        Debug.Trace("[SNBaka][DT] approach method " + sId + ": " + akA.GetDisplayName() + " -> " + akT.GetDisplayName() + " (tag " + f[3] + ", forced " + f[5] + ") -- S485")
+        Bool bQuiet = f.Length >= 7 && f[6] == "1"
+        If bQuiet && sId != "scene"
+            _DTQuietMark(akA, akT, True)
+            Debug.Trace("[SNBaka][DT] approach method " + sId + ": Baka's own cues held back (appr.quiet) -- S486")
+        EndIf
+        res = "done"
+        _bDTPlayerOK = f.Length >= 8 && f[7] == "1" && akT == PlayerRef   ; S494c (F1)
+        _sDTAct = ""
+        _bDTCall = True
+        _bDTRefused = False
+        _bDTSeize = f.Length >= 9 && f[8] == "1"   ; S494g (AG-1)
+        _bDTNoTears = f.Length >= 10 && f[9] == "1"   ; S494k
+        If _bDTNoTears
+            Debug.Trace("[SNBaka][DT] approach " + sId + ": the target has CNC / Submissive - no tears or sad face -- S494k")
+        EndIf
+        _sDTTicket = f[0]
+        _bDTAnswered = False
+        If _bDTSeize
+            Debug.Trace("[SNBaka][DT] approach seize " + sId + ": " + akA.GetDisplayName() + " -> " + akT.GetDisplayName() + " (a win goes on to the escalate window) -- S494g")
+        EndIf
+        If sId == "scene"
+            res = _DTScene(akA, akT, f[3], f[5] == "1")
+        ElseIf sId == "ForceIssue"   ; S494e (the user): the player's struggle after the last no; a win -> Baka's downed state
+            _sDTOutcome = ""
+            _bDTApproachRun = True
+            _bDTForceIssue = True
+            Debug.Trace("[SNBaka][DT] approach: the player forces the issue on " + akT.GetDisplayName() + " (struggle, the usual ending) -- S494e")
+            Struggle_Execute(akA, akT)
+            _bDTForceIssue = False
+            _bDTApproachRun = False
+            res = _sDTOutcome
+            If res == ""
+                res = "failed"
+            EndIf
+        ElseIf sId == "Struggle" || sId == "ChokeHug" || sId == "DrugFood"
+            _sDTOutcome = ""
+            _bDTApproachRun = True
+            If sId == "Struggle"
+                Struggle_Execute(akA, akT)
+            ElseIf sId == "ChokeHug"
+                ChokeHug_Execute(akA, akT)
+            Else
+                DrugFood_Execute(akA, akT)
+            EndIf
+            _bDTApproachRun = False
+            res = _sDTOutcome
+            If res == ""
+                res = "failed"
+            EndIf
+        ElseIf sId == "FrontHug"
+            FrontHug_Execute(akA, akT)
+        ElseIf sId == "BackHug"
+            BackHug_Execute(akA, akT)
+        ElseIf sId == "KissLove"
+            KissLove_Execute(akA, akT)
+        ElseIf sId == "OralOnTarget"
+            OralOnTarget_Execute(akA, akT)
+        ElseIf sId == "ForcedKiss"
+            ForcedKiss_Execute(akA, akT)
+        ElseIf sId == "Flirt"
+            Flirt_Execute(akA, akT)
+        ElseIf sId == "ShowOffBody"
+            ShowingOffBody_Execute(akA, akT)
+        ElseIf sId == "FlirtFace" || sId == "FlirtBreast" || sId == "FlirtPussy"
+            StorageUtil.SetFloatValue(akA, "SNBaka.LastFlirt", Utility.GetCurrentGameTime())   ; D-DT46: the approach counts as the flirt
+            If sId == "FlirtFace"
+                FlirtFace_Execute(akA, akT)
+            ElseIf sId == "FlirtBreast"
+                FlirtBreast_Execute(akA, akT)
+            Else
+                FlirtPussy_Execute(akA, akT)
+            EndIf
+        ElseIf sId == "TouchBreasts"
+            TouchBreasts_Execute(akA, akT)
+        ElseIf sId == "SuckBreasts"
+            SuckBreasts_Execute(akA, akT)
+        ElseIf sId == "ExaminePrivates"
+            ExaminePrivates_Execute(akA, akT)
+        ElseIf sId == "PlayPrivates"
+            PlayPrivates_Execute(akA, akT)
+        ElseIf sId == "FondlePrivates"
+            FondlePussy_Execute(akA, akT)
+        ElseIf sId == "BackHugMolest"
+            BackHugMolest_Execute(akA, akT)
+        ElseIf sId == "SpankButt"
+            Spanking_Execute(akA, akT)
+        ElseIf sId == "SlapFace"
+            SlapFace_Execute(akA, akT)
+        ElseIf sId == "SlapBreast"
+            BreastSlap_Execute(akA, akT)
+        ElseIf sId == "WombHit"
+            WombHit_Execute(akA, akT)
+        Else
+            res = "failed"
+        EndIf
+        If _bDTRefused && res == "done"
+            res = "failed"
+            Debug.Trace("[SNBaka][DT] approach method " + sId + ": Baka refused it (eligibility), reported as failed -- S494c")
+        EndIf
+        _bDTCall = False
+        _bDTRefused = False
+        _bDTPlayerOK = False
+        _sDTAct = ""
+        _bDTSeize = False
+        _bDTNoTears = False   ; S494k
+    EndIf
+    _DTQuietMark(akA, akT, False)
+    If _bDTAnswered   ; S494g: the seize was answered before Baka's window
+        _bDTAnswered = False
+        Debug.Trace("[SNBaka][DT] approach method " + sId + " -> " + res + " (answered early) -- S494g")
+        Return
+    EndIf
+    Debug.Trace("[SNBaka][DT] approach method " + sId + " -> " + res + " -- S485")
+    If akA
+        akA.SendModEvent("DeD_DT_ApproachMethodDone", f[0] + "|" + res, 0.0)
+    Else
+        SendModEvent("DeD_DT_ApproachMethodDone", f[0] + "|" + res, 0.0)
+    EndIf
+EndEvent
+
+; The struggle / choke outcome in an approach: no defeat window, no recovery hold; Dirty Talk starts the scene on a win.
+; S494g (AG-1): a seize's outcome goes to Dirty Talk at once (Baka's ground window can run for a while after it)
+Function _DTAnswerNow(Actor akA, String asRes)
+    _bDTAnswered = True
+    If akA
+        akA.SendModEvent("DeD_DT_ApproachMethodDone", _sDTTicket + "|" + asRes, 0.0)
+    Else
+        SendModEvent("DeD_DT_ApproachMethodDone", _sDTTicket + "|" + asRes, 0.0)
+    EndIf
+EndFunction
+
+Function _DTStruggleOutcome(Actor akA, Actor akT)
+    If _bQTEDefeated || !_bAELVictimEscaped
+        _sDTOutcome = "won"
+    Else
+        _sDTOutcome = "escaped"
+        _CueResistOutcome("baka_forced", akA, akT)
+    EndIf
+    If _bDTSeize && _sDTOutcome == "won"   ; S494g (D-DT132): the seize won: Baka's escalate window, as after a lost struggle QTE
+        _bQTEDefeated = False
+        _DTAnswerNow(akA, "won")
+        Debug.Trace("[SNBaka][DT] approach seize won: " + akT.GetDisplayName() + " goes to the escalate window -- S494g")
+        _UnlockAttackerOnly(akA)
+        _DefeatGroundWindow(akA, akT)
+        Return
+    EndIf
+    _bQTEDefeated = False
+    If bExpressionsEnabled
+        _ClearExpression(akT)
+    EndIf
+    UnlockBoth(akA, akT)
+    Debug.Trace("[SNBaka][DT] approach struggle outcome: " + _sDTOutcome + " (" + akA.GetDisplayName() + " -> " + akT.GetDisplayName() + "), no defeat window -- S485")
+EndFunction
+
+; D-DT30: the scene after an accepted approach (or a won struggle) through Baka's own hand-off.
+String Function _DTScene(Actor akA, Actor akT, String asTag, Bool abForced)
+    Actor[] acts = new Actor[2]
+    acts[0] = akA
+    acts[1] = akT
+    String pos = ""
+    If asTag == "oral" || asTag == "anal" || asTag == "vaginal" || asTag == "cowgirl"
+        pos = asTag   ; S494c (F6): cowgirl asked for as itself; no match -> the hand-off starts it itself
+    EndIf
+    Actor vic = None
+    String intensity = ""
+    If abForced
+        vic = akT
+        intensity = "aggressive"
+    EndIf
+    Int tid = _StartSexScene(acts, vic, akA, pos, intensity)
+    Debug.Trace("[SNBaka][DT] approach scene " + akA.GetDisplayName() + " + " + akT.GetDisplayName() + " pos='" + pos + "' int='" + intensity + "' tid=" + tid + " -- S485")
+    If tid >= 0
+        Return "scene_started"
+    EndIf
+    Return "failed"
 EndFunction

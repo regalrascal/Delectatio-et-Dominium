@@ -36,6 +36,7 @@
 
 #include "DeDDowned_API.h"
 #include "DeDUI_API.h"
+#include "DeDChoice_API.h"   // S491: the shared DeD choice popup
 #include "PublicAPI.h"   // SkyrimNet public API (MIT, external/skyrimnet), S347: decisions + prompts
 
 namespace
@@ -3319,13 +3320,26 @@ namespace
 	std::atomic<int>  g_afterAnswer{ -1 };
 	float             g_afterAskedAt = 0.0f;
 
+	bool              g_afterViaChoice = false;   // S491: asked on DeDService's choice page (the answer is polled there)
+	constexpr const char* kComeToTag = "downed.cometo";
+
 	struct ComeToAnswer : RE::IMessageBoxCallback
 	{
 		void Run(std::uint8_t a_button) override { g_afterAnswer = a_button; }
 	};
 
+	// S491 (the user: popups too narrow, options cut off): the Framework's choice page first (styled as the DeD menu;
+	// Escape = "Somewhere safer", as no answer always was); the game's own message box when DeDService is older.
 	bool AskWhereToComeTo()
 	{
+		g_afterAnswer = -1;
+		g_afterViaChoice = DeDChoice::Ask(kComeToTag, "", "Everything goes dark. Where do you come to?",   // draft (register 120)
+			"Where I fell|Somewhere safer", 1);
+		if (g_afterViaChoice) {
+			SKSE::log::info("{} AFTER: the where-you-come-to ask sent to the DeD choice page (S491).", kTag);
+			return true;
+		}
+		SKSE::log::info("{} AFTER: no DeD choice page (DeDService older) - the game's message box asks (S491).", kTag);
 		auto* fm = RE::MessageDataFactoryManager::GetSingleton();
 		auto* is = RE::InterfaceStrings::GetSingleton();
 		const auto* cr = fm && is ? fm->GetCreator<RE::MessageBoxData>(is->messageBoxData) : nullptr;
@@ -3523,6 +3537,10 @@ namespace
 			return;
 		}
 		if (g_after.stage == 6) {   // S391: the answer (the game is paused while the box is open)
+			if (g_afterViaChoice && g_afterAnswer.load() < 0) {   // S491: the choice page's answer (-9 = not yet)
+				const int got = DeDChoice::Answer(kComeToTag);
+				if (got != -9) g_afterAnswer = got < 0 ? 1 : got;
+			}
 			const int ans = g_afterAnswer.load();
 			if (ans < 0 && Now() - g_afterAskedAt < 120.0f) return;
 			g_afterStay = ans == 0;

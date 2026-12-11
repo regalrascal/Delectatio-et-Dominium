@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.6.7)</moduleName>
+	<moduleName>Delectatio et Dominium (0.7.0)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -37,6 +37,8 @@
 		<!-- Magelight Phase 2 (S317): the combined DeD panel page is framework surface (DeDService hosts it; each
 		     module fills its own section through its descriptor + handler). -->
 		<folder source="Magelight/DeD/views/panel" destination="Magelight/DeD/views/panel"/>
+		<!-- S491: the Framework's shared choice popup (every DeD popup choice; DeDService Choice.cpp). -->
+		<folder source="Magelight/DeD/views/framework" destination="Magelight/DeD/views/framework"/>
 		<!-- S328: the framework settings target (the rail-foot Settings: global DeD rows); no rail entry. -->
 		<file source="Magelight/DeD/modules/framework.json" destination="Magelight/DeD/modules/framework.json"/>
 		<!-- Magelight workstream Phase 1 (S284; docs/workstreams/magelight-ui.md): PrismaUI is gone.
@@ -226,6 +228,40 @@ Unchecking this removes the module: its plugin, the tattoo actions, the tattoo m
 							</files>
 							<typeDescriptor>
 								<type name="Recommended"/>
+							</typeDescriptor>
+						</plugin>
+						<!-- S364 (Dirty Talk DT-1); released in 0.7.0 (rel070_bump.py): Recommended like the other modules. Text: draft (register 175). -->
+						<plugin name="DeD Dirty Talk">
+							<description>Dirty Talk gives SkyrimNet characters a voice for intimate moments. A cue card tells each character who is who to them, their kinks, their arousal and how they react. In a scene they talk in turns, with narration and a closing line. Outside scenes, characters can approach each other, or you, and you can approach them. See and edit relationship tags and kinks, and change the settings, in the Dirty Talk section of the DeD menu.</description>
+							<files>
+								<file source="SKSE/Plugins/DeDDirtyTalk.dll" destination="SKSE/Plugins/DeDDirtyTalk.dll"/>
+								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.ded-dirty-talk" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.ded-dirty-talk"/>
+								<file source="Magelight/DeD/modules/dirtytalk.json" destination="Magelight/DeD/modules/dirtytalk.json"/>
+								<folder source="Magelight/DeD/views/dirtytalk" destination="Magelight/DeD/views/dirtytalk"/>
+							</files>
+							<typeDescriptor>
+								<type name="Recommended"/>
+							</typeDescriptor>
+						</plugin>
+					</plugins>
+				</group>
+				<!-- S498 (user ruling 2026-12-10): UniteK's VRSceneBridge 0.2.3, unchanged, for VR users without a spin fix.
+				     Files: fomod/vr/VRSceneBridge-0.2.3 (source fomod/vr/VRSceneBridge-0.2.3-source, GPL-3.0). Text: draft (register). -->
+				<group name="VR" type="SelectAny">
+					<plugins order="Explicit">
+						<plugin name="VR camera fix (VRSceneBridge, by UniteK)">
+							<description>Skyrim VR only - leave this off in flat Skyrim, and leave it off if you already use a camera spin fix.
+
+Paired animations pin your body in place, and in VR that can make the camera spin. VRSceneBridge, made by UniteK, locks your view to your body during those scenes instead. F8 switches it off if something goes wrong; F7 toggles the head tilt.
+
+Needs Skyrim VR 1.4.15, SKSEVR and VRIK. It stays out of SexLab and OStim scenes. GPL-3.0; the source ships in this archive under fomod/vr.</description>
+							<files>
+								<file source="fomod/vr/VRSceneBridge-0.2.3/SKSE/Plugins/VRSceneBridge.dll" destination="SKSE/Plugins/VRSceneBridge.dll"/>
+								<file source="fomod/vr/VRSceneBridge-0.2.3/SKSE/Plugins/VRSceneBridge.ini" destination="SKSE/Plugins/VRSceneBridge.ini"/>
+								<folder source="fomod/vr/VRSceneBridge-0.2.3/docs" destination="VRSceneBridge"/>
+							</files>
+							<typeDescriptor>
+								<type name="Optional"/>
 							</typeDescriptor>
 						</plugin>
 					</plugins>

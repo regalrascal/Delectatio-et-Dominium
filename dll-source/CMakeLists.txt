@@ -48,6 +48,7 @@ add_commonlibsse_plugin(${PROJECT_NAME}
     src/Plugin.cpp
     src/DeDPanelClient.cpp
     src/BakaPanel.cpp
+    src/BakaWheel.cpp
     src/SlaveTatsPanel.cpp
     src/SlaveTatsNative.cpp
     src/TattooVision.cpp

@@ -1,0 +1,28 @@
+{# DeD Dirty Talk (spec 8.6, leg DT-6a, S484): the approacher was turned down (or got no clear answer); what now?
+   Context from DeDDirtyTalk.dll: approacherId (FormID), approacherName, targetName, opener (what they said), reply (what
+   came back, "" = nothing), unclear (true = no clear answer), attempt (tries so far), attemptsLeft.
+   forced (S485, DT-6b: [{key, text}], Baka's forced methods when installed and allowed; empty = none).
+   Read by question id: next -> accept / retry / a forced[].key. LLM-facing;
+   DRAFT at the user's pen. #}
+{% set approacher = formid_to_uuid(approacherId) %}
+
+[ state approacher ]
+    ### {{ approacherName }}
+    {{ render_character_profile("short_inline", approacher) }}
+[ end state ]
+
+[ state refusal ]
+    {{ approacherName }} made a pass at {{ targetName }}{% if opener != "" %}, saying: "{{ opener }}"{% endif %}.
+    {% if unclear %}{{ targetName }} gave no clear answer{% if reply != "" %}: "{{ reply }}"{% endif %}.{% else %}{{ targetName }} turned it down{% if reply != "" %}: "{{ reply }}"{% endif %}.{% endif %}
+    That was try {{ attempt }}; {{ approacherName }} could try {{ attemptsLeft }} more time{% if attemptsLeft != 1 %}s{% endif %}.
+[ end state ]
+
+[ question next choice ]
+    What does {{ approacherName }} do now, true to their character in `approacher`?{% if forced|length > 0 %} Only someone cruel, entitled or past caring takes what was refused; most people take the answer.{% endif %}
+    [ criteria ]
+    accept: takes the answer and lets it go
+    retry: tries once more, another way
+    {% for m in forced %}{{ m.key }}: no longer asks - {{ m.text }}
+    {% endfor %}
+    [ end criteria ]
+[ end question ]

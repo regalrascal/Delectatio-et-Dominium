@@ -23,9 +23,10 @@ namespace
     constexpr Act kSexual[] = { {9,"Spank",false},{10,"Touch Chest",false},{11,"Examine",false},{19,"Suck Breasts",false},{20,"Suck Privates",false},
         {21,"Play Privates",false},{15,"Fondle",false},{22,"Investigate",false},{23,"Inspect",false} };
     // Old page DOWNED_ACTIONS (ids 0-11 = _DispatchDownedAction's own range; the other tabs ride +100).
-    constexpr Act kDown[] = { {4,"Help Up",false},{12,"Talk",false},{3,"Stand Back",false},{1,"Investigate",false},{2,"Inspect",false},{0,"Choke Down",false},
+    constexpr Act kDown[] = { {4,"Help Up",false},{12,"Talk",false},{3,"Stand Back",false},{1,"Investigate",false},{2,"Inspect",false},{0,"Choke Down",false},{15,"Take Them",false},
         {6,"Tie Up",false},{7,"Untie",false},{10,"Strip",false},{11,"Allow to dress",false},{8,"Force Tattoo",false},{13,"Force Makeup",false},{9,"Remove Tattoos",false},
         {14,"Enslave [DOM]",false},{5,"Execute",false} };   // S436: 14 = Enslave [DOM] (Diary of Mine + DeD Defeat only)
+    // S472: 15 = Take Them (a tied victim: straight to the scene, no choke). Shown only while the victim is tied.
     // Old page MIDCOMBAT_ACTIONS.
     constexpr Act kGrapple[] = { {0,"Subdue",true},{1,"Choke Behind",true} };
 
@@ -98,12 +99,17 @@ namespace
             if (&list[0] == &kDown[0] && a.id == 12 && !ddActive) continue;
             // S436: "Enslave [DOM]" needs Diary of Mine and DeD Defeat (DeDDowned.dll makes the hand-off) - rule 16
             if (&list[0] == &kDown[0] && a.id == 14 && !(ddActive && DomLoaded())) continue;
+            // S472: Take Them only for a tied victim (label draft, register 152)
+            const bool tied = DeDPanelClient::s_downedTied.load();
+            if (&list[0] == &kDown[0] && a.id == 15 && !tied) continue;
             const int id = a.id + offset;
             if (out.back() != '[') out += ',';
             out += std::format("{{\"id\":\"{}\",\"label\":{}", id, Q(a.label));
             if (a.qte) out += ",\"badge\":\"QTE\"";
             if (dimAll) out += ",\"state\":\"dim\",\"reason\":\"no target\"";
             else if (&list[0] == &kDown[0] && a.id == 5) out += ",\"state\":\"danger\",\"badge\":\"confirm\"";
+            // S472: a tied victim needs no choke - Choke Down greys, Take Them does it (reason draft, register 152)
+            else if (&list[0] == &kDown[0] && a.id == 0 && tied) out += ",\"state\":\"dim\",\"reason\":\"They are tied - use Take Them\"";
             // S344 (D-A46), S345 (D-A60): in a fight, Help Up needs a health potion
             else if (&list[0] == &kDown[0] && a.id == 4 && ddActive && dd->HelpUpHealing) {
                 auto* pc = RE::PlayerCharacter::GetSingleton();
@@ -130,6 +136,24 @@ namespace
     }
 }
 
+// S487: the interaction wheel's groups - the panel's own Interact tabs and actions (same ids, same labels), so the
+// wheel offers exactly what the menu offers and its picks run the same _DispatchInteractActionWithActors choices.
+std::string DeDPanelClient::WheelGroupsJson()
+{
+    auto group = [](const char* id, const char* label, const auto& list) {
+        std::string g = std::format("{{\"id\":\"{}\",\"label\":{},\"items\":[", id, Q(label));
+        bool first = true;
+        for (const auto& a : list) {
+            if (!first) g += ',';
+            first = false;
+            g += std::format("{{\"id\":\"{}\",\"label\":{}{}}}", a.id, Q(a.label), a.qte ? ",\"badge\":\"QTE\"" : "");
+        }
+        return g + "]}";
+    };
+    return "[" + group("affection", "Affection", kAffection) + "," + group("forced", "Forced", kForced) + ","
+        + group("sexual", "Sexual", kSexual) + "]";
+}
+
 bool DeDPanelClient::PanelReady() noexcept
 {
     if (!EnsureUI()) return false;
@@ -150,8 +174,9 @@ std::string DeDPanelClient::SectionJson()
     const bool st = s_ui && s_ui->IsModuleInstalled("slavetats");
     std::string tabs, items = "[", header, footer, steps;
     const auto modeFooter = std::format(
-        "[{{\"id\":\"900\",\"kind\":\"toggle\",\"label\":\"Mephala Mode\",\"on\":{},\"stay\":true}},"
-        "{{\"id\":\"901\",\"kind\":\"toggle\",\"label\":\"Molag Bal Mode\",\"on\":{},\"stay\":true}}]",
+        // S472: tips = the hover text (drafts, register 152)
+        "[{{\"id\":\"900\",\"kind\":\"toggle\",\"label\":\"Mephala Mode\",\"on\":{},\"stay\":true,\"tip\":\"Temporary mode: every so often a nearby NPC is moved to use a Baka action on someone, and the AI gives them a reason in Mephala's spirit - whispers, seduction, schemes. Time between acts and the narration after are in settings. Turns itself off after an hour. Best in a crowd.\"}},"
+        "{{\"id\":\"901\",\"kind\":\"toggle\",\"label\":\"Molag Bal Mode\",\"on\":{},\"stay\":true,\"tip\":\"Temporary mode: nearby NPCs use Baka actions on others without waiting for the AI to choose, several at once, and the story catches up in Molag Bal's spirit - domination and force. Time between acts and the narration after are in settings. Turns itself off after an hour. Best in a crowd.\"}}]",
         s_mephala ? "true" : "false", s_molagBal ? "true" : "false");
     const char* base = "{\"id\":\"affection\",\"label\":\"Affection\"},{\"id\":\"forced\",\"label\":\"Forced\"},{\"id\":\"sexual\",\"label\":\"Sexual\"}";
 

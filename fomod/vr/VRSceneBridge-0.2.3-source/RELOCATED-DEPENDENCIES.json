@@ -1,0 +1,15 @@
+{
+  "date": "2026-10-26",
+  "purpose": "Relocate required build inputs/reference snapshots; no game logic or install ZIP changes.",
+  "locations": {
+    "/home/denna7/pplus-219-dwemer-vr-animobject-01-20261016": "/home/denna7/vr-scene-bridge/reference/animobject_044",
+    "pplus-219-dwemer-vr-animobject-01-20261016": "reference/animobject_044",
+    "/home/denna7/pplus-219-dwemer-vr-auto-pose-tilt-01-20261017": "/home/denna7/vr-scene-bridge/reference/pose_045",
+    "pplus-219-dwemer-vr-auto-pose-tilt-01-20261017": "reference/pose_045",
+    "/home/denna7/pplus-219-dwemer-vr-auto-pose-tilt-02-20261017": "/home/denna7/vr-scene-bridge/reference/pose_046",
+    "pplus-219-dwemer-vr-auto-pose-tilt-02-20261017": "reference/pose_046",
+    "/home/denna7/pplus-219-dwemer-vr-camera-recovery-0423-20261019": "/home/denna7/vr-scene-bridge/reference/pose_0423",
+    "pplus-219-dwemer-vr-camera-recovery-0423-20261019": "reference/pose_0423"
+  },
+  "historical_archives": "Old frozen source ZIPs and original logs may contain historical origin addresses; active build/package paths use relocated local copies."
+}

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DeD Choice</title>
+<!-- S491: the Framework's shared choice popup (DeDService Choice.cpp). Every DeD popup choice that used the game's
+     message box opens here instead: a title (optional), the body text, 2..N buttons (each with an optional subtext line).
+     Styled as the DeD panel (its fonts and colours). Opened by C++: window.dedChoiceOpen({...}); answers through the
+     listener window.ded_choice('<index>|<tag>'). Escape picks the ask's cancel button. ASCII only. -->
+<style>
+  @font-face { font-family: 'DeD Display'; font-weight: 400; font-style: normal;
+    src: url(../../panel/assets/pirata-one-latin-400-normal-C8jLWNfm.woff2) format('woff2'),
+         url(../../panel/assets/pirata-one-latin-400-normal-CiJE7gJH.woff) format('woff'); }
+  @font-face { font-family: 'DeD Body'; font-weight: 400; font-style: normal;
+    src: url(../../panel/assets/eb-garamond-latin-400-normal-BCNrxLz_.woff2) format('woff2'),
+         url(../../panel/assets/eb-garamond-latin-400-normal-maQnHeKB.woff) format('woff'); }
+  @font-face { font-family: 'DeD Body'; font-weight: 400; font-style: italic;
+    src: url(../../panel/assets/eb-garamond-latin-400-italic-DSEbMgZu.woff2) format('woff2'),
+         url(../../panel/assets/eb-garamond-latin-400-italic-CDFyLPXJ.woff) format('woff'); }
+  @font-face { font-family: 'DeD Body'; font-weight: 600; font-style: normal;
+    src: url(../../panel/assets/eb-garamond-latin-600-normal-DHwxsLHv.woff2) format('woff2'),
+         url(../../panel/assets/eb-garamond-latin-600-normal-xCe6GkOx.woff) format('woff'); }
+
+  :root {
+    --ground-1: rgba(43, 12, 20, .97);
+    --ground-2: rgba(24, 7, 12, .97);
+    --line: #3c2a30;
+    --line-soft: rgba(60, 42, 48, .6);
+    --iron: #5c5f66;
+    --text: #e9dfd6;
+    --text-hi: #f2e9e1;
+    --text-item: #ddd2c9;
+    --text-mid: #9a8f8a;
+    --accent: #a3263d;
+    --accent-hi: #c23652;
+    --accent-soft: #e07a8b;
+    --wash: rgba(163, 38, 61, .28);
+    --wash-0: rgba(163, 38, 61, 0);
+    --ease: .14s cubic-bezier(.4, 0, .2, 1);
+  }
+  html { font-size: clamp(16px, 1.2vw, 30px); }   /* S492 (the user: "a bit small"): scales with the screen, 30 px at 4K */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  body { font-family: 'DeD Body', Georgia, serif; color: var(--text); -webkit-font-smoothing: antialiased;
+         user-select: none; -webkit-user-select: none; }
+
+  #backdrop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+              padding: 4vh 4vw; background: rgba(0, 0, 0, .55); opacity: 0; pointer-events: none;
+              transition: opacity var(--ease); }
+  #backdrop.visible { opacity: 1; pointer-events: all; }
+
+  #card { position: relative; display: flex; flex-direction: column;
+          width: 34rem; max-width: 100%; max-height: 100%; min-height: 0;
+          background: linear-gradient(160deg, var(--ground-1) 0%, var(--ground-2) 100%);
+          border: 1px solid var(--line);
+          box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 1rem 3rem rgba(0, 0, 0, .85), inset 0 0 4rem rgba(0, 0, 0, .35);
+          transform: translateY(-.5rem); opacity: 0; transition: transform var(--ease), opacity var(--ease); }
+  #backdrop.visible #card { transform: none; opacity: 1; }
+  #card::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+                  background: linear-gradient(90deg, var(--wash-0), var(--accent), var(--wash-0)); }
+
+  #title { flex: 0 0 auto; font: 1.9rem/1.1 'DeD Display', serif; color: var(--text-hi); letter-spacing: .03rem;
+           text-align: center; padding: 1.2rem 1.5rem .2rem; overflow-wrap: anywhere; }
+  #title:empty { display: none; }
+
+  #body { flex: 0 1 auto; min-height: 0; overflow-y: auto; font-size: 1.15rem; line-height: 1.45; color: var(--text);
+          text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1.1rem 1.6rem 1rem; }
+  #title:not(:empty) + #body { padding-top: .5rem; }
+
+  #rule { flex: 0 0 auto; height: 1px; margin: 0 1.2rem; background: var(--line); }
+
+  #buttons { flex: 0 1 auto; min-height: 3rem; overflow-y: auto; padding: .7rem 1rem 1rem;
+             display: flex; flex-direction: column; gap: .4rem; }
+  .btn { display: block; width: 100%; text-align: left; cursor: pointer; padding: .55rem .9rem;
+         border: 1px solid var(--line); background: rgba(14, 4, 8, .35); color: var(--text-item);
+         transition: border-color var(--ease), background var(--ease), color var(--ease); }
+  .btn .lbl { display: block; font-size: 1.1rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .btn .sub { display: block; margin-top: .15rem; font-size: .85rem; font-style: italic; line-height: 1.3;
+              color: var(--text-mid); overflow-wrap: anywhere; }
+  .btn .key { float: right; margin-left: .8rem; font-size: .8rem; line-height: 1.6rem; color: var(--text-mid); opacity: .7; }
+  .btn.focus { border-color: var(--accent); color: var(--text-hi);
+               background: linear-gradient(90deg, var(--wash), var(--wash-0)); }
+  .btn.focus .sub { color: var(--accent-soft); }
+
+  #buttons::-webkit-scrollbar, #body::-webkit-scrollbar { width: 6px; }
+  #buttons::-webkit-scrollbar-thumb, #body::-webkit-scrollbar-thumb { background: var(--line); }
+</style>
+</head>
+<body>
+<div id="backdrop">
+  <div id="card" role="dialog" aria-modal="true">
+    <div id="title"></div>
+    <div id="body"></div>
+    <div id="rule"></div>
+    <div id="buttons" role="listbox"></div>
+  </div>
+</div>
+<script>
+(function () {
+  var cur = null;      // { tag, buttons, cancel }
+  var focusIx = 0;
+  var closed = true;
+
+  function el(id) { return document.getElementById(id); }
+
+  function setFocus(i, scroll) {
+    var list = el('buttons').children;
+    if (!list.length) return;
+    if (i < 0) i = list.length - 1;
+    if (i >= list.length) i = 0;
+    focusIx = i;
+    for (var k = 0; k < list.length; k++) list[k].classList.toggle('focus', k === i);
+    if (scroll) list[i].scrollIntoView({ block: 'nearest' });
+  }
+
+  function answer(i) {
+    if (closed || !cur) return;
+    closed = true;
+    var payload = String(i) + '|' + cur.tag;
+    el('backdrop').classList.remove('visible');
+    if (typeof window.ded_choice === 'function') window.ded_choice(payload);
+    else console.log('[DeD] choice =', payload, '(ded_choice unavailable in browser preview)');
+  }
+
+  // C++ entry: window.dedChoiceOpen({ tag, title, body, buttons: [{ label, sub }], cancel })
+  // (a JSON string is accepted too). cancel = the button Escape picks.
+  window.dedChoiceOpen = function (spec) {
+    if (typeof spec === 'string') { try { spec = JSON.parse(spec); } catch (e) { spec = null; } }
+    if (!spec || !spec.buttons || !spec.buttons.length) return;
+    cur = { tag: String(spec.tag || ''), buttons: spec.buttons,
+            cancel: (typeof spec.cancel === 'number' && spec.cancel >= 0 && spec.cancel < spec.buttons.length)
+                    ? spec.cancel : spec.buttons.length - 1 };
+    el('title').textContent = spec.title || '';
+    el('body').textContent = spec.body || '';
+    el('body').style.display = spec.body ? '' : 'none';
+    var box = el('buttons');
+    box.innerHTML = '';
+    spec.buttons.forEach(function (b, i) {
+      var d = document.createElement('div');
+      d.className = 'btn';
+      d.setAttribute('role', 'option');
+      if (i < 9) {
+        var k = document.createElement('span');
+        k.className = 'key';
+        k.textContent = String(i + 1);
+        d.appendChild(k);
+      }
+      var l = document.createElement('span');
+      l.className = 'lbl';
+      l.textContent = (b && b.label) || String(b || '');
+      d.appendChild(l);
+      if (b && b.sub) {
+        var s = document.createElement('span');
+        s.className = 'sub';
+        s.textContent = b.sub;
+        d.appendChild(s);
+      }
+      d.addEventListener('mouseenter', function () { setFocus(i, false); });
+      d.addEventListener('click', function () { answer(i); });
+      box.appendChild(d);
+    });
+    box.scrollTop = 0;
+    el('body').scrollTop = 0;
+    closed = false;
+    setFocus(0, true);
+    el('backdrop').classList.add('visible');
+    try { window.focus(); } catch (e) {}
+  };
+
+  document.addEventListener('keydown', function (e) {
+    if (closed) return;
+    var k = e.key;
+    if (k === 'Escape') { e.preventDefault(); answer(cur.cancel); }
+    else if (k === 'Enter' || k === ' ') { e.preventDefault(); answer(focusIx); }
+    else if (k === 'ArrowDown' || k === 's' || k === 'S') { e.preventDefault(); setFocus(focusIx + 1, true); }
+    else if (k === 'ArrowUp' || k === 'w' || k === 'W') { e.preventDefault(); setFocus(focusIx - 1, true); }
+    else if (k === 'Home') { e.preventDefault(); setFocus(0, true); }
+    else if (k === 'End') { e.preventDefault(); setFocus(el('buttons').children.length - 1, true); }
+    else if (k.length === 1 && k >= '1' && k <= '9') {
+      var n = k.charCodeAt(0) - 49;
+      if (n < el('buttons').children.length) { e.preventDefault(); answer(n); }
+    }
+  });
+
+  // Browser preview only (inert in game: Magelight installs window.__MAGELIGHT__ before any page script).
+  if (typeof window.__MAGELIGHT__ === 'object' || typeof window.ded_choice === 'function') return;
+  window.dedChoiceOpen({ tag: 'preview', title: '', body: 'Lydia wants to kiss you.',
+    buttons: [{ label: 'Allow' }, { label: 'Refuse' }, { label: 'Refuse silently' }], cancel: 2 });
+})();
+</script>
+</body>
+</html>

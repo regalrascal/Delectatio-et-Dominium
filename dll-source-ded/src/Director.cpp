@@ -47,6 +47,7 @@ namespace DeD::Director
 			bool                     noDownFirst = false;   // a downed action that is never preceded by a down (Help Up)
 			bool                     directorOnly = false;  // not a SkyrimNet action: no registry check, the executor only
 			bool                     downer = false;        // the Director's down (subject = who goes down)
+			std::string              event;                 // S486: a module with no quest: this ModEvent instead (lane B)
 		};
 
 		struct Cfg
@@ -197,6 +198,8 @@ namespace DeD::Director
 						e.noDownFirst  = a.value("noDownFirst", false);
 						e.directorOnly = a.value("directorOnly", false);
 						e.downer       = a.value("downer", false);
+						e.event        = a.value("event", std::string{});   // S486
+						if (!e.event.empty()) e.directorOnly = true;
 						if (e.directorOnly || e.downer) e.lane = "B";
 						out.push_back(std::move(e));
 					}
@@ -331,6 +334,15 @@ namespace DeD::Director
 		// ---- Lane B: the action's executor, with the real actors (exact targeting, no name resolution) ----
 		bool LaneB(const Entry& e, RE::Actor* a_subject, RE::Actor* a_target, const std::string& a_why)
 		{
+			if (!e.event.empty()) {   // S486: the module listens for a ModEvent (Dirty Talk has no quest)
+				auto* src = SKSE::GetModCallbackEventSource();
+				if (!src) return false;
+				const auto tid = a_target ? std::to_string(static_cast<std::int32_t>(a_target->GetFormID())) : std::string("0");
+				SKSE::ModCallbackEvent ev{ RE::BSFixedString(e.event.c_str()), RE::BSFixedString(tid.c_str()), 0.0f, a_subject };
+				src->SendEvent(&ev);
+				SKSE::log::info("[DeDService][DIRECTOR] fire {} subject={} target={} lane=B event {} ({}) -- S486", e.id, Who(a_subject), Who(a_target), e.event, a_why);
+				return true;
+			}
 			auto* dh = RE::TESDataHandler::GetSingleton();
 			auto* q  = dh && e.quest && !e.plugin.empty() ? dh->LookupForm<RE::TESQuest>(e.quest, e.plugin) : nullptr;
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();

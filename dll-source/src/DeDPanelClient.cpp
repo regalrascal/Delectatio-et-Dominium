@@ -311,6 +311,11 @@ void DeDPanelClient::OnUIPick(const char*, const char* view, const char*, const 
         t_inUICallback = false;
         return;
     }
+    if (view && std::string_view(view) == "wheel") {   // S487: the interaction wheel (BakaWheel.cpp)
+        OnWheelPick(payload ? payload : "");
+        t_inUICallback = false;
+        return;
+    }
     OnJSChoice(payload ? payload : "");
     t_inUICallback = false;
 }
@@ -321,6 +326,11 @@ void DeDPanelClient::OnUIClosed(const char*, const char* view, DeDUI::CloseReaso
     if (view && std::string_view(view) == kRingView) {
         s_ringOpen = false;
         SKSE::log::info("[SNBaka][RING] ring closed without a pick - no spank (S418).");
+        return;
+    }
+    if (view && std::string_view(view) == "wheel") {   // S487
+        s_wheelOpen = false;
+        SKSE::log::info("[SNBaka][WHEEL] wheel closed without a pick - nothing done (S487).");
         return;
     }
     t_inUICallback = true;
@@ -689,6 +699,20 @@ static std::string JsonEscape(const std::string& s) {
         else if (static_cast<unsigned char>(c) >= 0x20) o += c;
     }
     return o;
+}
+
+bool DeDPanelClient::OpenPanelInScene(RE::Actor* target) noexcept {
+    if (!PanelReady()) {
+        SKSE::log::info("[SNBaka][PANEL] S474 menu in a scene: no panel.");
+        return false;
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const std::uint32_t casterId = player ? player->GetFormID() : 0;
+    const std::uint32_t targetId = target ? target->GetFormID() : 0;
+    const auto flags = DeDUI::kPanelSkipClaims | DeDUI::kPanelTargetGiven;
+    const bool ok = s_ui2->OpenPanelEx(casterId, targetId, flags);
+    SKSE::log::info("[SNBaka][PANEL] S474 menu in a scene: open on 0x{:08X} -> {}.", targetId, ok);
+    return ok;
 }
 
 bool DeDPanelClient::ShowSpankRing(const std::string& json) noexcept {

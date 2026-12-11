@@ -234,9 +234,25 @@ Bool Function DirectorTest(String asAction, Actor akSubject, Actor akTarget, Int
 Bool Function DirectorDirected(Actor akSubject) Global Native
 Bool Function DirectorHolds(Actor akA, Actor akB) Global Native
 
-; S467: the game's own message box with up to a few buttons (asButtons split on "|"). Returns False when nothing was
-; queued. The answer arrives as the mod event "DeD_Ask": strArg = asTag, numArg = the button index (0 = the first; -1 =
-; the box could not be made). Any module may ask; pick a tag of your own.
+; S467: a popup choice with a few buttons (asButtons split on "|"; "Label~subtext" adds a smaller line under a button).
+; S491: it opens the Framework's choice page (styled as the DeD menu; Escape picks the last button), or the game's own
+; message box when the page cannot show. One ask shows at a time; later asks wait their turn. Returns False when nothing
+; was queued. The answer arrives as the mod event "DeD_Ask": strArg = asTag, numArg = the button index (0 = the first;
+; -1 = the box could not be made). Any module may ask; pick a tag of your own.
 Bool Function AskChoice(String asTag, String asBody, String asButtons) Global Native
 ; S467b: the same answer, polled: -9 = not answered yet, else the button index (-1 = no box). Each answer is read once.
 Int Function AskAnswer(String asTag) Global Native
+; S478: dominance (docs/specs/ded-dominance-spec.md). DomOn: the "Use the dominance score" setting. DomScore: the actor's
+; score (0 when off or a child). DomEdge: A's score minus B's, plus pair terms. DomWord: "feels far above B", "feels stronger
+; than B", "sees B as an equal", "feels B is above them", "is cowed by B" ("" when off). DomFeelsStronger: the edge is at least
+; "Stronger by" (a dominant trait wins, a submissive one loses). DomDescribe: the breakdown for the panel. DomSetting: DeD_MCM
+; pushes the settings (on, traits, rank, level, combat, gender, stronger, temper, orc, creature). DomSetTrait: 1 dominant,
+; -1 submissive, 0 none (Dirty Talk sends the mod event DeD_DomTrait instead; either works).
+Bool Function DomOn() Global Native
+Float Function DomScore(Actor akActor) Global Native
+Float Function DomEdge(Actor akA, Actor akB) Global Native
+String Function DomWord(Actor akA, Actor akB) Global Native
+Bool Function DomFeelsStronger(Actor akA, Actor akB) Global Native
+String Function DomDescribe(Actor akActor) Global Native
+Function DomSetting(String asKey, Float afValue) Global Native
+Function DomSetTrait(Actor akActor, Int aiKind) Global Native

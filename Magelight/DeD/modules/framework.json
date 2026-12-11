@@ -4,5 +4,15 @@
   "name": "DeD",
   "requires": "DeD_Framework.esp",
   "settingsVia": "mcm",
-  "views": []
+  "views": [
+    {
+      "name": "choice",
+      "page": "views/framework/choice/index.html",
+      "layer": "popup",
+      "listeners": [
+        "ded_choice"
+      ],
+      "captureEscape": true
+    }
+  ]
 }

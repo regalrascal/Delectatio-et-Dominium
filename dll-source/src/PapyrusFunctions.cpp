@@ -121,6 +121,12 @@ static void SNBakaUI_ShowDownedMenu(RE::StaticFunctionTag*,
     DeDPanelClient::ShowDownedMenu(akCaster, akVictim);
 }
 
+// S472: Papyrus says whether the next downed menu's victim is tied (SNBaka.Tied), before ShowDownedMenu.
+static void SNBakaUI_SetDownedTied(RE::StaticFunctionTag*, bool abTied) {
+    DeDPanelClient::s_downedTied = abTied;
+    SKSE::log::info("[SNBaka][PANEL] S472 downed menu: victim tied = {}", abTied);
+}
+
 static void SNBakaUI_ShowMidCombatMenu(RE::StaticFunctionTag*,
                                     RE::Actor* akCaster, RE::Actor* akTarget) {
     DeDPanelClient::ShowMidCombatMenu(akCaster, akTarget);
@@ -174,6 +180,10 @@ static void SNBakaUI_SpankRingRelease(RE::StaticFunctionTag*) {
 static bool SNBakaUI_IsSpankRingOpen(RE::StaticFunctionTag*) {
     return DeDPanelClient::IsSpankRingOpen();
 }
+// S474: the DeD menu during a scene (menu key tap, DeD power), on a scene partner, Baka's claim skipped.
+static bool SNBakaUI_OpenPanelInScene(RE::StaticFunctionTag*, RE::Actor* akTarget) {
+    return DeDPanelClient::OpenPanelInScene(akTarget);
+}
 
 bool PapyrusFunctions::Register(RE::BSScript::IVirtualMachine* vm) {
     RegisterSlaveTatsNatives(vm);
@@ -186,6 +196,7 @@ bool PapyrusFunctions::Register(RE::BSScript::IVirtualMachine* vm) {
     vm->RegisterFunction("CraftingTemptationActors", kScriptName, SNBakaUI_CraftingTemptationActors);   // S460
     vm->RegisterFunction("ShowEncounterMenu",   kScriptName, SNBakaUI_ShowEncounterMenu);
     vm->RegisterFunction("ShowDownedMenu",      kScriptName, SNBakaUI_ShowDownedMenu);
+    vm->RegisterFunction("SetDownedTied",       kScriptName, SNBakaUI_SetDownedTied);   // S472
     vm->RegisterFunction("ShowMidCombatMenu",   kScriptName, SNBakaUI_ShowMidCombatMenu);
     vm->RegisterFunction("GetOffset",           kScriptName, SNBakaUI_GetOffset);
     vm->RegisterFunction("ReloadOffsets",       kScriptName, SNBakaUI_ReloadOffsets);
@@ -197,6 +208,7 @@ bool PapyrusFunctions::Register(RE::BSScript::IVirtualMachine* vm) {
     vm->RegisterFunction("ShowSpankRing",       kScriptName, SNBakaUI_ShowSpankRing);
     vm->RegisterFunction("SpankRingRelease",    kScriptName, SNBakaUI_SpankRingRelease);
     vm->RegisterFunction("IsSpankRingOpen",     kScriptName, SNBakaUI_IsSpankRingOpen);
+    vm->RegisterFunction("OpenPanelInScene",    kScriptName, SNBakaUI_OpenPanelInScene);   // S474
     SKSE::log::info("Papyrus functions registered.");
     return true;
 }

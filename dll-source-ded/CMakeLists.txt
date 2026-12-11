@@ -25,8 +25,10 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/Registry.cpp
         src/ModuleBridge.cpp
         src/Director.cpp
+        src/Dominance.cpp
         src/SlaveTatsNative.cpp
         src/TattooVision.cpp
+        src/Choice.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)

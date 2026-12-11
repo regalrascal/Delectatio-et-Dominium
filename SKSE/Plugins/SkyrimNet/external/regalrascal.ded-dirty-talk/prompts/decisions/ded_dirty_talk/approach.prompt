@@ -1,0 +1,46 @@
+{# DeD Dirty Talk (spec 8.2, leg DT-6a, S484): does an aroused character go over to someone right now and make a pass at them?
+   Context from DeDDirtyTalk.dll: approacherId, targetId (FormIDs), targetName, targetIsPlayer, arousal (0-100),
+   ties (text: what the target is to the approacher, "" = nothing known), kinks (text, the approacher's kinks, "" = none),
+   place (text), public (true = others can see), timeOfDay (text), nearby (text: who else is around, "" = nobody),
+   targetState (text: what shows on the target, "" = nothing special), reasons (text: what draws the approacher).
+   methods (S485, DT-6b: [{key, text, preferred}], the opener methods allowed for this approacher, "preferred" = the
+   Explicit suggestion poses; empty = words only, and then the method question is left out: a one-option choice fails).
+   Read by question id: approach -> yes / no (noul); method -> "words" or a methods[].key.
+   LLM-facing; DRAFT at the user's pen. #}
+{% set approacher = formid_to_uuid(approacherId) %}
+{% set target = formid_to_uuid(targetId) %}
+
+[ state approacher ]
+    ### {{ decnpc(approacher).name }}
+    {{ render_character_profile("short_inline", approacher) }}
+    Arousal right now: {{ arousal }} of 100.
+    {% if kinks != "" %}Kinks: {{ kinks }}.{% endif %}
+[ end state ]
+
+[ state target ]
+    ### {{ targetName }}{% if targetIsPlayer %} (the player){% endif %}
+    {{ render_character_profile("short_inline", target) }}
+    {% if ties != "" %}To {{ decnpc(approacher).name }}, {{ targetName }} is: {{ ties }}.{% else %}{{ decnpc(approacher).name }} and {{ targetName }} have no known bond.{% endif %}
+    {% if targetState != "" %}What shows on {{ targetName }}: {{ targetState }}.{% endif %}
+[ end state ]
+
+[ state moment ]
+    {{ timeOfDay }}{% if place != "" %}, {{ place }}{% endif %}{% if public %}, where others can see{% else %}, fairly private{% endif %}.
+    {% if nearby != "" %}Also around: {{ nearby }}.{% endif %}
+    {% if reasons != "" %}What draws {{ decnpc(approacher).name }} to {{ targetName }} now: {{ reasons }}.{% endif %}
+[ end state ]
+
+[ question approach noul ]
+    Does {{ decnpc(approacher).name }} walk over to {{ targetName }} right now and openly make a sexual pass at them? Judge from `approacher` (their character, how bold or shy they are, their arousal and kinks), from what {{ targetName }} is to them in `target`, and from `moment` (who could see, a partner nearby, the time and place). Most people do not act on every urge: answer yes only when it fits who they are and the moment.
+[ end question ]
+{% if methods|length > 0 %}
+
+[ question method choice ]
+    If {{ decnpc(approacher).name }} does make the pass, how does their body back up the words? Pick what fits who they are and what they want from {{ targetName }}. The ones marked (preferred) are the best fit for an open invitation; a gesture marked (suits ...) fits a taste they have; the rougher ones suit someone who feels stronger than {{ targetName }} and likes to take charge.
+    [ criteria ]
+    words: words alone, no gesture
+    {% for m in methods %}{{ m.key }}: {{ m.text }}{% if m.preferred %} (preferred){% endif %}{% if default(m.fits, "") != "" %} (suits {{ m.fits }}){% endif %}
+    {% endfor %}
+    [ end criteria ]
+[ end question ]
+{% endif %}

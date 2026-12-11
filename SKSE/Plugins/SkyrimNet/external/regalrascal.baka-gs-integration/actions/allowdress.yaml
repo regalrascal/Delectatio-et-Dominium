@@ -1,0 +1,33 @@
+# S498: the character holding the player's stripped clothes gives them back (get_ded_clothes_hold is empty only for
+# that character, and only after the 30 s minimum), entry ClothesAllowDress_Execute. Draft text (register).
+name: AllowDress
+description: |
+  Give the stripped character their clothes back. Use when a character who took someone's clothes decides
+  they may dress again - mercy, a lesson learned, boredom, or a promise kept ("give them their clothes back",
+  "let them get dressed").
+
+  Only the character who is holding the clothes can do this.
+
+  CONSEQUENCES:
+  - The clothes go back into the stripped character's pack; they may dress again.
+
+questEditorId: SkyrimNet_BakaIntegration
+scriptName: SkyrimNet_BakaIntegration
+executionFunctionName: ClothesAllowDress_Execute
+
+parameterMapping:
+  - type: speaker
+    name: akHolder
+    description: The character holding the stripped clothes, giving them back.
+
+enabled: true
+defaultPriority: 5
+customCategory: SNBaka_Downed
+eligibilityRules:
+  - conditions:
+      - decoratorName: "get_ded_clothes_hold"
+        arguments: ["currentActor"]
+        comparisonOperator: "is_empty"
+        expectedValue: ""
+    logicalOperator: "AND"
+    required: true

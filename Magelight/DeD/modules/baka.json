@@ -78,6 +78,15 @@
         "snbaka_chose"
       ],
       "captureEscape": true
+    },
+    {
+      "name": "wheel",
+      "page": "views/baka/wheel/index.html",
+      "layer": "popup",
+      "listeners": [
+        "snbaka_chose"
+      ],
+      "captureEscape": true
     }
   ],
   "director": {

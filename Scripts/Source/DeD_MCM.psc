@@ -169,6 +169,7 @@ EndFunction
 
 Int _enabledOID = -1
 Int _panicOID = -1
+Int _clothesPanicOID = -1   ; S498
 ; S319 (user, S318): the DeD keys live in the MCM (Magelight cannot run DeD's routing from a key).
 Int _dedOpenKeyOID = -1
 Int _dedSpankKeyOID = -1
@@ -176,6 +177,8 @@ Int _dedOpenUnbindOID = -1   ; S331: "Unbind" rows under each DeD key (user ask,
 Int _dedSpankUnbindOID = -1
 Int _dedPoseRingKeyOID = -1      ; S438: the Pose ring key (GS Poses installed only)
 Int _dedPoseRingUnbindOID = -1
+Int _dedBakaWheelKeyOID = -1     ; S487: the Baka interaction wheel key (Baka installed only)
+Int _dedBakaWheelUnbindOID = -1
 Int _dedDirectorKeyOID = -1      ; S467: the Director key (opens the panel on the Director)
 Int _dedDirectorUnbindOID = -1
 Int _lapSitOID = -1
@@ -452,6 +455,7 @@ Event OnConfigInit()
     ; marker + the one greppable line. Grep "[SNBaka] MCM canary" in Papyrus.0.log.
     StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.MCMDeD.v1", 1)
     _RegisterDeDKeys()
+    _DomPush()   ; S478
     _RegisterReviveEvent()   ; S363 (DeD Downed revive R2): a new game gets it too
     Debug.Trace("[SNBaka] MCM canary: Delectatio et Dominium registered (v" + GetVersion() + ", pages=" + Pages.Length + " [incl Acheron + SlaveTats], Main=" + Main + ")")
 EndEvent
@@ -474,6 +478,7 @@ Event OnGameReload()
         Main.Setup()
     EndIf
     _RegisterDeDKeys()
+    _DomPush()   ; S478
     _RegisterReviveEvent()   ; S363 (DeD Downed revive R2)
     _VictorWatchClear("a load")   ; S389: an encounter is not saved, its watchers' holds would be
     _VictorCalmClear("a load")    ; S391: nor is the victors' calm
@@ -750,7 +755,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.6.7"   ; S471: 0.6.7 = S451-S470 (who with whom, VR, the button mash, Slave Auction, the modules, Director Mode, the creature defeat, lingering harm, the SexLab start hold, Ask / Agree to tattoo) (REV-243); S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.7.0"   ; 0.7.0 = S472-S498 + DeD Dirty Talk released. S471: 0.6.7 = S451-S470 (who with whom, VR, the button mash, Slave Auction, the modules, Director Mode, the creature defeat, lingering harm, the SexLab start hold, Ask / Agree to tattoo) (REV-243); S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -770,6 +775,8 @@ Function _SetDeDKey(String asStore, Int aiCode, String asWhy)
     StorageUtil.SetIntValue(None, asStore, aiCode)
     If asStore == "DeD.Key.PoseRing"
         SendModEvent("SNAnimGS_RingConfig")
+    ElseIf asStore == "DeD.Key.BakaWheel"   ; S487: the Baka DLL reads its wheel key on this event
+        SendModEvent("SNBaka_WheelConfig")
     Else
         _RegisterDeDKeys()
     EndIf
@@ -786,6 +793,8 @@ String Function _PanelKeyStore(String k)
         Return "DeD.Key.PoseRing"
     ElseIf k == "key.director"   ; S467
         Return "DeD.Key.Director"
+    ElseIf k == "key.bakawheel"   ; S487
+        Return "DeD.Key.BakaWheel"
     EndIf
     Return ""
 EndFunction
@@ -795,13 +804,14 @@ Bool Function _DeDKeyTaken(String asStore, Int aiCode)
     If aiCode <= 0
         Return False
     EndIf
-    String[] all = new String[4]
+    String[] all = new String[5]
     all[0] = "DeD.Key.Open"
     all[1] = "DeD.Key.Spank"
     all[2] = "DeD.Key.PoseRing"
     all[3] = "DeD.Key.Director"   ; S467
+    all[4] = "DeD.Key.BakaWheel"  ; S487
     Int i = 0
-    While i < 4
+    While i < 5
         If all[i] != asStore && StorageUtil.GetIntValue(None, all[i], -1) == aiCode
             Return True
         EndIf
@@ -824,7 +834,17 @@ Function _RegisterDeDKeys()
     If kDirector > 0
         RegisterForKey(kDirector)
     EndIf
-    Debug.Trace("[DeDService][PANEL] DeD keys registered: open=" + kOpen + " spank=" + kSpank + " director=" + kDirector + " -- S467")
+    ; S476 (the user): SexLab locks powers in a scene, so the DeD power cannot be cast there; the power button itself is
+    ; watched instead (keyboard and gamepad), and only acts while the player is in a sex scene.
+    Int kShout = Input.GetMappedKey("Shout")
+    Int kShoutPad = Input.GetMappedKey("Shout", 2)
+    If kShout > 0
+        RegisterForKey(kShout)
+    EndIf
+    If kShoutPad > 0
+        RegisterForKey(kShoutPad)
+    EndIf
+    Debug.Trace("[DeDService][PANEL] DeD keys registered: open=" + kOpen + " spank=" + kSpank + " director=" + kDirector + " power=" + kShout + "/" + kShoutPad + " -- S476")
 EndFunction
 
 Event OnKeyDown(Int keyCode)
@@ -834,6 +854,11 @@ Event OnKeyDown(Int keyCode)
     Actor p = Game.GetPlayer()
     If keyCode == StorageUtil.GetIntValue(None, "DeD.Key.Open", -1)
         Debug.Trace("[DeDService][PANEL] Open DeD key pressed")
+        If Main && Main.IsInSexAnimation(p)   ; S474: in a scene, tap = the DeD menu, hold = the spank ring (Baka)
+            Debug.Trace("[DeDService][PANEL] Open DeD key in a scene -> Baka (tap menu / hold ring) -- S474")
+            Main.MenuKeyInScene(keyCode)
+            Return
+        EndIf
         If !DeDService.OpenPanel(p)
             If Main
                 Debug.Trace("[DeDService][PANEL] Open DeD key: no panel - Baka's power routing instead")
@@ -856,6 +881,12 @@ Event OnKeyDown(Int keyCode)
         Debug.Trace("[SNBaka] Spank key pressed")
         If Main
             Main.SpankKeyDown(keyCode)   ; S418: tap = next partner, hold = the spank ring
+        EndIf
+    ElseIf keyCode == Input.GetMappedKey("Shout") || keyCode == Input.GetMappedKey("Shout", 2)
+        ; S476: the power button in a sex scene works as the Open DeD key there (tap = the menu, hold = the spank ring)
+        If Main && Main.IsInSexAnimation(p)
+            Debug.Trace("[DeDService][PANEL] power button in a scene -> Baka (tap menu / hold ring) -- S476")
+            Main.MenuKeyInScene(keyCode)
         EndIf
     EndIf
 EndEvent
@@ -1296,6 +1327,14 @@ Event OnPageReset(String page)
             _dedPoseRingKeyOID = AddKeyMapOption("Pose ring", StorageUtil.GetIntValue(None, "DeD.Key.PoseRing", -1), OPTION_FLAG_WITH_UNMAP)
             _dedPoseRingUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.PoseRing"))
         EndIf
+        ; S487: the Baka interaction wheel key - read by the Baka DLL itself (SNBaka_WheelConfig), so only offered with Baka.
+        ; Text: DRAFT (register 165).
+        _dedBakaWheelKeyOID = -1
+        _dedBakaWheelUnbindOID = -1
+        If Main
+            _dedBakaWheelKeyOID = AddKeyMapOption("Interaction wheel", StorageUtil.GetIntValue(None, "DeD.Key.BakaWheel", -1), OPTION_FLAG_WITH_UNMAP)
+            _dedBakaWheelUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.BakaWheel"))
+        EndIf
         ; S467 (user: "Director mode should have an assignable hotkey in the main Settings tab"). Text: DRAFT.
         _dedDirectorKeyOID = AddKeyMapOption("Director", StorageUtil.GetIntValue(None, "DeD.Key.Director", -1), OPTION_FLAG_WITH_UNMAP)
         _dedDirectorUnbindOID = AddTextOption("", "Unbind", _UnbindFlag("DeD.Key.Director"))
@@ -1318,11 +1357,13 @@ Event OnPageReset(String page)
         _selfTestOID = AddTextOption("Run self-test", "start")    ; S367 (S457: every registered module)
         _downedTestOID = -1   ; S465 (user: remove the self-tests we have finished with): the Downed test is no longer offered
         _panicOID = -1
+        _clothesPanicOID = -1
         If Main
             ; Panic button: force-clears every hold Baka (or a stale Acheron pacify) could have left on
             ; any loaded actor -- for actors stuck non-aggressive/untargetable after something went wrong.
             ; Leaves genuinely downed/defeated actors alone (HelpUp / the get-up key is their way out).
             _panicOID = AddTextOption("EMERGENCY: reset stuck actor states", "RUN")
+            _clothesPanicOID = AddTextOption("EMERGENCY: return my clothes", "RUN")   ; S498
         EndIf
     ElseIf page == "Baka Interactions" && Main
         ; REV-109c (user ruling, MCM restructure pass 3, 2026-10-1X): ONE page,
@@ -1853,6 +1894,12 @@ Event OnOptionSelect(Int option)
         SetOptionFlags(option, OPTION_FLAG_DISABLED)
         Return
     EndIf
+    If option == _dedBakaWheelUnbindOID && _dedBakaWheelUnbindOID != -1   ; S487
+        _SetDeDKey("DeD.Key.BakaWheel", -1, "MCM unbind")
+        SetKeyMapOptionValue(_dedBakaWheelKeyOID, -1)
+        SetOptionFlags(option, OPTION_FLAG_DISABLED)
+        Return
+    EndIf
     If option == _dedPoseRingUnbindOID && _dedPoseRingUnbindOID != -1   ; S438
         _SetDeDKey("DeD.Key.PoseRing", -1, "MCM unbind")   ; S457 D3
         SetKeyMapOptionValue(_dedPoseRingKeyOID, -1)
@@ -1877,6 +1924,9 @@ Event OnOptionSelect(Int option)
     ElseIf option == _panicOID
         Int stuck = Main.PanicReset()
         Debug.Notification("Baka: emergency reset done - " + stuck + " actor(s) had a stuck state.")
+    ElseIf option == _clothesPanicOID && _clothesPanicOID >= 0   ; S498
+        Int nBack = Main.ClothesPanicReturn()
+        Debug.Notification("Baka: " + nBack + " item(s) returned from the holding chest.")
     ElseIf option == _lapSitOID
         Main.bLapSitEnabled = !Main.bLapSitEnabled
         SetToggleOptionValue(_lapSitOID, Main.bLapSitEnabled)
@@ -2233,6 +2283,12 @@ Event OnOptionKeyMapChange(Int option, Int keyCode, String conflictControl, Stri
         _SetDeDKey("DeD.Key.Director", keyCode, "MCM")
         SetKeyMapOptionValue(option, keyCode)
         SetOptionFlags(_dedDirectorUnbindOID, _UnbindFlag("DeD.Key.Director"))
+        Return
+    EndIf
+    If option == _dedBakaWheelKeyOID && _dedBakaWheelKeyOID != -1   ; S487: the Baka DLL reads the key on this event
+        _SetDeDKey("DeD.Key.BakaWheel", keyCode, "MCM")
+        SetKeyMapOptionValue(option, keyCode)
+        SetOptionFlags(_dedBakaWheelUnbindOID, _UnbindFlag("DeD.Key.BakaWheel"))
         Return
     EndIf
     If option == _dedPoseRingKeyOID && _dedPoseRingKeyOID != -1   ; S438: the GS DLL reads the key on this event
@@ -3461,10 +3517,13 @@ Event OnOptionHighlight(Int option)
     ElseIf option == _dedPoseRingKeyOID && _dedPoseRingKeyOID != -1   ; S438
         SetInfoText("Opens the pose ring: pick who, then what kind, then which one. Press the key again to confirm the slice under the cursor; the centre or Escape goes back. Unbound by default.")
         Return
+    ElseIf option == _dedBakaWheelKeyOID && _dedBakaWheelKeyOID != -1   ; S487 (draft, register 165)
+        SetInfoText("Opens the interaction wheel on whoever you are looking at: pick what kind, then which one. Press the key again to confirm the slice under the cursor; the centre or Escape goes back. Unbound by default.")
+        Return
     ElseIf option == _dedDirectorKeyOID && _dedDirectorKeyOID != -1   ; S467 (draft)
         SetInfoText("Opens the DeD menu straight on the Director: pick an action, who does it, who it is done to, and why. Unbound by default.")
         Return
-    ElseIf option == _dedOpenUnbindOID || option == _dedSpankUnbindOID || option == _dedPoseRingUnbindOID || option == _dedDirectorUnbindOID   ; S331 placeholder text
+    ElseIf option == _dedOpenUnbindOID || option == _dedSpankUnbindOID || option == _dedPoseRingUnbindOID || option == _dedDirectorUnbindOID || option == _dedBakaWheelUnbindOID   ; S331 placeholder text
         SetInfoText("Clears the key above, so nothing is bound to it.")
         Return
     EndIf
@@ -3924,6 +3983,16 @@ String Function _PlainText(String asText)
     Return o
 EndFunction
 
+; S498b: clamp a slider value.
+Float Function _pClampF(Float afV, Float afMax, Float afMin)
+    If afV > afMax
+        Return afMax
+    ElseIf afV < afMin
+        Return afMin
+    EndIf
+    Return afV
+EndFunction
+
 String Function _pBtn(String asKey, String asLabel, String asButton, String asDesc = "")
     String o = "{\"key\":\"" + asKey + "\",\"type\":\"button\",\"label\":" + _pQ(asLabel) + ",\"value\":" + _pQ(asButton)
     If asDesc != ""
@@ -4049,6 +4118,12 @@ String Function _PanelBakaGroups()
     r += "," + _pS("bi.tiedhours", "Tied Prisoner Duration", Main.fTiedHours, 1.0, 72.0, 1.0, " h", "How many GAME hours a tied prisoner stays bound on the ground. While tied they cannot get up on their own - only Help Up (which cuts them loose) or the bindings lapsing frees them. Default 12 h.")
     r += "," + _pC("bi.execgate", "Execution Action Use", _ExecGateLevel(), _execGateNames(), "REV-93: how the Execute action may be used. Unlimited = no gate. Companions ask / Always ask = the confirm dialog appears (companion-initiated only, or every time). Player hotkey Execute bypasses this gate.")
     g += "," + _pG("Capture", r)
+
+    ; S498b: the stripped-clothes hold (draft text, register 174)
+    r = _pS("bi.clothesmin", "Shortest Hold", StorageUtil.GetFloatValue(None, "SNBaka.Clothes.MinSec", 30.0), 0.0, 300.0, 5.0, "s", "How long someone who strips you keeps your clothes before they may give them back (their Allow to dress).")
+    r += "," + _pS("bi.clothesmax", "Longest Hold", StorageUtil.GetFloatValue(None, "SNBaka.Clothes.MaxMin", 5.0), 1.0, 60.0, 1.0, " min", "After this long, stripped clothes come back on their own: yours to your pack, an NPC's onto them.")
+    r += "," + _pT("bi.clothesplayer", "Your Strips Follow the Same Rules", StorageUtil.GetIntValue(None, "SNBaka.Clothes.PlayerStripsTimed", 0) == 1, "Off (default): someone you strip stays stripped until you give their clothes back (Allow to Dress). On: they also get them back when the down ends, or after the longest hold.")
+    g += "," + _pG("Stripped Clothes", r)
 
     r = _pS("es.hug", "Hug Loop Duration", Main.fHugLoopDuration, 2.0, 30.0, 1.0, "s", "How long BackHug and FrontHug loop phases last.")
     r += "," + _pS("es.molest", "Molest Loop Duration", Main.fMolestLoopDuration, 2.0, 30.0, 1.0, "s", "How long BackHugMolest loop phase lasts.")
@@ -4178,6 +4253,23 @@ Bool Function _PanelApply(String k, String v)
     Bool b = v == "true"
     Float f = v as Float
     Int i = v as Int
+    ; ---- S478 dominance ----
+    If StringUtil.Find(k, "dom.") == 0
+        String dk = StringUtil.Substring(k, 4)
+        Float dv = f
+        If v == "true"
+            dv = 1.0
+        ElseIf v == "false"
+            dv = 0.0
+        EndIf
+        If dv < 0.0
+            dv = 0.0
+        EndIf
+        StorageUtil.SetFloatValue(None, "DeD.fw.Dom." + dk, dv)
+        DeDService.DomSetting(dk, dv)
+        Debug.Trace("[DeD_MCM] dominance " + dk + " = " + dv + " (panel) -- S478")
+        Return True
+    EndIf
     ; ---- S457 Director Mode: the switch, the thought lead, the six presets ----
     If k == "fw.director"
         StorageUtil.SetIntValue(None, "DeD.fw.Director", b as Int)
@@ -4283,6 +4375,9 @@ Bool Function _PanelApply(String k, String v)
     ElseIf k == "fw.panic"
         Int stuck = Main.PanicReset()
         Debug.Notification("Baka: emergency reset done - " + stuck + " actor(s) had a stuck state.")
+    ElseIf k == "fw.panicclothes"   ; S498
+        Int nBack = Main.ClothesPanicReturn()
+        Debug.Notification("Baka: " + nBack + " item(s) returned from the holding chest.")
     ; ---- Baka Interactions ----
     ElseIf k == "bi.playertarget"   ; S467 Ask level: the row is a choice now (0 Off, 1 Ask first, 2 On)
         _SetPlayerTargetLevel(_pClamp(i, 2, 0))
@@ -4299,6 +4394,15 @@ Bool Function _PanelApply(String k, String v)
         StorageUtil.SetFloatValue(None, "SNBaka.MolagBalCadence", f)
     ElseIf k == "bi.casecue"
         StorageUtil.SetIntValue(None, "SNBaka.CaseInCue", b as Int)
+    ElseIf k == "bi.clothesmin"   ; S498b
+        StorageUtil.SetFloatValue(None, "SNBaka.Clothes.MinSec", _pClampF(f, 300.0, 0.0))
+        Debug.Trace("[DeD_MCM] clothes shortest hold = " + _pClampF(f, 300.0, 0.0) + " s (panel) -- S498b")
+    ElseIf k == "bi.clothesmax"
+        StorageUtil.SetFloatValue(None, "SNBaka.Clothes.MaxMin", _pClampF(f, 60.0, 1.0))
+        Debug.Trace("[DeD_MCM] clothes longest hold = " + _pClampF(f, 60.0, 1.0) + " min (panel) -- S498b")
+    ElseIf k == "bi.clothesplayer"
+        StorageUtil.SetIntValue(None, "SNBaka.Clothes.PlayerStripsTimed", b as Int)
+        Debug.Trace("[DeD_MCM] your strips follow the same rules = " + (b as Int) + " (panel) -- S498b")
     ElseIf k == "bi.slhold"
         StorageUtil.SetIntValue(None, "DeD.SLHold.On", b as Int)
         Debug.Trace("[DeD_MCM] Hold SexLab Starts = " + (b as Int) + " (panel) -- S470")
@@ -4503,11 +4607,15 @@ String Function _PanelFrameworkGroups()
     r += "," + _pT("fw.debugnotify", "Debug Notifications", StorageUtil.GetIntValue(None, "GSAnim.DebugNotify", 0) == 1, "Show a corner notification when this framework's mode/pose reaction lanes fire (default off; a debugging aid).")
     If Main
         r += "," + _pBtn("fw.panic", "EMERGENCY: reset stuck actor states", "RUN")
+        r += "," + _pBtn("fw.panicclothes", "EMERGENCY: return my clothes", "RUN")   ; S498
     EndIf
     ; S457 D3: the DeD keys (the same keys as the MCM's Settings > Keys). Text: DRAFT (register 144).
-    String k = _pK("key.open", "Open DeD", StorageUtil.GetIntValue(None, "DeD.Key.Open", -1), "Opens the DeD menu on whoever you are looking at, like casting DeD Interact.")
+    String k = _pK("key.open", "Open DeD", StorageUtil.GetIntValue(None, "DeD.Key.Open", -1), "Opens the DeD menu on whoever you are looking at, like casting DeD Interact. In a sex scene: tap for the menu, hold for the spank ring.")
     If Main
         k += "," + _pK("key.spank", "Spank (in a scene)", StorageUtil.GetIntValue(None, "DeD.Key.Spank", -1), "During a sex scene: tap to spank the next partner, hold for the spank ring.")
+    EndIf
+    If Main   ; S487 (draft, register 165)
+        k += "," + _pK("key.bakawheel", "Interaction wheel", StorageUtil.GetIntValue(None, "DeD.Key.BakaWheel", -1), "Opens the Baka interaction wheel on whoever you are looking at.")
     EndIf
     If _GSInstalled()
         k += "," + _pK("key.posering", "Pose ring", StorageUtil.GetIntValue(None, "DeD.Key.PoseRing", -1), "Hold to open the GS Poses ring.")
@@ -4525,7 +4633,69 @@ String Function _PanelFrameworkGroups()
         d += "," + _pIn("fw.dirpreset" + p, "Intention preset " + p, StorageUtil.GetStringValue(None, "DeD.fw.DirectorPreset" + p, ""), pd)
         p += 1
     EndWhile
-    Return _pG("Framework", r, False) + "," + _pG("Hotkeys", k, False) + "," + _pG("Director", d, False)
+    Return _pG("Framework", r, False) + "," + _pG("Hotkeys", k, False) + "," + _pG("Director", d, False) + "," + _pG("Dominance", _DomRows(), True)
+EndFunction
+
+; ---- S478: dominance (docs/specs/ded-dominance-spec.md section 6; wording draft, pending-approvals 156) ----
+; key, StorageUtil name, DeDService setting, default, max (0 = a toggle)
+String[] Function _DomKeys()
+    String[] a = new String[10]
+    a[0] = "on"
+    a[1] = "traits"
+    a[2] = "stronger"
+    a[3] = "rank"
+    a[4] = "level"
+    a[5] = "combat"
+    a[6] = "gender"
+    a[7] = "temper"
+    a[8] = "orc"
+    a[9] = "creature"
+    Return a
+EndFunction
+
+Float Function _DomDefault(String asKey)
+    If asKey == "on" || asKey == "traits" || asKey == "temper"
+        Return 1.0
+    ElseIf asKey == "stronger" || asKey == "combat" || asKey == "creature"
+        Return 10.0
+    ElseIf asKey == "rank"
+        Return 20.0
+    ElseIf asKey == "level"
+        Return 25.0
+    ElseIf asKey == "gender"
+        Return 6.0
+    ElseIf asKey == "orc"
+        Return 8.0
+    EndIf
+    Return 0.0
+EndFunction
+
+Float Function _DomGet(String asKey)
+    Return StorageUtil.GetFloatValue(None, "DeD.fw.Dom." + asKey, _DomDefault(asKey))
+EndFunction
+
+Function _DomPush()
+    String[] a = _DomKeys()
+    Int n = 0
+    While n < a.Length
+        DeDService.DomSetting(a[n], _DomGet(a[n]))
+        n += 1
+    EndWhile
+    Debug.Trace("[DeD_MCM] dominance settings pushed to DeDService (on=" + _DomGet("on") + ") -- S478")
+EndFunction
+
+String Function _DomRows()
+    String d = _pT("dom.on", "Use the dominance score", _DomGet("on") >= 0.5, "Work out who feels stronger than whom from rank, level, fighting style, traits and the moment. Off: the AI judges it from the bios alone.")
+    d += "," + _pT("dom.traits", "Traits decide", _DomGet("traits") >= 0.5, "A Dominant character always leads, a Submissive one always yields, whatever the score says.")
+    d += "," + _pS("dom.stronger", "Stronger by", _DomGet("stronger"), 0.0, 40.0, 1.0, "", "How far ahead one must be to feel stronger.")
+    d += "," + _pS("dom.rank", "Rank", _DomGet("rank"), 0.0, 40.0, 1.0, "", "Points for a ruler; court, leaders, guards and slaves get their share.")
+    d += "," + _pS("dom.level", "Level", _DomGet("level"), 0.0, 50.0, 1.0, "", "Points at level 50, rising past it.")
+    d += "," + _pS("dom.combat", "Fighting style", _DomGet("combat"), 0.0, 20.0, 1.0, "", "Points for a warrior; rangers, mages and thieves get less.")
+    d += "," + _pS("dom.gender", "Men", _DomGet("gender"), 0.0, 20.0, 1.0, "", "Points for being a man.")
+    d += "," + _pS("dom.orc", "Orcs", _DomGet("orc"), 0.0, 20.0, 1.0, "", "Points for being an Orc.")
+    d += "," + _pS("dom.creature", "Large creatures", _DomGet("creature"), 0.0, 30.0, 1.0, "", "Points for a large creature.")
+    d += "," + _pT("dom.temper", "Confidence and aggression", _DomGet("temper") >= 0.5, "A bold or aggressive character feels a little stronger.")
+    Return d
 EndFunction
 
 ; S340 (DeD Downed A3b leg 3, spec section 14): the first reload with the DeD Downed module armed (so Acheron is gone)

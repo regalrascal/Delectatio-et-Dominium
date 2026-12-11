@@ -191,8 +191,11 @@ static std::string SectionJson(std::uint32_t targetFormID) {
     json header{ { "eyebrow", "Pose" }, { "name", tgt ? tgt->GetDisplayFullName() : "Yourself" } };
     json footer = json::array({
         { { "id", "STOP_POSE" }, { "kind", "button" }, { "label", "Stop Pose" } },
-        { { "id", "OVERDRIVE_SWITCH" }, { "kind", "toggle" }, { "label", "Sheogorath Mode" }, { "on", s_overdrive.load() }, { "stay", true } },
-        { { "id", "MUSE_SWITCH" }, { "kind", "toggle" }, { "label", "Sanguine Mode" }, { "on", s_muse.load() }, { "stay", true } } });
+        // S472: tips = the hover text (drafts, register 152)
+        { { "id", "OVERDRIVE_SWITCH" }, { "kind", "toggle" }, { "label", "Sheogorath Mode" }, { "on", s_overdrive.load() }, { "stay", true },
+          { "tip", "Temporary mode: nearby NPCs keep striking GS poses, several at once, and find reasons in Sheogorath's spirit - the madder the better. Time between poses and the narration after are in settings. Turns itself off after an hour. Best in a crowd. Silly by design." } },
+        { { "id", "MUSE_SWITCH" }, { "kind", "toggle" }, { "label", "Sanguine Mode" }, { "on", s_muse.load() }, { "stay", true },
+          { "tip", "Temporary mode: every so often a nearby NPC strikes a GS pose the AI picks for them, with a reason in Sanguine's spirit - revelry and indulgence. Time between poses and the narration after are in settings. Turns itself off after an hour. Best in a crowd." } } });
     json out{ { "module", kModuleId }, { "section", "main" }, { "tab", s_lastTab }, { "layout", "plates" },
         { "tabs", tabs }, { "items", items }, { "header", header }, { "footer", footer } };
     if (s_cats.empty()) out["notice"] = { { "title", "No poses" }, { "text", "poses.js could not be read" } };

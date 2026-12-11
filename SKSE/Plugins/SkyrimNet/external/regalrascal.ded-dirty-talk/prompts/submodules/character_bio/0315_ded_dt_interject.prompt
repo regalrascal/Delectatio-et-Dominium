@@ -1,0 +1,12 @@
+{% if render_mode == "interject_inline" or render_mode == "bio_interject_summary" %}
+{# DeD Dirty Talk - who matters in a scene (spec 7.3 S441, 7.9 S452). SkyrimNet's speaker picker reads each candidate's
+   Interjection text; ded_dt_interject returns a line for the people in a scene (main voices), a priority onlooker (spouse,
+   relative, victor), or a regular onlooker (mostly listens), plus "should be the next to speak" for the turn manager's
+   pick; "" otherwise and always "" for a child. DRAFT text (register Entry 92). #}
+{% if actorUUID and actorUUID != 0 %}
+{% set dedWhy = ded_dt_interject(actorUUID) %}
+{% if dedWhy and dedWhy != "" %}
+{{ dedWhy }}
+{% endif %}
+{% endif %}
+{% endif %}

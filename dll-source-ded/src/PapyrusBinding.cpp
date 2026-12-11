@@ -15,6 +15,8 @@
 #include "Struggle.h"
 #include "Registry.h"
 #include "ModuleBridge.h"   // S457 L4
+#include "Dominance.h"      // S478
+#include "Choice.h"         // S491
 
 #include "RE/T/TESForm.h"
 
@@ -399,6 +401,16 @@ namespace DeD
 	static bool DeD_IsRoleDecoratorNative(RE::StaticFunctionTag*) { return g_roleDecorator.load(); }   // S409
 	extern std::atomic_bool g_pairDecorators;   // Plugin.cpp (S451)
 	static bool DeD_IsPairDecoratorNative(RE::StaticFunctionTag*) { return g_pairDecorators.load(); }   // S451
+	// ---- S478: dominance (docs/specs/ded-dominance-spec.md) ----
+	static void DeD_DomSetting(RE::StaticFunctionTag*, RE::BSFixedString key, float value) { DeD::Dominance::SetSetting(key.c_str() ? key.c_str() : "", value); }
+	static void DeD_DomSetTrait(RE::StaticFunctionTag*, RE::Actor* a, std::int32_t kind) { if (a) DeD::Dominance::SetTrait(a->GetFormID(), kind > 0 ? 1 : kind < 0 ? -1 : 0); }
+	static float DeD_DomScore(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Dominance::Score(a).total; }
+	static float DeD_DomEdge(RE::StaticFunctionTag*, RE::Actor* a, RE::Actor* b) { return DeD::Dominance::Edge(a, b); }
+	static RE::BSFixedString DeD_DomWord(RE::StaticFunctionTag*, RE::Actor* a, RE::Actor* b) { return DeD::Dominance::Word(a, b).c_str(); }
+	static bool DeD_DomFeelsStronger(RE::StaticFunctionTag*, RE::Actor* a, RE::Actor* b) { return DeD::Dominance::FeelsStronger(a, b); }
+	static RE::BSFixedString DeD_DomDescribe(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Dominance::Describe(a).c_str(); }
+	static bool DeD_DomOn(RE::StaticFunctionTag*) { return DeD::Dominance::On(); }
+
 	static bool DeD_DefeatPairAllowed(RE::StaticFunctionTag*, RE::BSFixedString lane, RE::Actor* doer, RE::Actor* receiver)   // S451
 	{
 		return DeD::Downed::GetSingleton().PairAllowed(lane.c_str() ? lane.c_str() : "", doer, receiver);
@@ -564,80 +576,21 @@ namespace DeD
 	static bool DeD_DirectorDirected(RE::StaticFunctionTag*, RE::Actor* a_subject) { return Director::Directed(a_subject); }
 	static bool DeD_DirectorHolds(RE::StaticFunctionTag*, RE::Actor* a_a, RE::Actor* a_b) { return Director::Holds(a_a, a_b); }
 
-	// S467 (the Baka "Ask" player-target level): the game's own message box, answered as the mod event "DeD_Ask"
-	// (strArg = the asker's tag, numArg = the button index). The DeD Downed S391 pattern.
-	// S467b: the answers by tag, for AskAnswer (a Global Papyrus asker polls; no event registration needed).
-	std::mutex                           g_askMx;
-	std::unordered_map<std::string, int> g_askAnswers;
-	void AskStore(const std::string& a_tag, int a_button)
-	{
-		std::lock_guard lk(g_askMx);
-		if (g_askAnswers.size() > 64) g_askAnswers.clear();
-		g_askAnswers[a_tag] = a_button;
-	}
-
-	struct AskAnswer : RE::IMessageBoxCallback
-	{
-		std::string tag;
-		explicit AskAnswer(std::string a_tag) : tag(std::move(a_tag)) {}
-		void Run(std::uint8_t a_button) override
-		{
-			SKSE::log::info("[DeDService][ASK] answer tag={} button={} -- S467", tag, a_button);
-			AskStore(tag, a_button);   // S467b
-			EventPump::Emit("DeD_Ask", nullptr, static_cast<float>(a_button), tag);
-		}
-	};
-
+	// S467 (the Baka "Ask" player-target level): a popup choice, answered as the mod event "DeD_Ask" (strArg = the asker's
+	// tag, numArg = the button index) and kept for AskAnswer (S467b). S491: it opens the Framework's choice page
+	// (Choice.cpp; the game's message box only when the page cannot show). Escape picks the last button.
 	static bool DeD_AskChoice(RE::StaticFunctionTag*, RE::BSFixedString a_tag, RE::BSFixedString a_body, RE::BSFixedString a_buttons)
 	{
 		const std::string tag = a_tag.c_str() ? a_tag.c_str() : "";
 		const std::string body = a_body.c_str() ? a_body.c_str() : "";
 		const std::string all = a_buttons.c_str() ? a_buttons.c_str() : "";
-		std::vector<std::string> buttons;
-		std::size_t from = 0;
-		while (from <= all.size()) {
-			const auto bar = all.find('|', from);
-			const auto one = all.substr(from, bar == std::string::npos ? std::string::npos : bar - from);
-			if (!one.empty()) buttons.push_back(one);
-			if (bar == std::string::npos) break;
-			from = bar + 1;
-		}
-		if (tag.empty() || body.empty() || buttons.empty()) {
-			SKSE::log::warn("[DeDService][ASK] refused: tag / body / buttons empty -- S467");
-			return false;
-		}
-		auto* tasks = SKSE::GetTaskInterface();
-		if (!tasks) return false;
-		tasks->AddUITask([tag, body, buttons]() {
-			auto* fm = RE::MessageDataFactoryManager::GetSingleton();
-			auto* is = RE::InterfaceStrings::GetSingleton();
-			const auto* cr = fm && is ? fm->GetCreator<RE::MessageBoxData>(is->messageBoxData) : nullptr;
-			auto* mb = cr ? cr->Create() : nullptr;
-			if (!mb) {
-				SKSE::log::warn("[DeDService][ASK] no message box for tag={} -- S467", tag);
-				AskStore(tag, -1);   // S467b
-				EventPump::Emit("DeD_Ask", nullptr, -1.0f, tag);
-				return;
-			}
-			mb->callback = RE::BSTSmartPointer<RE::IMessageBoxCallback>(new AskAnswer(tag));
-			mb->bodyText = body.c_str();
-			for (const auto& b : buttons) mb->buttonText.push_back(b.c_str());
-			RE::MessageBoxMenu::QueueMessage(mb);
-			SKSE::log::info("[DeDService][ASK] shown tag={} buttons={} -- S467", tag, buttons.size());
-		});
-		return true;
+		return Choice::Ask(tag, "", body, Choice::ParseButtons(all), -1);
 	}
 
 	// S467b: the answer to AskChoice's box: -9 = not answered yet, else the button index (-1 = no box). Read once.
 	static std::int32_t DeD_AskAnswer(RE::StaticFunctionTag*, RE::BSFixedString a_tag)
 	{
-		const std::string tag = a_tag.c_str() ? a_tag.c_str() : "";
-		std::lock_guard lk(g_askMx);
-		const auto it = g_askAnswers.find(tag);
-		if (it == g_askAnswers.end()) return -9;
-		const int v = it->second;
-		g_askAnswers.erase(it);
-		return v;
+		return Choice::Answer(a_tag.c_str() ? a_tag.c_str() : "");
 	}
 
 	// S457 Director Mode spike (spec section 8): fire one action the Director way from the console.
@@ -755,7 +708,15 @@ namespace DeD
 		a_vm->RegisterFunction("ResetDowned", kScriptName, DeD_ResetDowned);
 		a_vm->RegisterFunction("GetPlaySeconds", kScriptName, DeD_GetPlaySeconds);   // S413
 		a_vm->RegisterFunction("HoldEffect", kScriptName, DeD_HoldEffect);           // S413
-		SKSE::log::info("[DeDService] Papyrus functions registered (68).");
+		a_vm->RegisterFunction("DomSetting", kScriptName, DeD_DomSetting, true);   // S478
+		a_vm->RegisterFunction("DomSetTrait", kScriptName, DeD_DomSetTrait, true);
+		a_vm->RegisterFunction("DomOn", kScriptName, DeD_DomOn, true);
+		a_vm->RegisterFunction("DomScore", kScriptName, DeD_DomScore);
+		a_vm->RegisterFunction("DomEdge", kScriptName, DeD_DomEdge);
+		a_vm->RegisterFunction("DomWord", kScriptName, DeD_DomWord);
+		a_vm->RegisterFunction("DomFeelsStronger", kScriptName, DeD_DomFeelsStronger);
+		a_vm->RegisterFunction("DomDescribe", kScriptName, DeD_DomDescribe);
+		SKSE::log::info("[DeDService] Papyrus functions registered (76).");
 		return true;
 	}
 }

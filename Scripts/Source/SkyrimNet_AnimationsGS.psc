@@ -513,6 +513,10 @@ EndEvent
 ; S457 L7: GS Poses in DeDService's module registry (cleared before every load; the load alias calls this again).
 Function RegisterWithFramework(String asWhy)
     Bool ok = DeDService.RegisterModule("gs-poses", Self, "idle.gs,pose.gs")
+    RegisterForModEvent("DeD_DT_ApproachMethod",     "OnDTApproachMethod")   ; S485 (DT-6b): Dirty Talk's approach methods
+    RegisterForModEvent("DeD_DT_ApproachMethodsAsk", "OnDTApproachMethodsAsk")
+    RegisterForModEvent("DeD_DT_ApproachRelease",    "OnDTApproachRelease")
+    _DTRegisterMethods()
     RegisterForModEvent("DeD_SelfTest", "OnDeDSelfTest")   ; S462: answer the Framework's self-test (init and every load)
     Debug.Trace("[SNAnimGS] module registry: gs-poses registered=" + ok + " (" + asWhy + ") -- S457 L7")
 EndFunction
@@ -651,6 +655,8 @@ EndFunction
 ; S438: the pose ring's pick (SNAnimGS_UI.dll, view "ring"). akTarget = the actor picked on step 1 (None =
 ; the player); asPose = the grid's pick string "GS<n>|desc|category". Captures the target the way
 ; OpenSelector / PanelSession do, then runs the grid's own pick path (every check and cue unchanged).
+Bool _DTPlayerFire = False   ; S493f: set only around Dirty Talk's approach pose call for the player
+
 Function RingPick(Actor akTarget, String asPose)
     _EnsurePools()
     _PendingNpcTarget = akTarget
@@ -1631,6 +1637,12 @@ EndFunction
 ; [REV-178b Leg 2.3] returns the FIRED lane mask (0 = no lane; callers gate
 ; narr-sensitive secondary cues on the narr bit). Void callers ignore it.
 Int Function _GSLaneFire(String asMode, Actor ak, Actor akTarget, String asDesc, String asReact, Bool abRandomLeg)
+    If _DTQuiet(ak) || _DTQuiet(akTarget)   ; S486 (D-DT99): the narr bit reads as taken, so no pair / general cue follows
+        _sModeGeneralDesc = ""
+        _akModeGeneralActor = None
+        Debug.Trace("[SNAnimGS] lane fan-out held back during a Dirty Talk approach (" + asMode + ", " + ak.GetDisplayName() + ") -- S486")
+        Return 1
+    EndIf
     String sPfx = "gsanim_sanguine_mode_"
     If asMode == "Sheogorath"
         sPfx = "gsanim_sheogorath_mode_"
@@ -3352,7 +3364,7 @@ Bool Function _PoseVibe(Actor ak, String vibe, String label, String sForceEvent 
         Debug.Trace("[SNAnimGS] pose fire refused: null actor (defensive guard, REV-166)")
         Return False
     EndIf
-    If ak == PlayerRef && StorageUtil.GetIntValue(None, "GSAnim.PlayerTargetable", 0) != 1
+    If ak == PlayerRef && !_DTPlayerFire && StorageUtil.GetIntValue(None, "GSAnim.PlayerTargetable", 0) != 1
         ; REV-166 2.2 sentinel: this was the one genuinely SILENT return in the pose
         ; fire chain (no receipt of any class) -- it now names itself in Trace.
         Debug.Trace("[SNAnimGS] pose fire refused: player actor (defensive guard, REV-166; PlayerTargetable OFF per A34c)")
@@ -3373,7 +3385,9 @@ Bool Function _PoseVibe(Actor ak, String vibe, String label, String sForceEvent 
     ; split is now mode-aware: mode 0 keeps it exactly — females pass, males only via
     ; _VibeMaleOK, unknown sex stays blocked, never a silent change on an unread value;
     ; mode 1 is the same table as the crosshair admission; mode 2 drops the gate).
-    If !_GenderAdmits(ak, vibe)
+    If _DTPlayerFire && ak == PlayerRef
+        Debug.Trace("[SNAnimGS] pose fire: the player poses in a Dirty Talk approach, the gender policy does not apply -- S494")
+    ElseIf !_GenderAdmits(ak, vibe)
         ; REV-137d 3.2 full-chain receipt: the gender-policy refusal is named (was a
         ; silent False on the muse/T3 lanes; the crosshair path has its notification).
         Debug.Trace("[SNAnimGS] pose fire refused: GENDER-POLICY (mode " + _GenderPolicy() \
@@ -6264,3 +6278,105 @@ Function CommandStopPose_Execute(Actor akInitiator, Actor akTarget)
         EndIf
     EndIf
 EndFunction
+
+; ==================== S485 (DT-6b, spec 8.4): Dirty Talk's approach methods ====================
+; The Explicit suggestion poses (approach-only: no LLM lane opens for them, D-DT37) and the picked vibe poses. Dirty
+; Talk sends DeD_DT_ApproachMethod (sender = the approacher, "ticket|owner|id|tag|target id|forced"); GS Poses holds
+; the pose and answers DeD_DT_ApproachMethodDone; DeD_DT_ApproachRelease lets the pose go. Dirty Talk applies its own
+; who-may-use-what rules (D-DT70), so the gender policy is not asked here (male Explicit suggestion: an in-game check).
+Function _DTRegisterMethods()
+    SendModEvent("DeD_DT_ApproachMethodReg", "GS53|gs-poses|opener|FM|x||Explicit: sex gesture|makes a blunt, unmistakable sex gesture at them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "GS54|gs-poses|opener|FM|x|cowgirl|Explicit: cowgirl suggestion|mimes riding them, cowgirl style", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "GS167|gs-poses|opener|FM|x|oral|Explicit: blowjob / handjob suggestion|mimes working them with a mouth and a hand", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "GS168|gs-poses|opener|FM|x|oral|Explicit: blowjob suggestion|mimes taking them in their mouth", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseDanceSexy|gs-poses|opener|FM|||Sexy dance|dances slowly and provocatively, for them alone", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseSeduce|gs-poses|opener|FM|||Seductive pose|strikes a seductive pose, weight on one hip, eyes on them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PosePresent|gs-poses|opener|FM|||Presenting pose|bends forward, presenting themself to them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseGroundSexy|gs-poses|opener|F|||Sultry sprawl|sprawls sultrily on the ground before them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseSelfTouch|gs-poses|opener|Fm|||Self-touch|touches themself, arousal worn openly", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseAroused|gs-poses|opener|M|||Crotch grab|grabs their crotch, showing how much they want them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseDrool|gs-poses|opener|m|||Drool|stares at them, practically drooling", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseDanceSexy|gs-poses|yes|FM|||Sexy dance|dances for them, slow and close", 0.0)   ; S493e (the user): a wider foreplay pool (NPCs only)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PosePresent|gs-poses|yes|FM|||Presenting pose|bends forward, presenting themself to them", 0.0)
+    SendModEvent("DeD_DT_ApproachMethodReg", "PoseSelfTouch|gs-poses|yes|Fm|||Self-touch|touches themself while they watch", 0.0)
+    Debug.Trace("[SNAnimGS] approach methods registered with Dirty Talk (11) -- S485")
+EndFunction
+
+Event OnDTApproachMethodsAsk(String asEventName, String asStr, Float afNum, Form akSender)
+    _DTRegisterMethods()
+EndEvent
+
+; S486 (D-DT99): a Dirty Talk approach method is running on this actor with appr.quiet on: our own cues hold back
+Bool Function _DTQuiet(Actor ak)
+    Return ak && StorageUtil.GetFloatValue(ak, "DeD.DT.QuietUntil", 0.0) > Utility.GetCurrentGameTime()
+EndFunction
+
+Function _DTQuietMark(Actor akA, Actor akT, Bool abOn)
+    Float until = 0.0
+    If abOn
+        until = Utility.GetCurrentGameTime() + 0.05
+    EndIf
+    If akA
+        StorageUtil.SetFloatValue(akA, "DeD.DT.QuietUntil", until)
+    EndIf
+    If akT
+        StorageUtil.SetFloatValue(akT, "DeD.DT.QuietUntil", until)
+    EndIf
+EndFunction
+
+Event OnDTApproachMethod(String asEventName, String asStr, Float afNum, Form akSender)
+    String[] f = StringUtil.Split(asStr, "|")
+    If f.Length < 6 || f[1] != "gs-poses"
+        Return
+    EndIf
+    Actor ak = akSender as Actor
+    String sId = f[2]
+    String res = "failed"
+    If ak && !ak.IsDead() && !_IsBusyElsewhere(ak)
+        If f.Length >= 7 && f[6] == "1"
+            _DTQuietMark(ak, None, True)
+            Debug.Trace("[SNAnimGS] approach method " + sId + ": GS Poses' own cues held back (appr.quiet) -- S486")
+        EndIf
+        If sId == "GS53" || sId == "GS54" || sId == "GS167" || sId == "GS168"
+            String sDesc = "sex gesture"
+            If sId == "GS54"
+                sDesc = "cowgirl suggestion"
+            ElseIf sId == "GS167"
+                sDesc = "suggesting blowjob/handjob"
+            ElseIf sId == "GS168"
+                sDesc = "suggesting blowjob"
+            EndIf
+            _PoseDirect(ak, sId, sDesc, "explicit")
+            res = "done"
+        Else
+            String sVibe = _MuseFireVibe(sId)
+            _DTPlayerFire = ak == PlayerRef   ; S493f (the user): the player approaching may pose too; only this call passes the player guard
+            If _DTPlayerFire
+                Debug.Trace("[SNAnimGS] approach method " + sId + ": the player poses (Dirty Talk approach) -- S493f")
+            EndIf
+            If sVibe != "" && _PoseVibe(ak, sVibe, _MuseFireLabel(sId), "", 2, None)
+                res = "done"
+            EndIf
+            _DTPlayerFire = False
+        EndIf
+        If res == "done"
+            StorageUtil.SetIntValue(ak, "DeD.DT.Posed", 1)
+        EndIf
+    EndIf
+    _DTQuietMark(ak, None, False)
+    Debug.Trace("[SNAnimGS] approach method " + sId + " -> " + res + " -- S485")
+    If ak
+        ak.SendModEvent("DeD_DT_ApproachMethodDone", f[0] + "|" + res, 0.0)
+    Else
+        SendModEvent("DeD_DT_ApproachMethodDone", f[0] + "|" + res, 0.0)
+    EndIf
+EndEvent
+
+Event OnDTApproachRelease(String asEventName, String asStr, Float afNum, Form akSender)
+    Actor ak = akSender as Actor
+    If ak && StorageUtil.GetIntValue(ak, "DeD.DT.Posed", 0) == 1
+        StorageUtil.SetIntValue(ak, "DeD.DT.Posed", 0)
+        _StopActorPose(ak, "dt-approach")
+        Debug.Trace("[SNAnimGS] approach pose released: " + ak.GetDisplayName() + " -- S485")
+    EndIf
+EndEvent

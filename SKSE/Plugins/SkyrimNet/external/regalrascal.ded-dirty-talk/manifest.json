@@ -1,0 +1,12 @@
+{
+  "id": "regalrascal.ded-dirty-talk",
+  "type": "bundle",
+  "title": "Delectatio et Dominium - DeD Dirty Talk",
+  "tagline": "Talk for intimate moments",
+  "description": "The prompts of the DeD Dirty Talk module: the cue card, scene talk, approaches and the relationship notes. Installed with the DeD Dirty Talk option.",
+  "author": "regalrascal",
+  "tags": ["nsfw"],
+  "nsfw": true,
+  "version": "0.7.0",
+  "min_skyrimnet_version": "0.25.0"
+}

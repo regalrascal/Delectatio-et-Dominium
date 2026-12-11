@@ -1,0 +1,15 @@
+[1/5] Building CXX object CMakeFiles\DeDService.dir\src\Plugin.cpp.obj
+[2/5] Building CXX object CMakeFiles\DeDService.dir\src\PanelHost.cpp.obj
+[3/5] Building CXX object CMakeFiles\DeDService.dir\src\Director.cpp.obj
+[4/5] Building CXX object CMakeFiles\DeDService.dir\src\PapyrusBinding.cpp.obj
+[5/5] Linking CXX shared library DeDService.dll
+Starting 1 compile threads for 1 files...
+Compiling "DeDService"...
+Starting assembly of DeDService
+0 error(s), 0 warning(s)
+Assembly succeeded
+
+Compilation succeeded.
+
+Batch compile of 1 files finished. 1 succeeded, 0 failed.
+BUILD SUCCEEDED

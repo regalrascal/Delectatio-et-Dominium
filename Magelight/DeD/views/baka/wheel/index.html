@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SNBaka Interaction Wheel</title>
+<!-- S487: the Baka interaction wheel. The wheel key opens it on the crosshair target, step 1 (what kind: the panel's
+     Interact tabs), then the same key (or a click) confirms the slice under the cursor: what kind -> which one, and
+     the last pick runs the action. The centre or Escape goes back one step (closes on step 1).
+     Pick sent: "<interact choice id>" (the menu's own ids), or "-1" = cancelled. Theme: dark red and antique gold. -->
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body { width: 100vw; height: 100vh; overflow: hidden; background: transparent;
+         font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, serif; }
+  #wrap { position: fixed; inset: 0; opacity: 0; pointer-events: none; transition: opacity .12s ease;
+          background: radial-gradient(circle at 50% 50%, rgba(70,4,14,.50) 0, rgba(30,0,6,.28) 34%, rgba(0,0,0,0) 62%); }
+  #wrap.visible { opacity: 1; pointer-events: all; }
+  svg { position: absolute; left: 50%; top: 50%; width: 900px; height: 760px; margin: -380px 0 0 -450px; overflow: visible; }
+  .slice { fill: url(#gSlice); stroke: rgba(212,166,74,.55); stroke-width: 1.5; cursor: pointer; }
+  .slice.on { fill: url(#gHot); stroke: #ffd98a; stroke-width: 2; }
+  .slice.dim { fill: url(#gDim); stroke: rgba(212,166,74,.2); cursor: default; }
+  .halo { fill: none; stroke: rgba(255,70,90,.55); stroke-width: 9; pointer-events: none; opacity: 0; }
+  .halo.on { opacity: 1; }
+  .label { fill: #f0d9bf; font-size: 18px; dominant-baseline: middle; pointer-events: none; letter-spacing: .03em;
+           paint-order: stroke; stroke: rgba(12,0,3,.9); stroke-width: 3.5px; }
+  .label.on { fill: #ffe6a8; }
+  .label.dim { fill: rgba(240,217,191,.35); }
+  .badge { fill: #ff8a7a; font-size: 11px; letter-spacing: .1em; }
+  .num { fill: rgba(240,217,191,.8); font-size: 13px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+  .num.on { fill: #ffe6a8; }
+  .rim { fill: none; stroke: #d4a64a; stroke-width: 1.6; pointer-events: none; }
+  .rimthin { fill: none; stroke: rgba(212,166,74,.5); stroke-width: 1; pointer-events: none; }
+  .beads { fill: none; stroke: rgba(230,190,110,.7); stroke-width: 2.2; stroke-dasharray: 1.5 7; stroke-linecap: round; pointer-events: none; }
+  .gem { fill: url(#gGem); stroke: #f2cf7e; stroke-width: 1; pointer-events: none; }
+  .flour { fill: #d4a64a; stroke: rgba(40,0,8,.9); stroke-width: 1; pointer-events: none; }
+  .hub { fill: url(#gHub); stroke: #d4a64a; stroke-width: 1.8; cursor: pointer; }
+  .hub.on { stroke: #ffd98a; stroke-width: 2.4; }
+  .star { fill: rgba(212,166,74,.06); stroke: rgba(212,166,74,.2); stroke-width: 1; pointer-events: none; }
+  .hubhead { fill: rgba(240,206,140,.85); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             letter-spacing: .14em; text-transform: uppercase; }
+  .hubtext { fill: #fbe9d0; font-size: 16px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             paint-order: stroke; stroke: rgba(12,0,3,.85); stroke-width: 3px; }
+  .hubhint { fill: rgba(240,206,140,.6); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             letter-spacing: .06em; }
+</style>
+</head>
+<body>
+<div id="wrap"><svg id="ring" viewBox="-450 -380 900 760"></svg></div>
+<script>
+var R_OUT = 230, R_IN = 112, DEAD = 104, R_LABEL = 272;
+var NS = 'http://www.w3.org/2000/svg';
+// Draft texts (register entry 165): the user pens the wording in game.
+var T_STEP = ['What kind?', 'Which one?'], T_BACK = 'Back', T_CANCEL = 'Cancel', T_QTE = 'QTE';
+
+var _d = { target: '', groups: [] };
+var _stage = 0, _g = -1, _items = [], _hot = -1, _open = false, _sent = false;
+
+function _el(n, a) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); return e; }
+function _pt(r, ang) { return [r * Math.sin(ang), -r * Math.cos(ang)]; }   // 0 = up, clockwise
+
+function _arc(a0, a1, ro, ri) {
+  ro = ro || R_OUT; ri = ri || R_IN;
+  var o0 = _pt(ro, a0), o1 = _pt(ro, a1), i1 = _pt(ri, a1), i0 = _pt(ri, a0);
+  var big = (a1 - a0) > Math.PI ? 1 : 0;
+  if (_items.length === 1) {
+    return 'M 0 ' + (-ro) + ' A ' + ro + ' ' + ro + ' 0 1 1 0 ' + ro + ' A ' + ro + ' ' + ro + ' 0 1 1 0 ' + (-ro) +
+           ' M 0 ' + (-ri) + ' A ' + ri + ' ' + ri + ' 0 1 0 0 ' + ri + ' A ' + ri + ' ' + ri + ' 0 1 0 0 ' + (-ri) + ' Z';
+  }
+  return 'M ' + o0[0] + ' ' + o0[1] + ' A ' + ro + ' ' + ro + ' 0 ' + big + ' 1 ' + o1[0] + ' ' + o1[1] +
+         ' L ' + i1[0] + ' ' + i1[1] + ' A ' + ri + ' ' + ri + ' 0 ' + big + ' 0 ' + i0[0] + ' ' + i0[1] + ' Z';
+}
+
+// Gradients: the slices darken toward the hub and warm toward the rim.
+function _defs(svg) {
+  var defs = _el('defs', {});
+  function rad(id, stops, user) {
+    var g = _el('radialGradient', user ? { id: id, gradientUnits: 'userSpaceOnUse', cx: 0, cy: 0, r: R_OUT, fx: 0, fy: 0 }
+                                       : { id: id, cx: '50%', cy: '40%', r: '65%' });
+    for (var i = 0; i < stops.length; i++) g.appendChild(_el('stop', { offset: stops[i][0], 'stop-color': stops[i][1], 'stop-opacity': stops[i][2] }));
+    defs.appendChild(g);
+  }
+  var f = R_IN / R_OUT;
+  rad('gSlice', [[0, '#0d0205', .92], [f, '#16030a', .92], [0.82, '#33070f', .93], [1, '#55101d', .95]], true);
+  rad('gHot',   [[0, '#3a0710', .95], [f, '#4f0a17', .95], [0.78, '#8e1a2c', .96], [1, '#c8364a', .97]], true);
+  rad('gDim',   [[0, '#0d0205', .5], [1, '#2a060d', .5]], true);
+  rad('gHub',   [[0, '#3d0a14', .96], [0.7, '#1c0308', .96], [1, '#0b0103', .97]], false);
+  rad('gGem',   [[0, '#ffb3a8', 1], [0.45, '#e0283f', 1], [1, '#5a0410', 1]], false);
+  svg.appendChild(defs);
+}
+
+// The frame around the slices: gold rims, a bead ring, cardinal flourishes and garnets between the slices.
+function _decor(svg, n, step) {
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 20, 'class': 'rimthin' }));
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 13, 'class': 'beads' }));
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 6, 'class': 'rim' }));
+  for (var c = 0; c < 4; c++) {
+    var a = c * Math.PI / 2, tip = _pt(R_OUT + 30, a), l = _pt(R_OUT + 16, a - 0.035), r = _pt(R_OUT + 16, a + 0.035), b = _pt(R_OUT + 9, a);
+    svg.appendChild(_el('path', { d: 'M ' + tip[0] + ' ' + tip[1] + ' L ' + l[0] + ' ' + l[1] + ' L ' + b[0] + ' ' + b[1] + ' L ' + r[0] + ' ' + r[1] + ' Z', 'class': 'flour' }));
+  }
+}
+
+function _gems(svg, n, step) {
+  if (n < 2) return;
+  for (var i = 0; i < n; i++) {
+    var a = i * step - step / 2, p = _pt(R_OUT + 6, a), s = n > 12 ? 4 : 6;
+    svg.appendChild(_el('path', { d: 'M ' + p[0] + ' ' + (p[1] - s) + ' L ' + (p[0] + s * .7) + ' ' + p[1] + ' L ' + p[0] + ' ' + (p[1] + s) +
+      ' L ' + (p[0] - s * .7) + ' ' + p[1] + ' Z', 'class': 'gem', transform: 'rotate(' + (a * 180 / Math.PI) + ' ' + p[0] + ' ' + p[1] + ')' }));
+  }
+}
+
+function _star(svg, r1, r2, pts) {
+  var d = '';
+  for (var i = 0; i < pts * 2; i++) {
+    var p = _pt(i % 2 ? r2 : r1, i * Math.PI / pts);
+    d += (i ? ' L ' : 'M ') + p[0] + ' ' + p[1];
+  }
+  svg.appendChild(_el('path', { d: d + ' Z', 'class': 'star' }));
+}
+
+// The items of the current step: {label, badge, dim}
+function _fill() {
+  _items = [];
+  if (_stage === 0) {
+    for (var i = 0; i < _d.groups.length; i++)
+      _items.push({ label: _d.groups[i].label, dim: !(_d.groups[i].items || []).length });
+  } else {
+    var it = (_d.groups[_g] && _d.groups[_g].items) || [];
+    for (var p = 0; p < it.length; p++) _items.push({ label: it[p].label, badge: it[p].badge || '', dim: false });
+  }
+}
+
+function _build() {
+  _fill();
+  var svg = document.getElementById('ring');
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  _defs(svg);
+  var n = _items.length, step = 2 * Math.PI / Math.max(n, 1);
+  var many = n > 10;
+  _decor(svg, n, step);
+  for (var i = 0; i < n; i++) {
+    var a0 = i * step - step / 2, a1 = a0 + step;
+    svg.appendChild(_el('path', { d: _arc(a0, a1, R_OUT + 2, R_IN - 2), 'class': 'halo', 'data-i': i, 'fill-rule': 'evenodd' }));
+    var s = _el('path', { d: _arc(a0, a1), 'class': 'slice' + (_items[i].dim ? ' dim' : ''), 'data-i': i, 'fill-rule': 'evenodd' });
+    (function (k) { s.addEventListener('click', function (e) { e.stopPropagation(); _setHot(k); _press(); }); })(i);
+    svg.appendChild(s);
+  }
+  _gems(svg, n, step);
+  for (var j = 0; j < n; j++) {
+    var mid = j * step, lp = _pt(R_LABEL, mid), sn = Math.sin(mid);
+    var anchor = Math.abs(sn) < 0.15 ? 'middle' : (sn > 0 ? 'start' : 'end');
+    var t = _el('text', { x: lp[0], y: lp[1] + (Math.abs(sn) < 0.15 ? (Math.cos(mid) > 0 ? -8 : 8) : 0),
+                          'class': 'label' + (_items[j].dim ? ' dim' : ''), 'data-i': j, 'text-anchor': anchor });
+    t.appendChild(document.createTextNode(_items[j].label));
+    if (_items[j].badge) {
+      var b = _el('tspan', { 'class': 'badge', dx: 6 });
+      b.textContent = T_QTE;
+      t.appendChild(b);
+    }
+    svg.appendChild(t);
+    if (many) {
+      var np = _pt((R_OUT + R_IN) / 2, mid);
+      var nt = _el('text', { x: np[0], y: np[1], 'class': 'num', 'data-i': j });
+      nt.textContent = String(j + 1);
+      svg.appendChild(nt);
+    }
+  }
+  var hub = _el('circle', { cx: 0, cy: 0, r: R_IN - 8, 'class': 'hub', id: 'hub' });
+  hub.addEventListener('click', function (e) { e.stopPropagation(); _back(); });
+  svg.appendChild(hub);
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_IN - 16, 'class': 'rimthin' }));
+  _star(svg, R_IN - 22, R_IN - 52, 8);
+  svg.appendChild(_el('text', { x: 0, y: -40, 'class': 'hubhead', id: 'hubhead' }));
+  svg.appendChild(_el('text', { x: 0, y: -4, 'class': 'hubtext', id: 'hubtext' }));
+  svg.appendChild(_el('text', { x: 0, y: 18, 'class': 'hubtext', id: 'hubtext2' }));
+  svg.appendChild(_el('text', { x: 0, y: 46, 'class': 'hubhint', id: 'hubhint' }));
+  _setHot(-1);
+}
+
+function _crumb() {
+  var c = [];
+  if (_d.target) c.push(_d.target);
+  if (_stage >= 1 && _d.groups[_g]) c.push(_d.groups[_g].label);
+  return c.join(' / ');
+}
+
+function _two(s) {
+  if (s.length <= 18) return [s, ''];
+  var m = Math.floor(s.length / 2), at = -1;
+  for (var k = 0; k < m; k++) { if (s[m + k] === ' ') { at = m + k; break; } if (s[m - k] === ' ') { at = m - k; break; } }
+  if (at < 0) return [s, ''];
+  var b = s.slice(at + 1);
+  if (b.length > 22) b = b.slice(0, 20) + '...';
+  return [s.slice(0, at), b];
+}
+
+function _setHot(i) {
+  _hot = i;
+  var nodes = document.querySelectorAll('#ring [data-i]');
+  for (var k = 0; k < nodes.length; k++) nodes[k].classList.toggle('on', +nodes[k].getAttribute('data-i') === i);
+  var hub = document.getElementById('hub');
+  if (hub) hub.classList.toggle('on', i < 0);
+  var head = document.getElementById('hubhead'), t1 = document.getElementById('hubtext'),
+      t2 = document.getElementById('hubtext2'), hint = document.getElementById('hubhint');
+  if (!head) return;
+  head.textContent = _crumb() || T_STEP[_stage];
+  var main = T_STEP[_stage], sub = '';
+  if (i >= 0 && _items[i]) {
+    var two = _two(_items[i].label);
+    main = two[0]; sub = two[1];
+    hint.textContent = _items[i].badge ? T_QTE : '';
+  } else {
+    hint.textContent = _stage === 0 ? T_CANCEL : T_BACK;
+  }
+  t1.textContent = main;
+  t2.textContent = sub;
+}
+
+function _aim(x, y) {
+  if (!_open || !_items.length) return;
+  var dx = x - window.innerWidth / 2, dy = y - window.innerHeight / 2;
+  if (Math.sqrt(dx * dx + dy * dy) < DEAD) { if (_hot !== -1) _setHot(-1); return; }
+  var ang = Math.atan2(dx, -dy);
+  if (ang < 0) ang += 2 * Math.PI;
+  var step = 2 * Math.PI / _items.length;
+  var h = Math.floor(((ang + step / 2) % (2 * Math.PI)) / step);
+  if (h !== _hot) _setHot(h);
+}
+
+function _finish(v) {
+  if (_sent) return;
+  _sent = true; _open = false;
+  document.getElementById('wrap').classList.remove('visible');
+  if (typeof window.snbaka_chose === 'function') window.snbaka_chose(String(v));
+  else console.log('[SNBaka] wheel =', v, '(snbaka_chose unavailable in browser preview)');
+}
+
+function _back() {
+  if (!_open) return;
+  if (_stage === 0) { _finish('-1'); return; }
+  _stage = 0;
+  _build();
+}
+
+// Confirm the slice under the cursor (the wheel key or a click); in the centre = back.
+function _press() {
+  if (!_open) return;
+  if (_hot < 0 || !_items[_hot]) { _back(); return; }
+  if (_items[_hot].dim) return;
+  if (_stage === 0) { _g = _hot; _stage = 1; _build(); return; }
+  _finish(_d.groups[_g].items[_hot].id);
+}
+
+// C++ entry: snbaka_wheel_open('{"target":"Lydia","groups":[{"id":"affection","label":"Affection","items":[{"id":"0","label":"Back Hug"}]}]}')
+window.snbaka_wheel_open = function (json) {
+  var d = {};
+  if (json && typeof json === 'object') d = json;
+  else { try { d = JSON.parse(json); } catch (e) { d = {}; } }
+  _d = { target: d.target || '', groups: d.groups || [] };
+  _stage = 0; _g = -1; _sent = false; _open = true;
+  _build();
+  document.getElementById('wrap').classList.add('visible');
+};
+
+// C++ (the wheel key was pressed again while the wheel is open).
+window.snbaka_wheel_press = function () { _press(); };
+
+document.addEventListener('mousemove', function (e) { _aim(e.clientX, e.clientY); });
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') { e.preventDefault(); _back(); }
+});
+document.getElementById('wrap').addEventListener('click', function () { _press(); });
+
+// Browser preview (inert inside Skyrim: Magelight installs window.__MAGELIGHT__ before page scripts)
+(function () {
+  if (typeof window.snbaka_chose === 'function') return;
+  if (location.href.indexOf('file:///views/') === 0 || typeof window.__MAGELIGHT__ === 'object') return;
+  window.snbaka_wheel_open({ target: 'Lydia', groups: [
+    { id: 'affection', label: 'Affection', items: [{ id: '0', label: 'Back Hug' }, { id: '1', label: 'Front Hug' }, { id: '24', label: 'Arm Hold' },
+      { id: '2', label: 'Kiss' }, { id: '3', label: 'Flirt' }, { id: '16', label: 'Caress Face' }, { id: '17', label: 'Tease Breasts' },
+      { id: '18', label: 'Tease Below' }, { id: '12', label: 'Ogle Body' }] },
+    { id: 'forced', label: 'Forced', items: [{ id: '4', label: 'Grab Hold', badge: 'QTE' }, { id: '5', label: 'Struggle', badge: 'QTE' },
+      { id: '6', label: 'Choke Behind', badge: 'QTE' }, { id: '7', label: 'Womb Hit' }, { id: '8', label: 'Forced Kiss' },
+      { id: '13', label: 'Drunk Exploit', badge: 'QTE' }, { id: '14', label: 'Drug Food' }] },
+    { id: 'sexual', label: 'Sexual', items: [{ id: '9', label: 'Spank' }, { id: '10', label: 'Touch Chest' }, { id: '11', label: 'Examine' },
+      { id: '19', label: 'Suck Breasts' }, { id: '20', label: 'Suck Privates' }, { id: '21', label: 'Play Privates' }, { id: '15', label: 'Fondle' },
+      { id: '22', label: 'Investigate' }, { id: '23', label: 'Inspect' }] }] });
+})();
+</script>
+</body>
+</html>

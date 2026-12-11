@@ -1,0 +1,38 @@
+{
+  "schema": 2,
+  "id": "dirtytalk",
+  "name": "Dirty Talk",
+  "requiresDll": "DeDDirtyTalk.dll",
+  "panel": {
+    "tagline": "say it out loud",
+    "order": 70,
+    "rules": []
+  },
+  "views": [
+    {
+      "name": "choice",
+      "page": "views/dirtytalk/choice/index.html",
+      "layer": "popup",
+      "listeners": [
+        "dedt_chose"
+      ],
+      "captureEscape": true
+    }
+  ],
+  "director": {
+    "group": "Dirty Talk",
+    "actions": [
+      {
+        "action": "DirtyTalkApproach",
+        "label": "Approach",
+        "event": "DeD_DT_ApproachStart",
+        "subject": "npc_or_player",
+        "target": "required",
+        "targetKinds": [
+          "player",
+          "npc"
+        ]
+      }
+    ]
+  }
+}

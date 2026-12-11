@@ -1,0 +1,13 @@
+{% if render_mode == "full" or render_mode == "thoughts" or render_mode == "transform" %}
+{# DeD Dirty Talk - relationship lines in the bio (spec 6.9, S479). The native decorator ded_dt_bio_relations returns
+   one line per DeD relationship tag the actor holds (both sides of each tag are written), "" without tags, with
+   "Relationships in character bios" off, with Dirty Talk off, outside a scene (S481: only for someone in or watching one),
+   and always for a child. DRAFT text (register entry 157). #}
+{% if actorUUID and actorUUID != 0 %}
+{% set dedRels = ded_dt_bio_relations(actorUUID) %}
+{% if dedRels and dedRels != "" %}
+## Personal Ties
+{{ dedRels }}
+{% endif %}
+{% endif %}
+{% endif %}

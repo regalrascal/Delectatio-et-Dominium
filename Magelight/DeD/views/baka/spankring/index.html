@@ -3,24 +3,34 @@
 <head>
 <meta charset="UTF-8">
 <title>SNBaka Spank Ring</title>
-<!-- S418: hold the spank key in a scene. Move the mouse toward a name and release the key (or click a name).
+<!-- S487: themed dark red and antique gold (the Baka wheel's frame).
+     S418: hold the spank key in a scene. Move the mouse toward a name and release the key (or click a name).
      Release in the middle, Escape or a click in the middle cancels. Picks: "<index>", "you" or "-1". -->
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   body { width: 100vw; height: 100vh; overflow: hidden; background: transparent;
          font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, serif; }
-  #wrap { position: fixed; inset: 0; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+  #wrap { position: fixed; inset: 0; opacity: 0; pointer-events: none; transition: opacity .12s ease;
+          background: radial-gradient(circle at 50% 50%, rgba(70,4,14,.45) 0, rgba(30,0,6,.22) 30%, rgba(0,0,0,0) 48%); }
   #wrap.visible { opacity: 1; pointer-events: all; }
   svg { position: absolute; left: 50%; top: 50%; width: 560px; height: 560px; margin: -280px 0 0 -280px; overflow: visible; }
-  .slice { fill: rgba(14,10,5,.86); stroke: rgba(139,105,20,.55); stroke-width: 1.5; cursor: pointer; transition: fill .08s ease; }
-  .slice.on { fill: rgba(92,48,30,.92); stroke: #c4a248; }
-  .slice.you.on { fill: rgba(60,40,70,.92); }
-  .label { fill: #d6c8a8; font-size: 19px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; letter-spacing: .04em; }
-  .label.on { fill: #f0deb0; }
-  .hub { fill: rgba(8,6,3,.9); stroke: rgba(139,105,20,.45); stroke-width: 1.5; cursor: pointer; }
-  .hub.on { stroke: #c4a248; }
-  .hubtext { fill: rgba(214,200,168,.7); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
-             letter-spacing: .05em; text-transform: uppercase; }
+  .slice { fill: url(#gSlice); stroke: rgba(212,166,74,.55); stroke-width: 1.5; cursor: pointer; }
+  .slice.on { fill: url(#gHot); stroke: #ffd98a; stroke-width: 2; }
+  .slice.you.on { fill: url(#gYou); }
+  .halo { fill: none; stroke: rgba(255,70,90,.55); stroke-width: 9; pointer-events: none; opacity: 0; }
+  .halo.on { opacity: 1; }
+  .label { fill: #f0d9bf; font-size: 19px; text-anchor: middle; dominant-baseline: middle; pointer-events: none; letter-spacing: .04em;
+           paint-order: stroke; stroke: rgba(12,0,3,.9); stroke-width: 3.5px; }
+  .label.on { fill: #ffe6a8; }
+  .rim { fill: none; stroke: #d4a64a; stroke-width: 1.6; pointer-events: none; }
+  .rimthin { fill: none; stroke: rgba(212,166,74,.5); stroke-width: 1; pointer-events: none; }
+  .beads { fill: none; stroke: rgba(230,190,110,.7); stroke-width: 2.2; stroke-dasharray: 1.5 7; stroke-linecap: round; pointer-events: none; }
+  .gem { fill: url(#gGem); stroke: #f2cf7e; stroke-width: 1; pointer-events: none; }
+  .flour { fill: #d4a64a; stroke: rgba(40,0,8,.9); stroke-width: 1; pointer-events: none; }
+  .hub { fill: url(#gHub); stroke: #d4a64a; stroke-width: 1.8; cursor: pointer; }
+  .hub.on { stroke: #ffd98a; stroke-width: 2.4; }
+  .hubtext { fill: rgba(240,206,140,.85); font-size: 11px; text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+             letter-spacing: .08em; text-transform: uppercase; }
 </style>
 </head>
 <body>
@@ -36,21 +46,66 @@ var T_HUB_CLICK = 'Click to spank';   // S469 draft (register entry 148): the hu
 function _el(n, a) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); return e; }
 function _pt(r, ang) { return [r * Math.sin(ang), -r * Math.cos(ang)]; }   // 0 = up, clockwise
 
-function _arc(a0, a1) {
-  var o0 = _pt(R_OUT, a0), o1 = _pt(R_OUT, a1), i1 = _pt(R_IN, a1), i0 = _pt(R_IN, a0);
+function _arc(a0, a1, ro, ri) {
+  ro = ro || R_OUT; ri = ri || R_IN;
+  var o0 = _pt(ro, a0), o1 = _pt(ro, a1), i1 = _pt(ri, a1), i0 = _pt(ri, a0);
   var big = (a1 - a0) > Math.PI ? 1 : 0;
   if (_items.length === 1) {   // one slice: a full ring
-    return 'M 0 ' + (-R_OUT) + ' A ' + R_OUT + ' ' + R_OUT + ' 0 1 1 0 ' + R_OUT + ' A ' + R_OUT + ' ' + R_OUT + ' 0 1 1 0 ' + (-R_OUT) +
-           ' M 0 ' + (-R_IN) + ' A ' + R_IN + ' ' + R_IN + ' 0 1 0 0 ' + R_IN + ' A ' + R_IN + ' ' + R_IN + ' 0 1 0 0 ' + (-R_IN) + ' Z';
+    return 'M 0 ' + (-ro) + ' A ' + ro + ' ' + ro + ' 0 1 1 0 ' + ro + ' A ' + ro + ' ' + ro + ' 0 1 1 0 ' + (-ro) +
+           ' M 0 ' + (-ri) + ' A ' + ri + ' ' + ri + ' 0 1 0 0 ' + ri + ' A ' + ri + ' ' + ri + ' 0 1 0 0 ' + (-ri) + ' Z';
   }
-  return 'M ' + o0[0] + ' ' + o0[1] + ' A ' + R_OUT + ' ' + R_OUT + ' 0 ' + big + ' 1 ' + o1[0] + ' ' + o1[1] +
-         ' L ' + i1[0] + ' ' + i1[1] + ' A ' + R_IN + ' ' + R_IN + ' 0 ' + big + ' 0 ' + i0[0] + ' ' + i0[1] + ' Z';
+  return 'M ' + o0[0] + ' ' + o0[1] + ' A ' + ro + ' ' + ro + ' 0 ' + big + ' 1 ' + o1[0] + ' ' + o1[1] +
+         ' L ' + i1[0] + ' ' + i1[1] + ' A ' + ri + ' ' + ri + ' 0 ' + big + ' 0 ' + i0[0] + ' ' + i0[1] + ' Z';
+}
+
+// S487 theme (dark red and antique gold, shared with the Baka wheel).
+function _defs(svg) {
+  var defs = _el('defs', {});
+  function rad(id, stops, user) {
+    var g = _el('radialGradient', user ? { id: id, gradientUnits: 'userSpaceOnUse', cx: 0, cy: 0, r: R_OUT, fx: 0, fy: 0 }
+                                       : { id: id, cx: '50%', cy: '40%', r: '65%' });
+    for (var i = 0; i < stops.length; i++) g.appendChild(_el('stop', { offset: stops[i][0], 'stop-color': stops[i][1], 'stop-opacity': stops[i][2] }));
+    defs.appendChild(g);
+  }
+  var f = R_IN / R_OUT;
+  rad('gSlice', [[0, '#0d0205', .92], [f, '#16030a', .92], [0.82, '#33070f', .93], [1, '#55101d', .95]], true);
+  rad('gHot',   [[0, '#3a0710', .95], [f, '#4f0a17', .95], [0.78, '#8e1a2c', .96], [1, '#c8364a', .97]], true);
+  rad('gYou',   [[0, '#24081e', .95], [f, '#33092a', .95], [0.78, '#6a1650', .96], [1, '#9a2a74', .97]], true);
+  rad('gHub',   [[0, '#3d0a14', .96], [0.7, '#1c0308', .96], [1, '#0b0103', .97]], false);
+  rad('gGem',   [[0, '#ffb3a8', 1], [0.45, '#e0283f', 1], [1, '#5a0410', 1]], false);
+  svg.appendChild(defs);
+}
+
+// The frame: gold rims, a bead ring, cardinal flourishes and garnets between the slices.
+function _decor(svg, n, step) {
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 18, 'class': 'rimthin' }));
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 12, 'class': 'beads' }));
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_OUT + 6, 'class': 'rim' }));
+  for (var c = 0; c < 4; c++) {
+    var a = c * Math.PI / 2, tip = _pt(R_OUT + 28, a), l = _pt(R_OUT + 15, a - 0.035), r = _pt(R_OUT + 15, a + 0.035), b = _pt(R_OUT + 9, a);
+    svg.appendChild(_el('path', { d: 'M ' + tip[0] + ' ' + tip[1] + ' L ' + l[0] + ' ' + l[1] + ' L ' + b[0] + ' ' + b[1] + ' L ' + r[0] + ' ' + r[1] + ' Z', 'class': 'flour' }));
+  }
+}
+
+function _gems(svg, n, step) {
+  if (n < 2) return;
+  for (var i = 0; i < n; i++) {
+    var a = i * step - step / 2, p = _pt(R_OUT + 6, a), s = 6;
+    svg.appendChild(_el('path', { d: 'M ' + p[0] + ' ' + (p[1] - s) + ' L ' + (p[0] + s * .7) + ' ' + p[1] + ' L ' + p[0] + ' ' + (p[1] + s) +
+      ' L ' + (p[0] - s * .7) + ' ' + p[1] + ' Z', 'class': 'gem', transform: 'rotate(' + (a * 180 / Math.PI) + ' ' + p[0] + ' ' + p[1] + ')' }));
+  }
 }
 
 function _build() {
   var svg = document.getElementById('ring');
   while (svg.firstChild) svg.removeChild(svg.firstChild);
+  _defs(svg);
   var n = _items.length, step = 2 * Math.PI / n;
+  _decor(svg, n, step);
+  for (var h = 0; h < n; h++) {
+    var h0 = h * step - step / 2;
+    svg.appendChild(_el('path', { d: _arc(h0, h0 + step, R_OUT + 2, R_IN - 2), 'class': 'halo', 'data-i': h, 'fill-rule': 'evenodd' }));
+  }
   for (var i = 0; i < n; i++) {
     var a0 = i * step - step / 2, a1 = a0 + step;
     var s = _el('path', { d: _arc(a0, a1), 'class': 'slice' + (_items[i].id === 'you' ? ' you' : ''), 'data-i': i });
@@ -62,9 +117,11 @@ function _build() {
     t.textContent = _items[i].label;
     svg.appendChild(t);
   }
+  _gems(svg, n, step);
   var hub = _el('circle', { cx: 0, cy: 0, r: R_IN - 6, 'class': 'hub', id: 'hub' });
   hub.addEventListener('click', function (e) { e.stopPropagation(); _finish('-1'); });
   svg.appendChild(hub);
+  svg.appendChild(_el('circle', { cx: 0, cy: 0, r: R_IN - 13, 'class': 'rimthin' }));
   var ht = _el('text', { x: 0, y: 0, 'class': 'hubtext', id: 'hubtext' });
   ht.textContent = T_HUB_IDLE;
   svg.appendChild(ht);

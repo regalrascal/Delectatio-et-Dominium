@@ -1,0 +1,10 @@
+{# DeD Dirty Talk - the cue card (spec 4.1, leg DT-3). The native decorator ded_dt_card returns the finished text for an
+   adult in a scene or watching one, and "" for everyone else. Lane actor npc.UUID (0520 precedent); the modes full,
+   thoughts and transform reach a native decorator (spec R3). DRAFT wording (register Entry 92). #}
+{% if render_mode == "full" or render_mode == "thoughts" or render_mode == "transform" %}
+{% set dedCard = ded_dt_card(npc.UUID) %}
+{% if dedCard and dedCard != "" %}
+## Your Cue Card For This Scene
+{{ dedCard }}
+{% endif %}
+{% endif %}

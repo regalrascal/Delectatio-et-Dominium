@@ -14,6 +14,8 @@
 #include "Registry.h"
 #include "ModuleBridge.h"   // S457 L4
 #include "Director.h"       // S457 Director Mode
+#include "Dominance.h"      // S478
+#include "Choice.h"         // S491
 
 #include <atomic>
 #include <filesystem>
@@ -387,8 +389,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                         DeD::ActorContextStore::GetSingleton().PublicFormIDToUUID ? "LIVE" : "MISS-only");
                     DeD::RegisterRoleDecorator(hSN, snVer);   // S409
                     DeD::RegisterPairDecorators(hSN, snVer);  // S451
+                    DeD::Dominance::Init(hSN, snVer);         // S478
                 } else {
                     SKSE::log::info("[DeDService] SkyrimNet not loaded -- ActorContext MISS-only.");
+                    DeD::Dominance::Init(nullptr, 0);   // S478
                 }
             }
             {
@@ -401,6 +405,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                 DeD::ModuleRegistry::GetSingleton().Load(dedRoot);
                 DeD::UIHost::GetSingleton().Init(dedRoot);
                 DeD::ModuleBridge::Init();   // S457 L4: Papyrus-only modules served by the framework
+                DeD::Choice::Init();         // S491: the shared choice page (framework.choice)
             }
             // Tattoo-overhaul T2 (S330): the Phantasm client for live previews (soft dependency, D-T4).
             DeD::Preview::GetSingleton().Init();
@@ -408,6 +413,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
         case SKSE::MessagingInterface::kPreLoadGame:
             DeD::Struggle::OnPreLoad();   // S453
             DeD::Registry::GetSingleton().Clear();   // S457: the hosts register again from their OnPlayerLoadGame
+            DeD::Dominance::OnPreLoad();             // S478: Dirty Talk pushes the traits again
             break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:

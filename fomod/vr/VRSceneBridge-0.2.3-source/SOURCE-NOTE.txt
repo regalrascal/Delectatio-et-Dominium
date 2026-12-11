@@ -1,0 +1,6 @@
+VRSceneBridge 0.2.3 source (GPL-3.0), by UniteK - carried with the DLL that DeD's FOMOD can install.
+Unchanged from UniteK's source archive VRSceneBridge-v0.2.3-source.zip, except:
+ - vendor/CommonLibVR is left out (25 MB): a copy of the public CommonLibVR (alandtse/CommonLibVR); its files are
+   listed in source-vendor-files.txt.
+ - logs/ is left out.
+Build: see README.md and build.cmd (VS 2022+, CMake, vcpkg).

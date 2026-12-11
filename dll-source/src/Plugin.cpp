@@ -17,7 +17,19 @@ public:
 
     RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event,
                                           RE::BSTEventSource<RE::InputEvent*>*) override {
-        if (!a_event || !DeDPanelClient::IsMenuOpen())
+        if (!a_event)
+            return RE::BSEventNotifyControl::kContinue;
+        // S487: the interaction wheel key (MCM key codes: keyboard = DX scan code, mouse = 256 + button).
+        for (auto* ev = *a_event; ev; ev = ev->next) {
+            if (ev->GetEventType() != RE::INPUT_EVENT_TYPE::kButton) continue;
+            const auto dev = ev->GetDevice();
+            if (dev != RE::INPUT_DEVICE::kKeyboard && dev != RE::INPUT_DEVICE::kMouse) continue;
+            auto* btn = ev->AsButtonEvent();
+            if (!btn || !btn->IsDown()) continue;
+            const std::uint32_t code = btn->GetIDCode() + (dev == RE::INPUT_DEVICE::kMouse ? 256u : 0u);
+            if (DeDPanelClient::HandleWheelKey(code)) return RE::BSEventNotifyControl::kStop;
+        }
+        if (!DeDPanelClient::IsMenuOpen())
             return RE::BSEventNotifyControl::kContinue;
 
         for (auto* ev = *a_event; ev; ev = ev->next) {            
@@ -95,6 +107,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             DeDPanelClient::RestoreTrackedCollision();
             // Magelight Phase 2 leg 5: the SlaveTats panel handler + the automatic pack rescan.
             DeDPanelClient::OnGameLoaded();
+            DeDPanelClient::ReadWheelConfig();   // S487: the interaction wheel key of this save
             break;
         }
     });

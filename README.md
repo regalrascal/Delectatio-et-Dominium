@@ -19,15 +19,24 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-067) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-070) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Incompatible](#incompatible) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.6.7
+What's new in 0.7.0
 -------------------
+
+**0.7.0 "Talk Dirty to Me" (beta)** - a beta release for community testing ahead of the Plugin Hub release; feedback
+and bug reports are very welcome. Run the installer again, choose Replace, and tick **DeD Dirty Talk**.
+- **DeD Dirty Talk (new module):** everyone in or watching a sex scene gets a short cue card (who the others are to them,
+  their kinks and nature, how aroused they are), quiet scenes fill with talk by turns, and aroused characters can walk up
+  to someone and make a pass. You can approach too, and take someone by force with Baka. Kinks, a Sexual behavior tab
+  (orientation and SeverActions' traits), relationship tags, your own kinks and elements: all in the DeD menu.
+- **Baka:** stripped clothes are held until they are given back; a new interaction wheel.
+- **Everyone:** DeD's questions open a card styled like the DeD menu; an optional VR camera fix (VRSceneBridge, by UniteK).
 
 **0.6.7 "Director's Cut"** - run the installer again and choose Replace; make sure the new module plugins
 (DeD_Cum.esp, DeD_FHU.esp, DeD_SlaveTats.esp) are enabled.
@@ -247,6 +256,17 @@ Features
   maximum inflation is used.
 - **OStim drives its own fills;** no SexLab bridge needed.
 
+### DeD Dirty Talk — characters with something to say
+- **A cue card** for everyone in or watching a scene: who the others are to them, what is going on that matters to them,
+  their kinks, their orientation and nature as a quiet backdrop, their arousal, facts from the other DeD modules.
+- **Talk in scenes:** quiet scenes fill with lines by turns, following the scene's phases; an optional narrator; it can
+  take over OStimNet's and SkyrimNet SexLab's narration.
+- **Kinks, Sexual behavior and relationships:** random or set by you, synced with SeverActions; tags that write themselves
+  (Lover, Rapist / Rape victim); your own kinks and elements, shareable as packs.
+- **Approaches** (off by default): aroused characters walk up and make a pass, and the one approached answers in their own
+  words. Approach someone yourself, seduce them, force the issue, or take them by force (with Baka).
+- **Adults only:** nothing in Dirty Talk ever applies to a child.
+
 ### Safety and control
 - **A hard boundary:** no DeD action of any kind ever targets an engine-marked child, regardless of any setting.
 - **Panic Reset:** one button that clears every stuck hold and restores your controls.
@@ -266,6 +286,8 @@ Installer options
 | **FHU Inflation** | when Fill Her Up is found | Inflation narration |
 | **SlaveTats** | when SlaveTats is found | Tattoos, makeup, descriptions, the tattoo section |
 | **DeD Defeat** | yes | Downs instead of deaths, the encounter, the struggle, robbery and the thief quest, companions, parley |
+| **DeD Dirty Talk** | yes | The cue card, talk in scenes, kinks, Sexual behavior, relationship tags, approaches |
+| **VR camera fix** | no | VRSceneBridge (by UniteK) for the camera spin in paired animations; Skyrim VR only |
 
 What each option needs is under **Requirements** below.
 
@@ -306,6 +328,7 @@ breaking. **Adds more with** are optional: each one adds the feature named after
 | **FHU Inflation** | [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) | An arousal framework |
 | **SlaveTats** | [SlaveTats](https://www.loverslab.com/files/file/619-slavetats/) ([SlaveTats NG](https://www.loverslab.com/files/file/35989-slavetatsng/) recommended) · [JContainers SE](https://www.nexusmods.com/skyrimspecialedition/mods/16495) · [RaceMenu](https://www.nexusmods.com/skyrimspecialedition/mods/19080) | [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470): the live tattoo preview · [Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/): tattoo someone whose arms are bound |
 | **DeD Defeat** | Every install (above) | [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909): the flash struggle game · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663): the injured look for beaten enemies · an arousal framework: more scenes after a defeat · [Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/): restraints · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/): Sell to Slavery · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/): Enslave Follower · [SkyrimNet Slave Auction](https://github.com/nightlantern-mods/skyrimnet_SlaveAuction): sales to the auction · [Diary of Mine](https://www.loverslab.com/files/file/16941-diary-of-mine-for-paradise-halls/): Enslave [DOM] · creature animations: creature victors |
+| **DeD Dirty Talk** | Every install (above) and SexLab or OStim. Approaches need SkyrimNet's decision model | An arousal framework: arousal on the card and for approaches · [SeverActions](https://github.com/Severause/SeverActions): kinks and Sexual Behavior traits in bios, both ways · [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet): approach scenes, the narration take-over · Baka Interactions and GS Poses: gestures and forced actions for approaches · SexLab P+: its sexuality as orientation · Fertility Mode: the Ovulation element |
 
 **No longer needed:** PrismaUI (since 0.5.0) · Acheron (since 0.6.0; see **Incompatible**).
 

@@ -1,0 +1,56 @@
+{# DeD Dirty Talk (spec 8.5, leg DT-6a, S484): the answer to a pass. Two uses:
+   - targetIsPlayer = true: read what the player said back (reply, "" = said nothing) -> accepted / refused / unclear;
+   - targetIsPlayer = false: the NPC target decides -> accepted / refused.
+   Context from DeDDirtyTalk.dll: approacherId, targetId (FormIDs), approacherName, targetName, targetIsPlayer, opener
+   (what the approacher said, "" = not heard), reply (the player's words), ties (what the approacher is to the target),
+   kinks (the target's kinks), nature (S494k: orientation and Sexual Behavior traits, a backdrop), arousal (the target's, 0-100), attempt (1 = the first try), place, public,
+   gesture (S485, DT-6b: what the approacher did with the words or after a no, "" = words only),
+   exchange (S494, D-DT119: the seduction talk, "Name: line" per line, "" = none), difficulty (S494, D-DT124: the player's
+   suggestion for the decision, "" = none; a suggestion, not a rule).
+   Read by question id: answer -> accepted / refused / unclear (answers trimmed, rule 9). LLM-facing; DRAFT at the user's pen. #}
+{% set approacher = formid_to_uuid(approacherId) %}
+{% set target = formid_to_uuid(targetId) %}
+
+[ state pass ]
+    {{ approacherName }} has walked up to {{ targetName }}{% if place != "" %} ({{ place }}{% if public %}, where others can see{% endif %}){% endif %} and made a sexual pass at them{% if attempt > 1 %}, not for the first time just now{% endif %}.
+    {% if opener != "" %}{{ approacherName }} said: "{{ opener }}"{% endif %}
+    {% if gesture != "" %}And {{ approacherName }} {{ gesture }}.{% endif %}
+[ end state ]
+{% if default(exchange, "") != "" %}
+[ state talk ]
+    Then they talked:
+    {{ exchange }}
+[ end state ]
+{% endif %}
+
+{% if targetIsPlayer %}
+[ state reply ]
+    {% if reply != "" %}{{ targetName }} answered: "{{ reply }}"{% else %}{{ targetName }} said nothing back.{% endif %}
+[ end state ]
+
+[ question answer choice ]
+    What did {{ targetName }} mean by their answer in `reply`?
+    [ criteria ]
+    accepted: they said yes, or plainly welcomed it, even teasingly
+    refused: they said no, pushed it away, or turned it down, even politely
+    unclear: no answer, a change of subject, or no way to tell
+    [ end criteria ]
+[ end question ]
+{% else %}
+[ state target ]
+    ### {{ targetName }}
+    {{ render_character_profile("short_inline", target) }}
+    {% if ties != "" %}To {{ targetName }}, {{ approacherName }} is: {{ ties }}.{% else %}{{ targetName }} and {{ approacherName }} have no known bond.{% endif %}
+    {% if kinks != "" %}{{ targetName }}'s kinks: {{ kinks }}.{% endif %}
+    {% if default(nature, "") != "" %}In the background, {{ targetName }} is {{ nature }}. This may colour how they take the pass; on its own it decides nothing.{% endif %}
+    {{ targetName }}'s arousal right now: {{ arousal }} of 100.
+[ end state ]
+
+[ question answer choice ]
+    Does {{ targetName }} take {{ approacherName }} up on it, true to their character in `target`, the moment in `pass`{% if default(exchange, "") != "" %} and how the talk in `talk` went{% endif %}? A no is as good an answer as a yes.{% if default(difficulty, "") != "" %} A suggestion, not a rule: {{ difficulty }}.{% endif %}
+    [ criteria ]
+    accepted: yes, they are willing, here and now
+    refused: no, they turn it down
+    [ end criteria ]
+[ end question ]
+{% endif %}

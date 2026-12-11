@@ -1,0 +1,12 @@
+{% if render_mode == "full" or render_mode == "thoughts" or render_mode == "transform" %}
+{# DeD Dirty Talk - kinks in the bio, for players without SeverActions (spec 5.4, S410). The native decorator
+   ded_dt_kink_bio returns "" unless "Add kinks to character bios" is on and SeverActions is absent, and always ""
+   for a child; S481: only for someone in or watching a scene. DRAFT text (register Entry 92). #}
+{% if actorUUID and actorUUID != 0 %}
+{% set dedKinks = ded_dt_kink_bio(actorUUID) %}
+{% if dedKinks and dedKinks != "" %}
+## Sexual Kinks
+{{ dedKinks }}
+{% endif %}
+{% endif %}
+{% endif %}

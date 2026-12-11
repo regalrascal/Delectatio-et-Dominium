@@ -11,6 +11,9 @@ namespace RE { class Actor; }
 
 class DeDPanelClient {
 public:
+    // S472: the downed victim is tied (Baka's Tie Up): "Take Them" shows, Choke Down greys. Set by
+    // SNBakaUI.SetDownedTied right before ShowDownedMenu.
+    static inline std::atomic<bool> s_downedTied{ false };
     static void RequestAPI() noexcept;
     static void OnGameLoaded() noexcept;   // leg 5: SlaveTats panel handler + automatic pack rescan (kPostLoadGame / kNewGame)
     static void CreateMenuView() noexcept;
@@ -38,9 +41,21 @@ public:
     // S418: the spank ring (hold the spank key in a scene). json: {"names":["A","B"],"ids":[id,id],"you":true}.
     // False = not opened. The pick runs _SexSpank_Execute directly on the actors captured here.
     static bool ShowSpankRing(const std::string& json) noexcept;
+    // S474: the DeD menu during a scene (the menu key's tap, the DeD power): the panel by DeDService's default
+    // routing on a given actor (a scene partner), Baka's claim skipped, paused like any panel open.
+    static bool OpenPanelInScene(RE::Actor* target) noexcept;
     // S418: the spank key was released - the ring commits the slice under the cursor (or cancels in the middle).
     static void SpankRingRelease() noexcept;
     static bool IsSpankRingOpen() noexcept { return s_ringOpen.load(); }
+
+    // S487: the Baka interaction wheel (BakaWheel.cpp). Its key is DeD.Key.BakaWheel (StorageUtil, written by DeD_MCM;
+    // DX scan code, mouse = 256 + button; -1 = unbound), re-read on game load and on the "SNBaka_WheelConfig" mod event.
+    // The key opens view "wheel" on the crosshair target (what kind -> which one); the key again or a click confirms.
+    // Anything the wheel is not for (no target, a creature, downed, a fight, a scene) goes to Papyrus PowerPressed,
+    // Baka's own routing, exactly as the DeD power. A pick runs _DispatchInteractActionWithActors (the menu's path).
+    static void ReadWheelConfig() noexcept;
+    static bool HandleWheelKey(std::uint32_t code) noexcept;   // true = the press was the wheel key and was used
+    static bool IsWheelOpen() noexcept { return s_wheelOpen.load(); }
 
     // Multi-step SexLab encounter setup (Roles -> Intensity -> Flavor -> Type).
     // The player's picks come back as a "role;intensity;flavor;type" spec string
@@ -125,6 +140,12 @@ private:
     static inline bool                      s_ringYou  = false;
     static inline std::atomic<bool>         s_ringOpen = false;
     static void OnRingPick(const std::string& pick) noexcept;
+
+    // S487: the interaction wheel's state (BakaWheel.cpp); the groups come from BakaPanel's action tables.
+    static inline std::atomic<bool>         s_wheelOpen   = false;
+    static inline RE::FormID                s_wheelTarget = 0;
+    static void OnWheelPick(const std::string& pick) noexcept;
+    static std::string WheelGroupsJson();
 
     // Interact actors captured at menu-open, dispatched back when the player
     // picks an action.  Held as FormIDs so they survive the open-menu gap and

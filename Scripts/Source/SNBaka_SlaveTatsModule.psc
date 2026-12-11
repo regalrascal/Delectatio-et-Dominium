@@ -2257,6 +2257,10 @@ Bool Function _ArmsBound(Actor ak) Global
     If DeDService.IsRestrained(ak)
         Return True
     EndIf
+    If StorageUtil.GetIntValue(ak, "SNBaka.Tied", 0) == 1   ; S472: Baka's Tie Up without DeD Defeat's restraint
+        Debug.Trace("[SNBaka.ST] S472 " + ak.GetDisplayName() + " is tied (Baka) - bound arms, no agreement needed")
+        Return True
+    EndIf
     String[] kws = new String[7]
     kws[0] = "zad_DeviousHeavyBondage"
     kws[1] = "zad_DeviousArmbinder"
