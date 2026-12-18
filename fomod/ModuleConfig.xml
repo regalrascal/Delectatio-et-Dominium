@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.7.0)</moduleName>
+	<moduleName>Delectatio et Dominium (0.7.1)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -100,6 +100,9 @@ Requires Magelight UI 1.9.0 or newer, a separate download: every DeD menu runs o
 								<!-- S457 L6: Baka's DLL, offsets ini, sounds and whole content pack (were Framework-installed). -->
 								<file source="SKSE/Plugins/SkyrimNet_BakaIntegration.dll" destination="SKSE/Plugins/SkyrimNet_BakaIntegration.dll"/>
 								<file source="SKSE/Plugins/SNBaka_Offsets.ini" destination="SKSE/Plugins/SNBaka_Offsets.ini"/>
+								<!-- S519c (0.7.1): Paired Align by Hedgeborn (Shin) - its switches (SNBaka_Debug.ini: Paired Align + the pair collision filter on, the log off) and its data. -->
+								<file source="SKSE/Plugins/SNBaka_Debug.ini" destination="SKSE/Plugins/SNBaka_Debug.ini"/>
+								<folder source="SKSE/Plugins/SNBaka_PairedAlign" destination="SKSE/Plugins/SNBaka_PairedAlign"/>
 								<folder source="Sound" destination="Sound"/>
 								<file source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/manifest.json" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/manifest.json"/>
 								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/prompts" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.baka-gs-integration/prompts"/>

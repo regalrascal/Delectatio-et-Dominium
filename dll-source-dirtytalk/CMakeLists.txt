@@ -12,11 +12,11 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/Tags.cpp
         src/Bio.cpp
         src/Dynamic.cpp
+        src/Maras.cpp
         src/Sources.cpp
         src/Kinks.cpp
         src/Custom.cpp
         src/Approach.cpp
-        src/SelfTest.cpp
         src/InputAudit.cpp
         src/Scene.cpp
         src/Card.cpp

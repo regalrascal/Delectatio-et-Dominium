@@ -398,6 +398,31 @@ namespace DT
 		if (a_actor) ReadFacts(a_actor);
 	}
 
+	std::string DeDStateWhy(std::uint32_t a_actor)   // S517
+	{
+		if (!g_downed) return {};
+		const auto ph = g_downed->GetPhase(a_actor);
+		if (ph == DeDDowned::Phase::Downed) return "downed (DeD Defeat)";
+		if (ph == DeDDowned::Phase::Recovering) return "getting up after a down (DeD Defeat)";
+		if (g_downed->IsRestrained(a_actor)) return "tied up (DeD Defeat)";
+		char buf[32]{};
+		g_downed->GetEncounterRole(a_actor, buf, sizeof(buf));
+		if (buf[0]) return std::format("in a defeat ({})", buf);
+		return {};
+	}
+
+	std::string DeDDefeatWhy(std::uint32_t a_actor)   // S517
+	{
+		if (!g_downed) return {};
+		char buf[32]{};
+		g_downed->GetEncounterRole(a_actor, buf, sizeof(buf));
+		if (buf[0]) return std::format("in a defeat ({})", buf);
+		if (g_downed->GetPhase(a_actor) == DeDDowned::Phase::None) return {};
+		g_downed->GetDownKind(a_actor, buf, sizeof(buf));
+		const std::string_view k(buf);
+		return k == "party" || k == "enemy" ? std::string("beaten in a fight (DeD Defeat)") : std::string();
+	}
+
 	const ActorFacts& FactsOf(std::uint32_t a_actor)
 	{
 		static const ActorFacts none;

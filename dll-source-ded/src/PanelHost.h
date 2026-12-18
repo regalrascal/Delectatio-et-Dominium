@@ -49,6 +49,8 @@ namespace DeD
 		bool SetHandlerOwn(const char* a_module, DeDUI::PanelFn a_fn, void* a_user);
 		bool Push(const char* a_module, const char* a_json);
 		bool SettingResult(const char* a_module, const char* a_json);
+		// S519f My settings: one kept setting sent to its module the way the Settings page sends it (game thread).
+		void ReplaySetting(const std::string& a_module, const std::string& a_key, const std::string& a_valueJson);
 
 		// From UIHost: a message from the panel page (game thread).
 		void OnPage(const std::string& a_listener, const std::string& a_payload);

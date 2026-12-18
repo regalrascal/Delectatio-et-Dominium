@@ -12,6 +12,7 @@
 #include "EventPump.h"
 #include "UIHost.h"
 #include "Preview.h"
+#include "MySettings.h"   // S519f
 
 #include <algorithm>
 #include <cctype>
@@ -383,8 +384,10 @@ namespace DeD
 		ctx["absent"]  = absent;
 		ctx["director"] = Director::CtxBlock();   // S457: {"on"} = the Director button shows
 
+		bool wasOpen = false;   // S514
 		{
 			std::lock_guard lk(m_mx);
+			wasOpen = m_open;
 			if (m_open) SKSE::log::info("[DeDService][PANEL] re-open while open -- the page takes the new context.");
 			m_module = a_module; m_tab = a_tab; m_mode = a_mode;
 			m_target = a_target ? a_target->GetFormID() : 0;
@@ -393,8 +396,13 @@ namespace DeD
 			m_ctxJson = utf8safe::Dump(ctx);
 		}
 		if (!UIHost::GetSingleton().OpenPanelView(a_pause, utf8safe::Dump(ctx))) {
-			SKSE::log::warn("[DeDService][PANEL] open: {} -> UI mode not granted (another menu holds the cursor) -- nothing opened.", a_why);
+			const bool stillOpen = wasOpen && UIHost::GetSingleton().IsOpen(kModule, kView);   // S514 (outside m_mx)
 			std::lock_guard lk(m_mx);
+			if (stillOpen) {   // S514: never mark an open panel closed
+				SKSE::log::warn("[DeDService][PANEL] open: {} -> refused as a re-open; the panel stays open and can be closed (S514).", a_why);
+				return true;
+			}
+			SKSE::log::warn("[DeDService][PANEL] open: {} -> UI mode not granted (another menu holds the cursor) -- nothing opened.", a_why);
 			m_open = false;
 			return false;
 		}
@@ -518,6 +526,20 @@ namespace DeD
 		EventPump::Emit(event, sender, 0.0f, text);
 	}
 
+	// S519f My settings: a kept setting replayed through the page's own route - DeD_MCM for "settingsVia": "mcm" modules,
+	// else the module's handler or its DeD_Panel_<module> ModEvent - as {"module", "key", "value"}.
+	void PanelHost::ReplaySetting(const std::string& a_module, const std::string& a_key, const std::string& a_valueJson)
+	{
+		const auto* spec = ModuleRegistry::GetSingleton().FindUnsafe(a_module);
+		if (spec && spec->settingsVia == "mcm") {
+			DispatchToMcm(a_module, "set", a_key, a_valueJson);
+			return;
+		}
+		json v = json::parse(a_valueJson, nullptr, false);
+		if (v.is_discarded()) v = a_valueJson;
+		Dispatch(a_module, "set", utf8safe::Dump(json{ { "module", a_module }, { "key", a_key }, { "value", v } }));
+	}
+
 	// Phase 3 (S323): DeD_MCM.PanelSettingsMsg(kind, module, key, value) on the MCM quest (DeD_Framework.esp 0x800).
 	// value is the raw JSON text of the setting's new value ("" for a request). Answers come back through the
 	// DeDService.PanelPush / PanelSettingResult natives.
@@ -601,6 +623,15 @@ namespace DeD
 		// Phase 3 (S323): a module whose descriptor says "settingsVia": "mcm" has its Settings served by the framework's
 		// DeD_MCM script (the MCM rows' own keys, ranges and side effects), not by the module's handler.
 		const bool settingsMsg = (kind == "req" && p.value("section", std::string{}) == "settings") || kind == "set";
+		if (settingsMsg && kind == "set") {
+			// S519f My settings: the two framework rows are answered here; every other change is also kept in the file
+			const auto key = p.value("key", std::string{});
+			if (MySettings::HandleRow(module, key)) {
+				SettingResult(module.c_str(), utf8safe::Dump(json{ { "key", key }, { "value", p.contains("value") ? p["value"] : json{} }, { "ok", true } }).c_str());
+				return;
+			}
+			MySettings::Record(module, key, p.contains("value") ? utf8safe::Dump(p["value"]) : std::string{});
+		}
 		if (settingsMsg) {
 			const auto* spec = ModuleRegistry::GetSingleton().FindUnsafe(module);
 			if (spec && spec->settingsVia == "mcm") {

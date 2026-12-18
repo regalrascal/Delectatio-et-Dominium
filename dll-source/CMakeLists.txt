@@ -55,6 +55,12 @@ add_commonlibsse_plugin(${PROJECT_NAME}
     src/PapyrusFunctions.cpp
     src/SkyrimNetBridge.cpp
     src/HitEventSink.cpp
+    src/AlignmentProbe.cpp
+    src/PairCollision.cpp
+    src/pairedalign/PA_Solver.cpp
+    src/pairedalign/PA_Pairs.cpp
+    src/pairedalign/PA_Config.cpp
+    src/pairedalign/PA_Hooks.cpp
     NAME ${PROJECT_NAME}
     AUTHOR "Dag"
     EMAIL ""
@@ -64,6 +70,8 @@ add_commonlibsse_plugin(${PROJECT_NAME}
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/PCH.h)
+# S507 Paired Align: the solver is pure math (no game types), built without the PCH as its author did
+set_source_files_properties(src/pairedalign/PA_Solver.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 target_compile_definitions(${PROJECT_NAME} PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE) # <--- enable all spdlog log levels (including trace)
 enable_lto_for_target(${PROJECT_NAME})
 

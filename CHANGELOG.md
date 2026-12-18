@@ -1,5 +1,206 @@
 # Changelog
 
+## v0.7.1
+
+A patch release on top of 0.7.0. Most of it comes from your beta reports: party defeats that stalled, companions left
+lying out of sight, the wrong person on top, scenes started by other mods in the middle of a defeat, and a menu that could
+freeze the game. Women who force men now lead the scene. It also brings **Paired Align**: Baka's paired
+animations now line up better, so hands and lips meet more often. And **My settings**: the settings you change now follow you to new
+games.
+
+**Upgrading:** run the installer again and choose **Replace**. Saves carry over. My settings starts empty: it keeps the
+settings you change from now on, so change (or re-set) the ones you always want once, and every new game gets them.
+
+---
+
+### My settings (new)
+
+- **Your settings follow you to new games.** Every setting you change on the DeD menu's Settings page, in any module
+  (Dirty Talk and its approaches, Defeat, Baka, Cum, Fill Her Up, SlaveTats, GS Poses and the core settings), is also kept
+  outside your saves, in `SKSE\Plugins\DeD_MySettings.ini` (with MO2, in your overwrite folder). A new game, or a save
+  that never had them, gets them once, shortly after it loads.
+- **Settings > Framework > My settings:** **Apply my settings** puts them on the game you are playing now; **Forget my
+  settings** empties the file (the game you are in keeps its settings).
+- The file is plain text: one section per module, one setting per line. Delete a line to stop keeping that setting.
+  Settings changed in the SkyUI MCM are not kept; use the DeD menu's Settings page.
+
+### Paired Align (new, in Baka Interactions)
+
+- **Paired animations line up.** Kisses, hugs, arm holds, gropes and the defeat struggle / chokedown now place the two
+  actors so hands, arms and lips meet more closely, with less grabbing air or sinking into each other.
+- **The defeat struggle and chokedown** stay pinned together from the struggle into the chokedown, start in step even when
+  the victim was still in the bleedout pose, and are re-placed if they drift.
+- **Gropes and fondles** reach for the right place on the body (breasts, butt, belly) with a small lean and arm reach.
+- **Already use Shin's standalone Paired Align (CSPairedAlign.dll)?** DeD's copy stands down while it is loaded, so the two
+  never fight.
+- It is switched in `SKSE\Plugins\SNBaka_Debug.ini` (`bPairedAlign`, on; the alignment log is off).
+
+**Credit:** Paired Align is Shin's work (released as "CS - Paired Align" by Hedgeborn), merged into the Baka DLL from the source he
+shared, and Shin led the charge on the alignment improvements in this release. Thank you, Shin.
+
+### DeD Defeat (DeD Downed)
+
+**Encounters**
+- **Companions are gathered.** At the start of a party defeat, downed companions lying far off (up to well past the
+  encounter radius) are laid near you, spaced apart, facing you, so the victors gather around the whole party. A companion
+  who goes down after the encounter started is gathered too.
+- **Victors keep their eyes on the party.** The watching victors walk to a place in the ring and then settle and face the
+  action, instead of turning on the spot. Creature victors now keep a place in the ring until their turn, so they no
+  longer wander off.
+- **No outside scenes during a defeat.** For the whole encounter, the victors and their victims are held from other
+  SkyrimNet-SexLab scenes (no extra scenes between turns, no style switch mid-assault). Released when the encounter ends,
+  the down ends, or you load.
+- **The right roles.** A forced scene asks for an aggressive animation first, with the victim in the receiving place. If
+  SexLab P+ seats a male victim the wrong way round, DeD swaps the slots once and reminds the AI who the attacker is.
+- **Creature victors take turns.** Wolves and other creatures that beat the party are now victors in the encounter like
+  people: each gets one turn (its struggle, where it has one, and a scene), then the encounter ends with the usual fade.
+- **A creature scene check that finds more.** Before a creature's turn, DeD also asks SexLab P+'s own scene lookup, so
+  installs with gender-inclusive creature packs are no longer refused.
+- **A drawn weapon interrupts.** Someone hostile to the victors who walks up with a weapon drawn now counts as a third
+  party, even before a blow lands, and victors are no longer calmed by Baka's ally protection while they guard you.
+- **Push off downed targets.** Enemies stop attacking someone who is already down sooner and turn to whoever is still up.
+- **A safe place on the same map.** When the party is moved after a defeat, places on a separate map (such as Highreach)
+  are skipped, and DeD looks further for a real one.
+- **Downed bystanders stay down.** An enemy of the victors who is downed close to an encounter no longer gets up and joins
+  in halfway; their time on the ground waits until it ends.
+
+**Settings**
+- **Named people only** (new, "Downed instead of killed", off by default): only named people are downed; generic
+  bandits, guards and creatures die as in the plain game. You and your companions are always downed.
+- **Tie up** now starts at **Never** unless Simple Slavery++, Follower Slavery Mod or Slave Auction is installed. A level
+  you set yourself is kept.
+
+### Women taking men (female aggressors)
+
+Before 0.7.1, a woman forcing a man got the same animations as a man forcing a woman, often with her in the receiving
+place. Now she leads:
+- **Female-dominant animations first.** When a woman forces a man, DeD asks for cowgirl, reverse cowgirl, femdom and
+  facesitting animations first, and falls back to the usual search only if none are installed. This covers SexLab, OStim
+  and the SkyrimNet-SexLab hand-off (oral asks for facesitting). The OStimNet hand-off already seated her as the dominant
+  partner.
+- **Cowgirl before "femdom".** Some animation packs tag doggy scenes "femdom" with the woman underneath, so DeD asks for
+  cowgirl first and "femdom" only when no cowgirl is installed. The direct SexLab search keeps doggy and missionary out of
+  the female-dominant set.
+- **He stays a man.** On SexLab P+, a male victim is no longer treated as female when a woman takes him, so the pair is
+  not cast as two women.
+- **The forced-scene rules leave her alone.** The forced hand-off's "aggressive animation first" rule does not apply to a
+  woman taking a man; she keeps the cowgirl-first order.
+- **She stays on top.** In a defeat encounter, if SexLab still seats her in the receiving place, DeD checks the seating at
+  the scene start and the AI is reminded who the attacker is.
+
+### Baka Interactions and the DeD menu
+- **The downed menu and the Sexual tab leave out what cannot work** on the target: Investigate / Inspect only on women
+  (those animations are female-only), no Choke Down / Tie Up on someone tied, no Untie on someone who is not.
+- **The menu says why it will not open.** When the person you aim the DeD power at is busy, a message names who has them
+  ("<name> is busy with <name>."), or says they are in a scene or dead.
+- **Executions ask first by default.** Execution Action Use now starts at Always ask: an execution chosen by the AI
+  (a companion finishing off a beaten enemy, among others) asks you first. Your own Execute from the menu is never asked.
+  The setting is on both the Baka Interactions and the DeD Defeat settings pages, and changing one changes the other.
+- **The one you are dealing with is yours.** For 20 seconds after you open the DeD menu on a downed person, no NPC starts
+  an action on them, so a companion no longer gets there first while you choose.
+- **AI Action Cooldown counts real seconds.** It ran on game time, so 20 seconds passed in about one. NPCs now act less
+  often at the same setting, on you as well; lower the slider for the old pace. Your own actions, the Director, Dirty Talk
+  approaches, Sanguine and Sheogorath Mode and anything done to someone who is down are not held back.
+- **Companions on Companions (new setting):** what your companions may do to each other on their own - Allowed (default),
+  Affection only (hugs, kisses, sitting on laps) or Never.
+
+### DeD Dirty Talk
+- **Approaches wait for the voice.** The reply pop-up opens after the approacher has spoken, not before.
+- **The pop-up waits for you.** While the journal, console, a text box or a message box is open, the approach pop-up waits
+  (its answer clock paused) and opens once you are done.
+- **No approaches at the wrong time.** Nobody starts an approach on someone downed, tied, bleeding out, fighting, swimming,
+  asleep or in a quest scene, nor while you are in DeD Defeat's hands, sneaking or have a weapon out, or while a fight or
+  defeat is going on nearby. A running approach stops if a defeat or quest scene takes either of the pair.
+- **More varied openers.** Approach gestures are shuffled and recent ones go last; some gestures now ask for a matching
+  scene (doggy, boobjob).
+- **MARAS** (only with MARAS installed): Dirty Talk reads MARAS's relationships - spouses, partners and lovers appear on
+  the card and the Relationships tab (read-only), cheating follows MARAS's own rules, open relationships are not cheating,
+  and a partner who is forced is never counted as cheating. Catching your partner opens a pop-up (**Allow it and watch** /
+  **Leave it to the moment**). Settings in the new **Dirty Talk: MARAS** group. Lovers are now only made from consensual
+  scenes (all installs).
+- **MARAS with SexLab P+ 2.19:** that P+ version no longer has the function MARAS uses to see who is with whom, so MARAS
+  never noticed an affair in a SexLab scene. Dirty Talk now tells MARAS itself, only when that function is missing.
+  Forced scenes are not reported as affairs.
+
+### Performance (Cum, Fill Her Up, SlaveTats)
+- **Expels are noticed at once.** With Fill Her Up installed, people react the moment an expel starts, instead of up to
+  20 seconds after it ends. Absorbed or digested cum still causes no reaction.
+- **Lighter on scripts.** The Cum, Fill Her Up and SlaveTats checks behind the AI's prompts now skip their work when nobody
+  is marked, inflated or tattooed, and the timers do less per pass.
+- **Fewer status remarks by default:** the ambient cum cue now comes at most every 4 minutes (was 1) and the inflation cue
+  every 5 (was 1); both are sliders. Saves that already set a value keep it. A SexLab scene no longer announces "just
+  came" at every stage end.
+
+### Fixed bugs
+
+**The DeD menu**
+- **The menu screen could open twice and freeze the game.** One cast of the DeD power could open the menu screen twice at
+  the same moment; when the second open was refused, the screen stayed up with your controls locked. It now opens once
+  and stays usable.
+- **Menu actions that did nothing** (Investigate / Inspect on a man, Untie on someone not tied) are no longer offered.
+
+**Baka Interactions**
+- **The AI was told about actions that never happened:** a refused spank, flirt, slap, pin or choke was described to the AI
+  before DeD checked whether it was allowed.
+
+**OStim-only installs**
+- **Dirty Talk "did not answer":** without SexLab, the Dirty Talk pages stopped answering after the Sexual behavior tab
+  (it asked SexLab for an orientation that was never coming). Dirty Talk no longer asks SexLab when SexLab is not
+  installed.
+- **A woman forcing a man on OStim** got a male-dominant forced scene with her as the dominant partner. She now gets
+  female-dominant scenes first (see Women taking men).
+
+**DeD Defeat**
+- **NPCs stuck downed forever:** an NPC whose recovery was missed (unloaded at the wrong moment) now gets up.
+- **Inspect / Investigate on a beaten enemy** no longer leaves them lying with Strip and Enslave gone: the down is handed
+  back to DeD Defeat.
+- **Execute** no longer tells the AI someone was killed when the kill was refused (party defeats).
+- **Scenes broke into the bleedout fall:** a downed companion taken into a scene is held at 5% health, so the scene no
+  longer starts with a stumble and a fall.
+- **The woman in the receiving place:** a female victor forcing a man was seated underneath (a doggy scene tagged
+  "femdom").
+- **Creature turns refused for men:** the check before a creature's turn missed scenes that gender-inclusive creature
+  packs allow, so creatures never turned on a male party member.
+- **Frozen encounter timers** with creature-only victors (their old wait) are gone.
+- **A beaten enemy stumbled while a companion acted on them:** DeD Defeat kept putting them back into their downed pose
+  during the companion's animation. It now leaves them alone until the animation ends.
+- **An executed enemy came back to life:** when an execution landed while your Inspect was starting, Inspect stood the
+  dead body up again. Every downed action now checks the target once more just before it plays and is cancelled if they
+  died or someone else is executing them, and nothing tries to stand up the dead.
+
+**Dirty Talk**
+- **The reply pop-up opened before the approacher spoke.** It now waits for the voice.
+- **The pop-up opened over the journal, console or a text box.** It now waits (its clock paused) until you are done.
+
+**Cum, Fill Her Up, SlaveTats**
+- **"Just came" at every SexLab stage:** the cue now comes once, at the scene's end.
+- **NPCs did not see the player's tattoos and marks.** They do now.
+- **Fill Her Up facts** sometimes described another actor; each actor now gets their own.
+- **Ambient remarks about people far away:** the cum and inflation cues now hold while that person is away from you.
+- **Changing a Fill Her Up setting reset its clock.** It is kept now.
+- **A tattoo description could be asked of the AI while a prompt was being built,** slowing the reply; it is now asked on
+  the next background pass.
+
+### Known limits / not yet tested
+- **Built, but not yet tested in game:** My settings, the AI cooldown in real seconds, Companions on Companions, downed
+  bystanders staying down, and the wider creature scene check. Reports on these are especially welcome.
+- **Paired Align is not perfect yet.** Investigate and Inspect can still miss by a hand's width or two, pairs of different heights
+  more so, and the two actors can still push each other a little. Both are being worked on for the next version.
+- **MARAS may not react by itself** when your partner catches you in a SexLab scene, even though the affair is now recorded.
+  Dirty Talk's own pop-up is separate from this.
+- **Fill Her Up's expel animation does not always play.** Fill Her Up skips it when the character is fighting, mounted,
+  sitting, in a scene or held by another animation mod. DeD's reaction comes either way.
+- **Fill Her Up's push key with its expel animations switched off** is still noticed late (up to 20 seconds).
+- **The man-on-man slot swap** works on SexLab P+ only, and SkyrimNet-SexLab's narration may still describe the original
+  seating.
+- **Another bleedout mod** (Crawling Bleedout and similar) can pull downed actors out of DeD's pose; turn it off with
+  DeD Defeat.
+- **Waiting (T) while downed** can stall an encounter; let it play out.
+- **The wording** of new settings and pop-ups is still being tuned.
+
+**Bug reports:** please attach `DeDDowned.log`, `DeDService.log` and `DeDDirtyTalk.log` (in `Documents\My Games\Skyrim
+Special Edition\SKSE\`), `SkyrimNet_BakaIntegration.log` for anything Paired Align, `Papyrus.0.log`, and SkyrimNet's logs.
+
 ## v0.7.0 — Talk Dirty to Me (beta)
 
 **DeD Dirty Talk is here.** SkyrimNet characters now have something to say in sex scenes, and a reason to start one:

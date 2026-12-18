@@ -31,7 +31,7 @@ namespace DT
 		constexpr float kOnlookerRange = 1050.0f;   // about 15 m (spec 7.3)
 		constexpr std::size_t kMaxText = 120;       // D-DT51
 
-		enum El : int { Familial, Animal, Rape, Cheating, Cheated, Submissive, Ovulation, Rough, Bound, Group, Watched, Cum, Anal, Risk, Oral, Toys, Feet, Dunmer, ElCount };
+		enum El : int { Familial, Animal, Rape, Cheating, Cheated, Submissive, Ovulation, Rough, Bound, Group, Watched, Cum, Anal, Risk, Oral, Toys, Feet, Dunmer, ForceCheat, PartnerForced, ElCount };
 
 		struct ElDef
 		{
@@ -61,6 +61,8 @@ namespace DT
 			{ "toys", "Toys", "using-toys", 40, false, true },
 			{ "feet", "Feet", "feet", 40, false, true },
 			{ "dunmer", "Dunmer", "sex-with-dunmer", 40, false, true },
+			{ "forcecheat", "Cheating by force", "cuckolding", 75, true, false },             // S494m (D-DT152, draft name)
+			{ "partnerforced", "Partner forced", "cuckold-cuckquean", 80, true, false },      // S494m (D-DT148, draft name)
 		};
 
 		struct ElText { const char* key; std::array<const char*, 6> cells; };
@@ -158,6 +160,11 @@ namespace DT
 			return s;
 		}
 		bool Partner(Role r) { return r == Role::Lover || r == Role::Husband || r == Role::Wife; }
+		std::string Lower(std::string v)   // S494m
+		{
+			for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			return v;
+		}
 		bool Male(RE::Actor* a) { return a && !IsFemale(a); }
 
 		struct Who
@@ -247,6 +254,8 @@ namespace DT
 			};
 			const Tie* loversWith = nullptr;
 			bool partnerHere = false, partnerAway = false;
+			std::vector<const Tie*> awayTies;                          // S494m: closed partners not in the scene
+			std::vector<std::pair<const Tie*, RE::Actor*>> hereTies;   // S494m: partners in the scene
 
 			for (const auto& t : ties) {
 				if (t.hidden) continue;
@@ -257,8 +266,14 @@ namespace DT
 				if (here && Partner(t.role)) {
 					partnerHere = true;
 					loversWith = &t;
+					for (const auto& w : inScene)
+						if (w.actor != me && (w.actor->GetFormID() == t.otherRef || (!t.otherRef && w.actor->GetActorBase() && w.actor->GetActorBase()->GetFormID() == t.otherBase)))
+							hereTies.emplace_back(&t, w.actor);
 				}
-				if (!here && Partner(t.role)) partnerAway = true;
+				if (!here && Partner(t.role) && !t.open) {   // S494m (D-DT142): an open pair is no cheating
+					partnerAway = true;
+					awayTies.push_back(&t);
+				}
 			}
 
 			std::vector<RE::Actor*> others;
@@ -266,10 +281,41 @@ namespace DT
 				if (w.actor != me) others.push_back(w.actor);
 
 			int seatRank = 0;
+			std::vector<std::string> notes;   // S494m: the card's lines about partners (D-DT142 / D-DT148 / D-DT152; draft text)
+			std::string seatCue;               // S494m (D-DT152): the forced catch's event turn for this onlooker
+			const std::string sceneKey = std::format("{}{}", s.sexlab ? "s" : "o", s.tid);
+			const auto othersOf = [&](RE::Actor* x, bool a_victims) {
+				std::vector<std::string> v;
+				for (const auto& w : inScene)
+					if (w.actor != x && w.actor != me && s.victims.contains(w.actor->GetFormID()) == a_victims) v.push_back(NameOf(w.actor));
+				return v.empty() ? std::string("someone") : Join(v, " and ");
+			};
 			std::uint32_t seatTarget = 0;
 			std::string roleNote, roleCls;   // S452: the line for SkyrimNet's speaker picker
 			if (onlooker) {
-				set(Cheated, partnerHere && inScene.size() >= 2, "onlooker tie");
+				// S494m (D-DT148 / D-DT142 / D-DT152): a partner forced is not cheating; an open pair is allowed; a partner forcing someone cheats by force
+				for (const auto& [t, pa] : hereTies) {
+					if (inScene.size() < 2) break;
+					const auto pid = pa->GetFormID();
+					if (s.victims.contains(pid)) {
+						set(PartnerForced, true, "partner forced");
+						notes.push_back(std::format("{} is being forced by {}.", NameOf(pa), othersOf(pa, false)));
+						seatCue = std::format("{} sees {} forced by {}.", NameOf(me), NameOf(pa), othersOf(pa, false));
+					} else if (t->open) {
+						notes.push_back(std::format("{} and you have an open relationship: this is allowed between you.", NameOf(pa)));
+					} else {
+						set(Cheated, true, t->source == Source::Maras ? "MARAS partner" : "onlooker tie");
+						if (forced) {
+							notes.push_back(std::format("{} is forcing {}, in front of you.", NameOf(pa), othersOf(pa, true)));
+							seatCue = std::format("{} sees {} forcing {}.", NameOf(me), NameOf(pa), othersOf(pa, true));
+						} else if (!a_sample) {
+							std::vector<std::uint32_t> with;
+							for (const auto& w : inScene)
+								if (w.actor != pa && w.actor != me) with.push_back(w.actor->GetFormID());
+							MarasNoteBetrayed(sceneKey, id, pid, with, col);   // D-DT149
+						}
+					}
+				}
 				// S441 (the user's test: Ronja spoke, not Alvor): the priority onlooker classes of 7.3, order cuckolded > enemies > family
 				int rank = 0;
 				std::string note, cls;
@@ -290,9 +336,13 @@ namespace DT
 						if (r > rank) {
 							rank = r;
 							seatTarget = w.actor->GetFormID();
-							cls = r == 3 ? "cuckolded" : "family";
-							note = std::format("Right now {} is watching {} {} {} have sex with {}: a personal stake and a strong reason to speak up.",
-								NameOf(me), his, rel, NameOf(w.actor), partnersOf(w.actor));
+							const bool pf = r == 3 && s.victims.contains(w.actor->GetFormID());   // S494m (D-DT148)
+							cls = r == 3 ? (pf ? "partner forced" : t.open ? "open partner" : "cuckolded") : "family";
+							if (!t.label.empty()) rel = Lower(t.label);
+							note = pf ? std::format("Right now {} is watching {} {} {} being forced by {}: a personal stake and a strong reason to speak up.",
+											NameOf(me), his, rel, NameOf(w.actor), partnersOf(w.actor)) :
+							            std::format("Right now {} is watching {} {} {} have sex with {}: a personal stake and a strong reason to speak up.",
+											NameOf(me), his, rel, NameOf(w.actor), partnersOf(w.actor));
 						}
 					}
 				}
@@ -326,7 +376,23 @@ namespace DT
 				}
 				set(Animal, std::any_of(others.begin(), others.end(), [](RE::Actor* a) { return !IsHumanoid(a); }), "race");
 				set(Rape, victim, s.sexlab ? "SexLab victim" : "OStimNet / DeD victim");
-				set(Cheating, !victim && partnerAway && !partnerHere && !others.empty(), "tie");
+				// S494m (D-DT142): MARAS decides who cheats with MARAS's own partners; Dirty Talk's own and the game's ties keep the old rule.
+				// (D-DT152): in a forced scene the aggressor cheats by force; the victim never cheats.
+				bool dtAway = false, mAway = false;
+				for (const auto* t : awayTies) (t->source == Source::Maras ? mAway : dtAway) = true;
+				int mc = -1;
+				for (auto* a : others)
+					if (const int v = MarasCheating(id, a->GetFormID()); v >= 0) mc = std::max(mc, v);
+				const bool cheat = !partnerHere && !others.empty() && (dtAway || (mc < 0 ? mAway : mc == 1));
+				set(Cheating, !victim && !forced && cheat, mc == 1 ? "MARAS" : "tie");
+				set(ForceCheat, !victim && forced && !partnerHere && !others.empty() && (dtAway || mAway), "forced, partner away");
+				if (on[ForceCheat] && !a_sample) {
+					static std::set<std::string> logged;
+					if (logged.insert(std::format("{}|{:08X}", sceneKey, id)).second)
+						SKSE::log::info("[DeD.DT] forced cheating: {} betrays {} by forcing {} -- S494m", NameOf(me), awayTies.front()->otherName, othersOf(me, true));
+				}
+				if (victim && (dtAway || mAway))   // D-DT152: the victim is not cheating
+					notes.push_back(std::format("This is not your doing: {} would see it as an attack on you, not a betrayal.", awayTies.front()->otherName));
 				set(Submissive, !victim && (s.subs.contains(id) || f.downed || f.restrained || f.tied), s.subs.contains(id) ? "scene role" : "DeD state");
 				set(Submissive, victim && HasKink(kinks, "submissive"), "kink");   // S494k (the user): a submissive victim's kink shows
 				const bool maleHere = std::any_of(others.begin(), others.end(), [](RE::Actor* a) { return Male(a) && IsHumanoid(a); });
@@ -529,6 +595,9 @@ namespace DT
 				for (const auto vid : s.victims) v.push_back(vid == id ? "you" : NameOf(vid));
 				out += std::format(" It is forced on {}.", Join(v, " and "));
 			}
+			for (const auto& n : notes) out += "\n" + n;   // S494m
+			if (!a_sample)
+				if (const auto m = MarasCardNote(id); !m.empty()) out += "\n" + m;   // S494m (D-DT153)
 			if (!rows.empty() && factsOnly) {   // S452: the elements by name only
 				std::vector<std::string> what;
 				for (const auto& r : rows) what.push_back(std::format("{}{}", rowName(r), r.kink ? " (your kink)" : ""));
@@ -689,9 +758,16 @@ namespace DT
 				// the other's ties to the speaker say what the other is to the speaker
 				for (const auto& t : w.ties) {
 					if (t.hidden || (t.otherRef != id && !(t.otherRef == 0 && me->GetActorBase() && t.otherBase == me->GetActorBase()->GetFormID()))) continue;
-					std::string r = RoleName(t.role);
+					std::string r = t.label.empty() ? std::string(RoleName(t.role)) : t.label;   // S494m: MARAS's word
 					if (!r.empty()) r[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[0])));
 					roles.push_back("your " + r);
+				}
+				for (const auto& m : MarasTiesOf(id)) {   // S494m (D-DT141): MARAS's exes, colour only
+					if (m.other != oid) continue;
+					const bool f = IsFemale(w.actor);
+					if (m.status == "divorced") roles.push_back(f ? "your ex-wife" : "your ex-husband");
+					else if (m.status == "jilted") roles.push_back(f ? "your ex-fiancee" : "your ex-fiance");
+					else if (m.status == "exdating" || m.status == "exlover") roles.push_back("your ex-lover");
 				}
 				(void)oid;
 				(void)obase;
@@ -748,7 +824,7 @@ namespace DT
 					if (a->IsPlayerRef()) seatTarget = a->GetFormID();
 				if (!seatTarget && !others.empty()) seatTarget = others.front()->GetFormID();
 			}
-			g_seats.push_back({ id, std::format("{}{}", s.sexlab ? "s" : "o", s.tid), onlooker, me->IsPlayerRef(), s.sexlab, onlooker ? seatRank : 0, seatTarget });
+			g_seats.push_back({ id, std::format("{}{}", s.sexlab ? "s" : "o", s.tid), onlooker, me->IsPlayerRef(), s.sexlab, onlooker ? seatRank : 0, seatTarget, onlooker ? seatCue : std::string{} });
 			std::lock_guard lk(g_mx);
 			g_cards[id] = std::move(out);
 		}
@@ -891,6 +967,7 @@ namespace DT
 				[](RE::Actor* a) {
 					if (!a || a->IsChild()) return std::string{};
 					auto c = CardOf(a->GetFormID());
+					if (!c.empty()) MarasOnCardServed(a->GetFormID());   // S494m (DT-M0): the card in MARAS's catch lines
 					return c.empty() ? ApproachCool(a->GetFormID()) : c;   // S494 (D-DT122): the cool-off note, outside scenes and approaches
 				});
 		bool ok2 = false;

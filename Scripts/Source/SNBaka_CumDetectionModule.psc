@@ -335,6 +335,8 @@ Function _WriteCumState(DeD_CumHost akHost, Actor akTarget, String asLocation, S
     EndIf
     Float pcNow = _AdvancePlayClock()    ; S365 leg 2 / R4: stamps are play-clock seconds
     DeDService.SetStateFloat(akTarget, "cum.last_applied_rt", pcNow)
+    StorageUtil.SetFloatValue(akTarget, "SNBaka.CumWriteRT", Utility.GetCurrentRealTime())    ; S499: the SL scene-end proxy
+    StorageUtil.SetFloatValue(None, "SNBaka.CumAmbCuePC", pcNow)    ; S499b: the next ambient cue one interval after this application
     ; REV-122: expiry + wearer cache. Every application signal REFRESHES the
     ; deadline (latest-write-wins, matching how OCum re-entries extend the
     ; visual), and re-points the cache at the latest wearer.
@@ -458,9 +460,6 @@ Function HandleOCumApplied(DeD_CumHost akHost, Form akOrgasmer, Form akTarget, F
     ; non-futa source does not own our cues OR our state -- her application is
     ; SN-SexLab's lane entirely. Validated BEFORE the state write (REV-117's
     ; write-before-cue order is superseded here: her event writes nothing).
-    If !orgasmer    ; S365 G3: OCum sends only for male / futa orgasmers (!OStim.IsFemale) -- trusted
-        Return
-    EndIf
     _WriteCumState(akHost, target, asArea, "ocum")
     _FireCumCue(akHost, orgasmer, target, asArea)
     If _SelectedDecalLane(akHost, "ocum") == "ocum"
@@ -488,9 +487,6 @@ Function HandleOCumAppliedNPCScene(DeD_CumHost akHost, Form akOrgasmer, Form akT
     ; REV-112: Area reaches the fire path here too (location-variant dispatch).
     ; REV-126: event-level source enforcement BEFORE the state write (same as
     ; the 5-arg handler -- the 6-arg payload is likewise per-event Orgasmer).
-    If !orgasmer    ; S365 G3: OCum sends only for male / futa orgasmers (!OStim.IsFemale) -- trusted
-        Return
-    EndIf
     _WriteCumState(akHost, target, asArea, "ocum")
     _FireCumCue(akHost, orgasmer, target, asArea)
 EndFunction
@@ -613,29 +609,10 @@ Function _FireCumCue(DeD_CumHost akHost, Actor orgasmer, Actor target, String as
     ; the unified phrasing is the ONLY option regardless of source framework
     ; -- both mode branches produce the identical unified text (the MCM mode
     ; toggle no longer changes cue wording).
-    String desc
-    If akHost.iCumCueMode == 1
-        ; per-source mode -- wording UNIFIED per the user's ruling (REV-127b)
-        If target
-            If locPhrase
-                desc = orgasmer.GetDisplayName() + " just came, " + locPhrase + "."
-            Else
-                desc = orgasmer.GetDisplayName() + " just came."
-            EndIf
-        Else
-            desc = orgasmer.GetDisplayName() + " just came."
-        EndIf
-    Else
-        ; unified (framework-neutral) wording -- wording of record REV-127b
-        If target
-            If locPhrase
-                desc = orgasmer.GetDisplayName() + " just came, " + locPhrase + "."
-            Else
-                desc = orgasmer.GetDisplayName() + " just came."
-            EndIf
-        Else
-            desc = orgasmer.GetDisplayName() + " just came."
-        EndIf
+    ; S499b: the two mode branches were identical - one wording of record (REV-127b)
+    String desc = orgasmer.GetDisplayName() + " just came."
+    If target && locPhrase
+        desc = orgasmer.GetDisplayName() + " just came, " + locPhrase + "."
     EndIf
     _Emit("sdb_cum_applied", desc, orgasmer, target)
 EndFunction
@@ -651,111 +628,83 @@ EndFunction
 ; PPLUS V2.18.1, SetupThreadEvent: PushInt(thread_id), PushBool(HasPlayer) -- 2 args).
 ; REV-96: MOVED BODY of the motherboard's OnSLStageEnd event.
 Function HandleSLStageEnd(DeD_CumHost akHost, Int aiThreadID, Bool abHasPlayer) Global
-    ; REV-116 instrumentation (report-only; PROJECT_STATE 125 open item):
-    ; entry receipt BEFORE the gate chain + a named per-gate trace, so
-    ; "HookStageEnd never delivered" is distinguishable from "delivered but
-    ; gated off" and from "gated off by WHICH gate". Log-only; zero behavior
-    ; change -- any behavior fix this evidence motivates is REPORTED, not
-    ; shipped (session STOP rule).
-    akHost._Log("[SNBaka] OnSLStageEnd: event RECEIVED thread=" + aiThreadID + " hasPlayer=" + abHasPlayer + " (REV-116 instrument)")
-    If !akHost.bEnabled
-        akHost._Log("[SNBaka] OnSLStageEnd: returned at gate -- bEnabled=false (REV-116 instrument)")
+    ; S499 (script load + B1): this ran its whole chain on every stage end of every SexLab thread, and its proxy
+    ; fallback announced "<name> just came." on ANY stage end with a male lead (mid-scene, no orgasm). Now: the
+    ; keyword reconciliation (vanilla SL; P+ has its own ApplyCumFX listener) runs once per position per thread, and
+    ; the proxy fallback moved to the scene end (HandleSLSceneEnd), only when nothing was written in the scene.
+    If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !akHost.bSLProxyEnabled || aiThreadID < 0
         Return
     EndIf
-    If !akHost.bCumDetectionEnabled
-        akHost._Log("[SNBaka] OnSLStageEnd: returned at gate -- bCumDetectionEnabled=false (REV-116 instrument)")
-        Return
+    If !SkyrimNet_BakaSL.Installed() || SkyrimNet_BakaSL._PplusDetected() == 1
+        Return    ; P+: SexLabApplyCumFX writes the state (HandleSLApplyCumFX); re-writing re-AddCums
     EndIf
-    If !akHost.bSLProxyEnabled
-        akHost._Log("[SNBaka] OnSLStageEnd: returned at gate -- bSLProxyEnabled=false (REV-116 instrument)")
-        Return
-    EndIf
-    If !SkyrimNet_BakaSL.Installed()
-        akHost._Log("[SNBaka] OnSLStageEnd: returned at gate -- BakaSL.Installed()=false (REV-116 instrument)")
-        Return
-    EndIf
-    Int threadID = aiThreadID
-    If threadID < 0
-        akHost._Log("[SNBaka] OnSLStageEnd: returned -- threadID=" + threadID + " negative (REV-116 instrument)")
-        Return
-    EndIf
-    Actor[] positions = SkyrimNet_BakaSL.SLThreadPositions(threadID)
+    _SLReconcile(akHost, aiThreadID, SkyrimNet_BakaSL.SLThreadPositions(aiThreadID), "stage end")
+EndFunction
+
+; S499: the vanilla-SL keyword reconciliation (REV-117 / REV-120 D2 rules kept): the first position carrying a Cum
+; keyword that has not been reconciled in this thread gets the state write + the location cue. Returns True on a write.
+Bool Function _SLReconcile(DeD_CumHost akHost, Int aiThreadID, Actor[] positions, String asWhen) Global
     If !positions || positions.Length == 0
-        akHost._Log("[SNBaka] OnSLStageEnd: thread=" + threadID + " hasPlayer=" + abHasPlayer + " -- no positions resolved, skipping")
-        Return
+        Return False
     EndIf
-    Actor lead = positions[0]
-    ; REV-117 cum-v2 PROXY DEMOTION (v2-map of record, cum-effects.md REV-114):
-    ; before the fallback wording, try keyword reconciliation per-position -- the
-    ; vanilla-SL location signal (AddCum combo-spell keywords readable post-hoc).
-    ; First position with a location wins (V > A > O priority inside the check);
-    ; a hit fires the LOCATION-variant cue + per-target state write, and the
-    ; proxy wording is skipped. Reconciliation runs ONLY when the P+ listener
-    ; did not already cover this orgasm (P+ fires SexLabApplyCumFX directly;
-    ; on P+ the keywords are also readable, but double-cueing is avoided by the
-    ; shared 15s cooldown and the direct listener's earlier write -- so the
-    ; reconciliation pass runs to fill the state layer when the cue was
-    ; suppressed, not to double-fire narration).
-    ; REV-120 D2 FIX: the reconciliation leg's SOURCE is the thread's actual
-    ; source actor, NOT the lead. REV-118 passed lead = positions[0] = the
-    ; female WEARER (Hroki) while the actual source (Hadrian, P+ payload-proven)
-    ; went unexamined -> every reconciled cue hit source-invalid (§130 D2
-    ; receipts, 5 across both loads). Resolution path: the P+ listener carries
-    ; the payload's source directly (it fires first and its state write precedes
-    ; this pass); this pass resolves the source from the thread itself per the
-    ; interim actor-model rule -- the first male position (_SexOf==0), else None
-    ; (honest skip inside _FireCumCue: the state write above stands, the cue is
-    ; simply not misattributed to the wearer).
-    ; REV-126 note: the per-target state write on this leg is legitimate under
-    ; the ownership ruling even when the resolved source is None -- SL's own
-    ; ApplyCumFX gating (sslActorAlias.psc L921-923, male/futa sources only)
-    ; means a Cum keyword present on a position PROVES a male/futa-source
-    ; application; the None case is a resolution miss, not a female-source event.
-    Actor srcActor = _ResolveThreadSource(positions)
     Int p = 0
     While p < positions.Length
         Actor pos = positions[p]
-        If pos
+        If pos && StorageUtil.GetIntValue(pos, "SNBaka.CumSLRecTid", -1) != aiThreadID
             String kloc = _SLKeywordLocation(pos)
             If kloc
+                StorageUtil.SetIntValue(pos, "SNBaka.CumSLRecTid", aiThreadID)
                 _WriteCumState(akHost, pos, kloc, "sexlab_vanilla")
-                ; cue: location-variant via the shared fire path (15s cooldown applies)
-                _FireCumCue(akHost, srcActor, pos, kloc)
-                akHost._Log("[SNBaka] OnSLStageEnd: thread=" + threadID + " position=" + pos.GetDisplayName() + " keyword-reconciled location=" + kloc + " (proxy wording skipped)")
-                Return
+                _FireCumCue(akHost, _ResolveThreadSource(positions), pos, kloc)
+                Debug.Trace("[SNBaka] cum SL " + asWhen + ": thread " + aiThreadID + " " + pos.GetDisplayName() + " keyword-reconciled at " + kloc + " (once per thread, S499)")
+                Return True
             EndIf
         EndIf
         p += 1
     EndWhile
-    ; REV-120 D3 FIX: the cooldown stamp is FIRE-ONLY on this path too. REV-118
-    ; stamped SNBaka.LastCumCueRT BEFORE the source check, so keywordless
-    ; mid-scene stage-ends ate the shared 15s window and both legitimate P+
-    ; cues died on "cue suppressed" (§130 D3 receipts). Order is now:
-    ; source-validation -> cooldown gate -> stamp -> fire. Suppressed/skipped
-    ; stage-end passes never touch the window. (Verified same-order in
-    ; _FireCumCue: both returns precede its stamp.)
-    ; REV-118 source-validation, REV-126 wording: the proxy's lead actor is the
-    ; resolved source; female non-futa lead -> declined (SN-SL lane -- no cue;
-    ; no state was written on this fallback path).
-    If !lead || !_HasSchlong(lead)    ; S365 G3
-        akHost._Log("[SNBaka] OnSLStageEnd: female-source event declined (SN-SL lane) (REV-126)")
+    Return False
+EndFunction
+
+; S499 (B1): SexLab scene end. A last reconciliation pass (vanilla), then the proxy wording only when no position got
+; a cum write during the scene (no keyword, no P+ ApplyCumFX, no OCum) and the lead has a schlong.
+Function HandleSLSceneEnd(DeD_CumHost akHost, Int aiThreadID) Global
+    If !akHost.bEnabled || !akHost.bCumDetectionEnabled || !akHost.bSLProxyEnabled || aiThreadID < 0
         Return
     EndIf
-    ; Shared 15s cum-cue cooldown (see _FireCumCue).
+    If !SkyrimNet_BakaSL.Installed()
+        Return
+    EndIf
+    Actor[] positions = SkyrimNet_BakaSL.SLThreadPositions(aiThreadID)
+    If !positions || positions.Length == 0
+        Return
+    EndIf
+    Bool wrote = False
+    If SkyrimNet_BakaSL._PplusDetected() != 1
+        wrote = _SLReconcile(akHost, aiThreadID, positions, "scene end")
+    EndIf
+    Int i = 0
+    While i < positions.Length
+        Actor a = positions[i]
+        If a
+            If _RecentRT(a, "SNBaka.CumWriteRT", 120.0)
+                wrote = True
+            EndIf
+            StorageUtil.UnsetIntValue(a, "SNBaka.CumSLRecTid")
+        EndIf
+        i += 1
+    EndWhile
+    Actor lead = positions[0]
+    If wrote || !lead || !_HasSchlong(lead)    ; S365 G3
+        Debug.Trace("[SNBaka] cum SL scene end: thread " + aiThreadID + " - no proxy cue (written in scene " + wrote + ") (S499)")
+        Return
+    EndIf
     Float nowRT = Utility.GetCurrentRealTime()
     If nowRT - StorageUtil.GetFloatValue(None, "SNBaka.LastCumCueRT", -999.0) < 15.0
         Return
     EndIf
     StorageUtil.SetFloatValue(None, "SNBaka.LastCumCueRT", nowRT)
-    String desc
-    If akHost.iCumCueMode == 1
-        ; per-source mode -- wording UNIFIED per the REV-127b ruling
-        desc = lead.GetDisplayName() + " just came."
-    Else
-        ; unified (framework-neutral) wording -- wording of record REV-127b
-        desc = lead.GetDisplayName() + " just came."
-    EndIf
-    akHost._Log("[SNBaka] OnSLStageEnd: thread=" + threadID + " lead=" + lead.GetDisplayName() + " -> sdb_cum_applied (SL proxy)")
+    String desc = lead.GetDisplayName() + " just came."    ; wording of record REV-127b
+    Debug.Trace("[SNBaka] cum SL scene end: thread " + aiThreadID + " lead " + lead.GetDisplayName() + " -> sdb_cum_applied (SL proxy at scene end, S499)")
     _Emit("sdb_cum_applied", desc, lead, None)
 EndFunction
 
@@ -1006,16 +955,29 @@ Function HandleCumAmbientDue(DeD_CumHost akHost, Float afNumArg, Form akSender) 
         Return
     EndIf
     Float pc = _AdvancePlayClock()    ; S365 R4
+    ; S499: per-pass constants (were re-resolved per actor inside the holds)
+    Float cad = _CumTick()
+    Spell ocSpell = None
+    Bool slHold = False
+    If _HoldsDecals()
+        If Installed()
+            ocSpell = SNBaka_OCumBridge.CumSpell()
+        EndIf
+        slHold = SkyrimNet_BakaSL.Installed() && SkyrimNet_BakaSL._PplusDetected() == 1
+    EndIf
+    Actor player = Game.GetPlayer()
+    Actor nearW = None
     Int i = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
     While i > 0
         i -= 1
         Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", i) as Actor
         If !a
             StorageUtil.FormListRemoveAt(None, "SNBaka.CumMarked", i)
-        ElseIf a.IsDead() || !DeDService.GetStateBool(a, "cum.present", False)
+        ElseIf !DeDService.GetStateBool(a, "cum.present", False) || a.IsDead()
             _ClearActor(a, "dead or no longer marked")
         Else
-            String wash = _WashReason(a)
+            Bool loaded = a == player || a.Is3DLoaded()
+            String wash = _WashReasonL(a, loaded)
             If wash == "rain" || wash == "snow"
                 ; S365 G2: one wet tick may be a doorway or a roof edge -- wait for a second one in a row.
                 Int wet = StorageUtil.GetIntValue(a, "DeD_Cum_WetTicks", 0) + 1
@@ -1032,8 +994,11 @@ Function HandleCumAmbientDue(DeD_CumHost akHost, Float afNumArg, Form akSender) 
             ElseIf pc >= _ExpiresOf(a)
                 _ClearActor(a, "timer ran out")
             Else
-                _Maintain(a)
+                _MaintainPass(a, pc, cad, ocSpell, slHold)
                 _AdvanceWindow(a, pc)
+                If !nearW && loaded && (a == player || a.GetDistance(player) <= 4096.0)
+                    nearW = a
+                EndIf
             EndIf
         EndIf
     EndWhile
@@ -1042,17 +1007,36 @@ Function HandleCumAmbientDue(DeD_CumHost akHost, Float afNumArg, Form akSender) 
         StorageUtil.UnsetFormValue(None, "SNBaka.CumWearer")
         Return
     EndIf
+    ; S499 (B5): only a marked actor near the player is noticed -- no cues about people in other cells.
+    If !nearW
+        Debug.Trace("[SNBaka] sdb_cum_ambient_due: no marked actor near the player - no ambient cue (S499)")
+        Return
+    EndIf
+    ; S499b: the cue at most once per "Ambient Cue Interval" of play time, counted from the last application or cue
+    Float lastCue = StorageUtil.GetFloatValue(None, "SNBaka.CumAmbCuePC", -1.0)
+    If lastCue > pc
+        lastCue = -1.0
+    EndIf
+    If lastCue >= 0.0 && pc - lastCue < _CumCadence()
+        Debug.Trace("[SNBaka] sdb_cum_ambient_due: tick only - next ambient cue in " + ((_CumCadence() - (pc - lastCue)) as Int) + " s (S499b)")
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.CumAmbCuePC", pc)
     Actor wearer = StorageUtil.GetFormValue(None, "SNBaka.CumWearer", None) as Actor
-    Actor narrTarget = akSender as Actor
+    If !wearer || wearer != nearW
+        If !wearer || !(wearer == player || (wearer.Is3DLoaded() && wearer.GetDistance(player) <= 4096.0))
+            wearer = nearW
+        EndIf
+    EndIf
     ; REV-133 pre-shaped ambient cue (entry 19 prefix + entry-26 pieces), REV-134a: RegisterEvent is the only
     ; emission (P2 trigger-bus class).
     String desc = _AmbientDesc(wearer)
     akHost._Log("[SNBaka] sdb_cum_ambient_due: ambient cue fired (sender=" + akSender + "; " + StorageUtil.FormListCount(None, "SNBaka.CumMarked") + " tracked; S365 leg 2)")
-    _Emit("sdb_cum_ambient", desc, narrTarget, None)
+    _Emit("sdb_cum_ambient", desc, None, None)
     ; REV-134f: the MCM-gated follow-up narration (separate event type; plain marker desc).
     If akHost.bCumFollowUpNarration
         akHost._Log("[SNBaka] sdb_cum_ambient_due: follow-up prompt ON -- narration event fired (REV-134f)")
-        _Emit("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", narrTarget, None)
+        _Emit("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", None, None)
     EndIf
 EndFunction
 
@@ -1189,8 +1173,14 @@ Function RebasePlayClock() Global
     StorageUtil.SetFloatValue(None, "DeD.PlayClockRT", _PlayNow())    ; S413
 EndFunction
 
+; S499b: the ambient CUE interval (the setting "Ambient Cue Interval"; default 240 s, was 60 s - the user: the commenting
+; "could be a bit oppressive"). The maintenance tick (washing, expiry, the decal holds) is _CumTick, 60 s, apart from it.
 Float Function _CumCadence() Global
-    Return StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 60.0)
+    Return StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 240.0)
+EndFunction
+
+Float Function _CumTick() Global
+    Return 60.0
 EndFunction
 
 ; The one arm site for the ambient rule (ArmStateLayer, every application, the MCM / panel sliders).
@@ -1199,7 +1189,7 @@ Function RearmAmbientRule() Global
         Return
     EndIf
     DeDService.RemoveTimerRule("cum", "ambient")
-    DeDService.AddTimerRule("cum", "ambient", _CumCadence(), 1, None, "cum.any", _CumLifetimeSec() + 2.0 * _CumCadence(), "sdb_cum_ambient_due")
+    DeDService.AddTimerRule("cum", "ambient", _CumTick(), 1, None, "cum.any", _CumLifetimeSec() + 2.0 * _CumTick(), "sdb_cum_ambient_due")
 EndFunction
 
 Bool Function _IsTracked(Actor a) Global
@@ -1294,14 +1284,22 @@ String Function _WashReason(Actor a) Global
     If !a
         Return ""
     EndIf
+    Return _WashReasonL(a, a.Is3DLoaded())
+EndFunction
+
+; S499: abLoaded passed in by the tick; an actor without 3D can't be swimming or rained on -- no further calls.
+String Function _WashReasonL(Actor a, Bool abLoaded) Global
     String tw = StorageUtil.GetStringValue(None, "DeD.Test.Wash", "")    ; S367 self-test override
     If tw != ""
         Return tw
     EndIf
+    If !abLoaded
+        Return ""
+    EndIf
     If a.IsSwimming()
         Return "swimming"
     EndIf
-    If a.Is3DLoaded() && !a.IsInInterior() && a.GetSitState() == 0    ; S365 G2: seated = assumed sheltered
+    If !a.IsInInterior() && a.GetSitState() == 0    ; S365 G2: seated = assumed sheltered
         Weather w = Weather.GetCurrentWeather()
         If w
             Int c = w.GetClassification()
@@ -1670,6 +1668,9 @@ EndFunction
 ; NPC action eligibility (WipeCum.yaml, via SkyrimNet_BakaIntegration.WipeCum_IsEligible): the speaker carries a
 ; cloth and either they or the nearby player is marked. Cheap tests first.
 Bool Function NpcCanWipe(Actor akNpc) Global
+    If StorageUtil.FormListCount(None, "SNBaka.CumMarked") == 0    ; S499: nobody marked
+        Return False
+    EndIf
     Actor p = Game.GetPlayer()
     If !akNpc || akNpc == p || akNpc.IsDead() || akNpc.IsInCombat()
         Return False
@@ -1691,6 +1692,32 @@ EndFunction
 Function _Maintain(Actor a) Global
     _HoldOCumDecal(a)
     _HoldSexLabDecal(a)
+EndFunction
+
+; S499: the tick's maintenance with the per-pass values resolved once (ocSpell None = OCum hold off / absent).
+Function _MaintainPass(Actor a, Float afPC, Float afCad, Spell ocSpell, Bool abSLHold) Global
+    Float remain = _ExpiresOf(a) - afPC
+    If remain < 0.0
+        remain = 0.0
+    EndIf
+    If ocSpell && (DeDService.GetStateString(a, "cum.last_source", "") == "ocum" || StorageUtil.GetIntValue(a, "DeD_Cum_OCumDrawn", 0) == 1)
+        Int held = DeDService.HoldEffect(a, ocSpell, remain + 2.0 * afCad + 30.0)
+        If held != StorageUtil.GetIntValue(a, "DeD_Cum_HeldN", -1)
+            StorageUtil.SetIntValue(a, "DeD_Cum_HeldN", held)
+            Debug.Trace("[SNBaka] cum hold: " + a.GetDisplayName() + " OCum timer held (" + held + " effect(s)); traced on change only (S499)")
+        EndIf
+    EndIf
+    If abSLHold
+        Int n = StorageUtil.IntListCount(a, "SexLabAppliedTextureList")
+        If n > 0
+            Float tt = SexLabUtil.GetCurrentGameRealTime() + remain    ; S365 G1
+            Int k = 0
+            While k < n
+                StorageUtil.SetFloatValue(a, "SexLabLastAppliedTime" + StorageUtil.IntListGet(a, "SexLabAppliedTextureList", k), tt)
+                k += 1
+            EndWhile
+        EndIf
+    EndIf
 EndFunction
 
 ; S413 settings (both default ON; DeD_MCM + the panel's Cum page):
@@ -1717,7 +1744,7 @@ Function _HoldOCumDecal(Actor a) Global
     If remain < 0.0
         remain = 0.0
     EndIf
-    Int held = DeDService.HoldEffect(a, sp, remain + 2.0 * _CumCadence() + 30.0)
+    Int held = DeDService.HoldEffect(a, sp, remain + 2.0 * _CumTick() + 30.0)
     Debug.Trace("[SNBaka] cum hold: " + a.GetDisplayName() + " OCum timer held for " + (remain as Int) + "s more (" + held + " effect(s)) (S413)")
 EndFunction
 
@@ -1781,7 +1808,8 @@ Actor Function _NearestMarked(Actor akObserver) Global
     While i > 0
         i -= 1
         Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", i) as Actor
-        If a && a != akObserver && !a.IsDead() && a.GetParentCell() == c && DeDService.GetStateBool(a, "cum.present", False)
+        ; S499: the free state read first; the frame-synced checks only for marked actors
+        If a && a != akObserver && DeDService.GetStateBool(a, "cum.present", False) && a.GetParentCell() == c && !a.IsDead()
             Float d = a.GetDistance(akObserver)
             If bestD < 0.0 || d < bestD
                 best = a
@@ -1916,7 +1944,10 @@ Function _ApplyExtraDecal(Actor akTarget, String asLocation) Global
         String pick = _STDecalFor(asLocation)
         If pick != "" && StorageUtil.StringListFind(akTarget, "DeD_Cum_STApplied", pick) < 0
             String[] p = PapyrusUtil.StringSplit(pick, "|")
-            If p.Length == 2 && SlaveTats.simple_add_tattoo(akTarget, p[0], p[1], 0, True, True, 1.0)
+            StorageUtil.SetStringValue(akTarget, "DeD_Cum_STPending", pick)    ; S499: the SlaveTats module skips its own-decal event
+            Bool stOk = p.Length == 2 && SlaveTats.simple_add_tattoo(akTarget, p[0], p[1], 0, True, True, 1.0)
+            StorageUtil.UnsetStringValue(akTarget, "DeD_Cum_STPending")
+            If stOk
                 StorageUtil.StringListAdd(akTarget, "DeD_Cum_STApplied", pick, False)
                 Debug.Trace("[SNBaka] cum extra decal: " + asLocation + " on " + akTarget.GetDisplayName() + " via SlaveTats " + pick + " (S365 G4)")
                 Return
@@ -1976,7 +2007,21 @@ EndFunction
 ; get_ded_cum(actor): the subject's own facts when they are marked ("self": true), else the nearest marked actor
 ; in the subject's cell ("self": false); {"present": false} when nobody. Same fields as before (applied_rt is
 ; play-clock seconds now; freshness_s / expires_in_s are play-clock deltas). Null contract unchanged.
+; S499: once-a-minute sentinel - the cum decorators returned at once (nobody marked).
+Function _S499Note() Global
+    Float now = Utility.GetCurrentRealTime()
+    Float last = StorageUtil.GetFloatValue(None, "SNBaka.Cum.S499Said", -1000.0)
+    If last > now || now - last >= 60.0
+        StorageUtil.SetFloatValue(None, "SNBaka.Cum.S499Said", now)
+        Debug.Trace("[SNBaka] cum decorators: nobody marked - returned before any frame-synced call (S499)")
+    EndIf
+EndFunction
+
 String Function GetDedCum(Actor akActor) Global
+    If StorageUtil.FormListCount(None, "SNBaka.CumMarked") == 0    ; S499: nobody marked - no frame-synced call at all
+        _S499Note()
+        Return "{\"present\": false}"
+    EndIf
     If !DeD_ServicePresent()
         Return "{\"present\": false}"
     EndIf
@@ -2024,6 +2069,10 @@ EndFunction
 ; get_ded_cum_any(observer): {"any": true, "nearest": "<name>"} when the observer or someone in their cell is
 ; marked; {"any": false} otherwise.
 String Function GetDedCumAny(Actor akObserver) Global
+    If StorageUtil.FormListCount(None, "SNBaka.CumMarked") == 0    ; S499
+        _S499Note()
+        Return "{\"any\": false}"
+    EndIf
     If !DeD_ServicePresent()
         Return "{\"any\": false}"
     EndIf
@@ -2335,8 +2384,12 @@ EndFunction
 ; modules keep it (neither needs the other).
 Function RememberSexScene(Int aiThreadID) Global
     String sc = OThread.GetScene(aiThreadID)
+    If sc == "" || StorageUtil.GetStringValue(None, "DeD.OStim.SceneSeen." + aiThreadID, "") == sc
+        Return    ; S499: this scene was already looked at (FHU and Cum both hear the event)
+    EndIf
+    StorageUtil.SetStringValue(None, "DeD.OStim.SceneSeen." + aiThreadID, sc)
     Actor[] acts = OThread.GetActors(aiThreadID)
-    If sc == "" || !acts
+    If !acts
         Return
     EndIf
     Int i = 0
@@ -2352,4 +2405,5 @@ EndFunction
 
 Function ForgetSexScene(Int aiThreadID) Global
     StorageUtil.UnsetStringValue(None, "DeD.OStim.SexScene." + aiThreadID)
+    StorageUtil.UnsetStringValue(None, "DeD.OStim.SceneSeen." + aiThreadID)    ; S499
 EndFunction

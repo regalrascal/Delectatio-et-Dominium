@@ -88,10 +88,29 @@ namespace
         return dh && (dh->LookupLoadedModByName("DiaryOfMine.esm") || dh->LookupLoadedLightModByName("DiaryOfMine.esm"));
     }
 
-    template <std::size_t N>
-    void Items(std::string& out, const Act (&list)[N], int offset, bool dimAll, bool slaveTats)
+    // S519 (the S518 kit run: Inspect on a downed man did nothing - "_DownedReplay: blocked - target is not female"; the
+    // user: "If a defeat action or baka action is not available on a downed target, they should not show up in the list
+    // at all"): Investigate / Inspect play female-only animations (Baka's HasFemaleBody = the base sex) on a person.
+    bool FemalePerson(RE::FormID a_id)
     {
+        auto* a = a_id ? RE::TESForm::LookupByID<RE::Actor>(a_id) : nullptr;
+        if (!a) return false;
+        auto* base = a->GetActorBase();
+        static auto* npcKw = RE::TESForm::LookupByID<RE::BGSKeyword>(0x00013794);   // ActorTypeNPC
+        return base && base->GetSex() == RE::SEX::kFemale && (!npcKw || a->HasKeyword(npcKw));
+    }
+
+    template <std::size_t N>
+    void Items(std::string& out, const Act (&list)[N], int offset, bool dimAll, bool slaveTats, RE::FormID a_target = 0)
+    {
+        const bool fem = FemalePerson(a_target);
+        int hidden = 0;
         for (const auto& a : list) {
+            const bool down = &list[0] == &kDown[0];
+            // S519: an action that cannot act on this target is left out (counted in the log line below)
+            if (a_target && !fem && ((down && (a.id == 1 || a.id == 2)) || (&list[0] == &kSexual[0] && (a.id == 22 || a.id == 23)))) { ++hidden; continue; }
+            if (down && DeDPanelClient::s_downedTied.load() && (a.id == 0 || a.id == 6)) { ++hidden; continue; }   // tied: Take Them, no Tie Up
+            if (down && !DeDPanelClient::s_downedTied.load() && a.id == 7) { ++hidden; continue; }                 // not tied: nothing to untie
             if (offset == 0 && (a.id == 8 || a.id == 9 || a.id == 13) && &list[0] == &kDown[0] && !slaveTats) continue;   // tattoo / makeup tiles need SlaveTats (rule 16)
             // S344 (DeD Downed A4 leg 3): Talk needs the DeD Downed module (it lets one activation through to dialogue)
             const auto* dd = DeDDowned::RequestApi1();
@@ -108,8 +127,6 @@ namespace
             if (a.qte) out += ",\"badge\":\"QTE\"";
             if (dimAll) out += ",\"state\":\"dim\",\"reason\":\"no target\"";
             else if (&list[0] == &kDown[0] && a.id == 5) out += ",\"state\":\"danger\",\"badge\":\"confirm\"";
-            // S472: a tied victim needs no choke - Choke Down greys, Take Them does it (reason draft, register 152)
-            else if (&list[0] == &kDown[0] && a.id == 0 && tied) out += ",\"state\":\"dim\",\"reason\":\"They are tied - use Take Them\"";
             // S344 (D-A46), S345 (D-A60): in a fight, Help Up needs a health potion
             else if (&list[0] == &kDown[0] && a.id == 4 && ddActive && dd->HelpUpHealing) {
                 auto* pc = RE::PlayerCharacter::GetSingleton();
@@ -117,6 +134,15 @@ namespace
                     out += ",\"state\":\"dim\",\"reason\":\"needs a health potion (or heal them with a spell)\"";
             }
             out += '}';
+        }
+        if (hidden > 0) {
+            static std::string last;
+            const auto note = std::format("{:08X}|{}|{}", a_target, static_cast<const void*>(&list[0]), hidden);
+            if (note != last) {
+                last = note;
+                SKSE::log::info("[SNBaka][PANEL] {} action(s) left out for {} - not possible on this target (female-only, tied / untied) -- S519",
+                    hidden, Name(a_target));
+            }
         }
     }
 
@@ -184,10 +210,10 @@ std::string DeDPanelClient::SectionJson()
         if (s_tab.empty()) s_tab = "down";
         tabs   = std::string("[{\"id\":\"down\",\"label\":\"Down\"},") + base + "]";
         header = std::format("{{\"eyebrow\":\"Downed\",\"name\":{}}}", Q(Name(s_downedVictim)));
-        if (s_tab == "down") Items(items, kDown, 0, false, st);
-        else if (s_tab == "forced") Items(items, kForced, 100, false, st);
-        else if (s_tab == "sexual") Items(items, kSexual, 100, false, st);
-        else Items(items, kAffection, 100, false, st);
+        if (s_tab == "down") Items(items, kDown, 0, false, st, s_downedVictim);
+        else if (s_tab == "forced") Items(items, kForced, 100, false, st, s_downedVictim);
+        else if (s_tab == "sexual") Items(items, kSexual, 100, false, st, s_downedVictim);
+        else Items(items, kAffection, 100, false, st, s_downedVictim);
         footer = modeFooter;
     } else if (mode == MenuMode::MidCombat) {
         s_tab  = "grapple";
@@ -226,7 +252,7 @@ std::string DeDPanelClient::SectionJson()
         header = none ? "{\"eyebrow\":\"Interact\",\"name\":\"No one in reach\",\"status\":\"look at someone to act on them\"}"
                       : std::format("{{\"eyebrow\":\"Interact\",\"name\":{}}}", Q(Name(s_interactTarget)));
         if (s_tab == "forced") Items(items, kForced, 0, none, st);
-        else if (s_tab == "sexual") Items(items, kSexual, 0, none, st);
+        else if (s_tab == "sexual") Items(items, kSexual, 0, none, st, s_interactTarget);
         else Items(items, kAffection, 0, none, st);
         footer = modeFooter;
     }

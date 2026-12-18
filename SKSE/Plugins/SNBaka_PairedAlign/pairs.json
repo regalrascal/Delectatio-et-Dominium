@@ -1,0 +1,339 @@
+{
+  "comment": "DeD/Baka paired clips: a = initiator clip, b = target clip (as DeD sends them), kind = alignment rule (empty = size fix only). Generated from DeD 0.6.7. | S507 (DeD, merged into the Baka DLL): kind 'contact' = hands onto named targets on the partner. contacts: who a|b (the clip actor that touches), hand L|R|both|auto (auto = the hand that comes nearer in the first 0.5 s), target breasts|butt (each hand its own side) or breastL|breastR|groin|buttL|buttR|belly (real skeleton bones, else the body model), offset [fwd, outward side, up] in the partner's frame at height 1.0, mode hold (the stroke's centre onto the target) | strike (the closest approach), maxMove (units), from/to (seconds into the scene, to 0 = the end). gate: facing face|same|any, maxDist (pelvis to pelvis at height 1.0), noOverlap (never-overlap spacing), shiftShare (share of the miss taken by sliding a body).",
+  "pairs": [
+    {
+      "scene": "BaboBackHugStartM",
+      "a": "BaboBackHugStartM",
+      "b": "BaboBackHugStartF",
+      "rot": 0,
+      "kind": "backhug"
+    },
+    {
+      "scene": "BaboBackHugStartM",
+      "a": "BaboBackHugLoopM",
+      "b": "BaboBackHugLoopF",
+      "rot": 0,
+      "kind": "backhug"
+    },
+    {
+      "scene": "BaboBackHugMolestStartM",
+      "a": "BaboBackHugMolestStartM",
+      "b": "BaboBackHugMolestStartF",
+      "rot": 0,
+      "kind": "backhug"
+    },
+    {
+      "scene": "BaboFrontHugStartM",
+      "a": "BaboFrontHugStartM",
+      "b": "BaboFrontHugStartF",
+      "rot": 180,
+      "kind": "fronthug"
+    },
+    {
+      "scene": "BaboFrontHugStartM",
+      "a": "BaboFrontHugLoopM",
+      "b": "BaboFrontHugLoopF",
+      "rot": 180,
+      "kind": "fronthug"
+    },
+    {
+      "scene": "BaboHoldArmM",
+      "a": "BaboHoldArmM",
+      "b": "BaboHoldArmF",
+      "rot": 0,
+      "kind": "hold"
+    },
+    {
+      "scene": "SLAPForcedKiss01_A2_S01",
+      "a": "SLAPForcedKiss01_A2_S01",
+      "b": "SLAPForcedKiss01_A1_S01",
+      "rot": 180,
+      "kind": ""
+    },
+    {
+      "scene": "SLAPForcedKiss01_A2_S01",
+      "a": "SLAPForcedKiss01_A2_Loop",
+      "b": "SLAPForcedKiss01_A1_Loop",
+      "rot": 180,
+      "kind": "kiss"
+    },
+    {
+      "scene": "Babo_TouchingBreasts_A02",
+      "a": "Babo_TouchingBreasts_A02",
+      "b": "Babo_TouchingBreasts_A01",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "face",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "both",
+          "target": "breasts",
+          "offset": [
+            3,
+            0,
+            0
+          ],
+          "mode": "hold",
+          "maxMove": 45
+        }
+      ]
+    },
+    {
+      "scene": "Babo_SuckingBreasts_A02",
+      "a": "Babo_SuckingBreasts_A02",
+      "b": "Babo_SuckingBreasts_A01",
+      "rot": 180,
+      "kind": ""
+    },
+    {
+      "scene": "BaboExaminePussyA2",
+      "a": "BaboExaminePussyA2",
+      "b": "BaboExaminePussyA1",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "any",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "groin",
+          "offset": [
+            1.5,
+            0,
+            -1
+          ],
+          "mode": "hold",
+          "maxMove": 45
+        }
+      ]
+    },
+    {
+      "scene": "BaboPlayingPussyA2",
+      "a": "BaboPlayingPussyA2",
+      "b": "BaboPlayingPussyA1",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "any",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "groin",
+          "offset": [
+            1.5,
+            0,
+            -1
+          ],
+          "mode": "hold",
+          "maxMove": 45
+        }
+      ]
+    },
+    {
+      "scene": "BaboSuckingPussyA02",
+      "a": "BaboSuckingPussyA02",
+      "b": "BaboSuckingPussyA01",
+      "rot": 180,
+      "kind": ""
+    },
+    {
+      "scene": "BaboSpankingM",
+      "a": "BaboSpankingM",
+      "b": "BaboSpankingF",
+      "rot": 0,
+      "kind": "contact",
+      "gate": {
+        "facing": "any",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "butt",
+          "offset": [
+            -3,
+            0,
+            0
+          ],
+          "mode": "strike",
+          "maxMove": 40
+        }
+      ]
+    },
+    {
+      "scene": "BaboWombHitM",
+      "a": "BaboWombHitM",
+      "b": "BaboWombHit",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "face",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "belly",
+          "offset": [
+            2,
+            0,
+            0
+          ],
+          "mode": "strike",
+          "maxMove": 40
+        }
+      ]
+    },
+    {
+      "scene": "BaboWombHitM",
+      "a": "BaboWombHitM",
+      "b": "BaboWombHitLoop",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "face",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "belly",
+          "offset": [
+            2,
+            0,
+            0
+          ],
+          "mode": "strike",
+          "maxMove": 40
+        }
+      ]
+    },
+    {
+      "scene": "Babo_DefeatResist_A2_S1",
+      "a": "Babo_DefeatResist_A2_S1",
+      "b": "Babo_DefeatResist_A1_S1",
+      "rot": 0,
+      "kind": ""
+    },
+    {
+      "scene": "Babo_DruggedFoodConsumptionM",
+      "a": "Babo_DruggedFoodConsumptionM",
+      "b": "Babo_DruggedFoodConsumptionF",
+      "rot": 0,
+      "kind": ""
+    },
+    {
+      "scene": "BaboShowingOffBodyA2",
+      "a": "BaboShowingOffBodyA2",
+      "b": "BaboShowingOffBodyA1",
+      "rot": 180,
+      "kind": ""
+    },
+    {
+      "scene": "BaboKissLoveS01",
+      "a": "BaboKissLoveS01_A2",
+      "b": "BaboKissLoveS01_A1",
+      "rot": 180,
+      "kind": "kiss"
+    },
+    {
+      "scene": "BaboKissLoveS01",
+      "a": "BaboKissLoveS01_A1",
+      "b": "BaboKissLoveS01_A2",
+      "rot": 180,
+      "kind": "kiss"
+    },
+    {
+      "scene": "BaboKissLoveS02",
+      "a": "BaboKissLoveS02_A2",
+      "b": "BaboKissLoveS02_A1",
+      "rot": 180,
+      "kind": "kiss"
+    },
+    {
+      "scene": "BaboKissLoveS02",
+      "a": "BaboKissLoveS02_A1",
+      "b": "BaboKissLoveS02_A2",
+      "rot": 180,
+      "kind": "kiss"
+    },
+    {
+      "scene": "Babo_FlirtFace_A02",
+      "a": "Babo_FlirtFace_A02",
+      "b": "Babo_FlirtFace_A01",
+      "rot": 180,
+      "kind": ""
+    },
+    {
+      "scene": "Babo_FlirtBreast_A02",
+      "a": "Babo_FlirtBreast_A02",
+      "b": "Babo_FlirtBreast_A01",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "face",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "breasts",
+          "offset": [
+            3,
+            0,
+            0
+          ],
+          "mode": "hold",
+          "maxMove": 45
+        }
+      ]
+    },
+    {
+      "scene": "Babo_FlirtPussy_A02",
+      "a": "Babo_FlirtPussy_A02",
+      "b": "Babo_FlirtPussy_A01",
+      "rot": 180,
+      "kind": "contact",
+      "gate": {
+        "facing": "face",
+        "maxDist": 90,
+        "shiftShare": 0.4
+      },
+      "contacts": [
+        {
+          "who": "a",
+          "hand": "auto",
+          "target": "groin",
+          "offset": [
+            1.5,
+            0,
+            -1
+          ],
+          "mode": "hold",
+          "maxMove": 45
+        }
+      ]
+    }
+  ]
+}

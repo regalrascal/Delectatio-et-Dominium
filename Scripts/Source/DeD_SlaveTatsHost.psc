@@ -99,11 +99,19 @@ EndFunction
 
 ; ---- the ambient exposure pass (was Baka's decoupled 30 s cadence, REV-159) ----
 Event OnUpdate()
-    If PlayerRef && bEnabled && StorageUtil.GetIntValue(PlayerRef, "SNBaka.ST.Enabled", 1) == 1 \
-       && StorageUtil.GetIntValue(PlayerRef, "SNBaka.ST.Observe", 1) == 1
-        SNBaka_SlaveTatsModule.AmbientExposurePass()
+    ; S499: SlaveTats absent or the module / Observe off -> nothing to do; look again in 120 s instead of 30 s
+    ; (a setting switched back on is picked up then, and every load re-arms at 30 s).
+    If !PlayerRef || !bEnabled || StorageUtil.GetIntValue(PlayerRef, "SNBaka.ST.Enabled", 1) != 1 || !SNBaka_SlaveTatsModule.Installed()
+        RegisterForSingleUpdate(120.0)
+        Return
     EndIf
-    RegisterForSingleUpdate(AmbientInterval)
+    SNBaka_SlaveTatsModule.KickDueAutoDescribe()    ; S499 (B3): a description ask queued by a prompt render
+    If StorageUtil.GetIntValue(PlayerRef, "SNBaka.ST.Observe", 1) == 1
+        SNBaka_SlaveTatsModule.AmbientExposurePass()
+        RegisterForSingleUpdate(AmbientInterval)
+    Else
+        RegisterForSingleUpdate(120.0)
+    EndIf
 EndEvent
 
 ; ---- Baka's reaction lanes hear the action (Baka answers when installed; nobody else listens) ----

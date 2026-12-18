@@ -21,6 +21,8 @@
     ### {{ targetName }}{% if targetIsPlayer %} (the player){% endif %}
     {{ render_character_profile("short_inline", target) }}
     {% if ties != "" %}To {{ decnpc(approacher).name }}, {{ targetName }} is: {{ ties }}.{% else %}{{ decnpc(approacher).name }} and {{ targetName }} have no known bond.{% endif %}
+    {% if default(standing, "") != "" %}{{ standing }}{% endif %}
+    {% if default(targetStanding, "") != "" %}{{ targetStanding }}{% endif %}
     {% if targetState != "" %}What shows on {{ targetName }}: {{ targetState }}.{% endif %}
 [ end state ]
 

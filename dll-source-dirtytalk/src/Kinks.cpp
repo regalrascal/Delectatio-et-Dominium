@@ -340,6 +340,25 @@ namespace DT
 		std::unordered_set<std::uint32_t> g_readOnce;           // game thread, per load
 		std::unordered_map<std::uint32_t, std::uint32_t> g_writes;   // game thread: bumped at each write's start and end
 
+		// S501 (a user's 0.7.0 log, OStim and no SexLab): SexLabStatistics is SexLab's script; with it missing the call was refused
+		// and the Dirty Talk page stopped answering after the next one ("did not answer"). Asked only with SexLab.esm loaded,
+		// and never again in this game after one refusal. False: not asked (the caller goes on without SexLab's answer).
+		std::atomic<bool> g_slOff{ false };
+		bool AskSexLabSexuality(RE::Actor* a_actor, Done a_done)
+		{
+			if (g_slOff.load()) return false;
+			auto* d = RE::TESDataHandler::GetSingleton();
+			if (!d || (!d->LookupLoadedModByName("SexLab.esm") && !d->LookupLoadedLightModByName("SexLab.esm"))) {
+				g_slOff = true;
+				SKSE::log::info("{} orientation: SexLab.esm not loaded - SexLab's sexuality is not asked (S501)", kTag);
+				return false;
+			}
+			if (VmCall("SexLabStatistics", "GetSexuality", std::move(a_done), a_actor)) return true;
+			g_slOff = true;
+			SKSE::log::info("{} orientation: SexLabStatistics.GetSexuality refused - not asked again this game (S501)", kTag);
+			return false;
+		}
+
 		template <class... Args>
 		bool Call(const char* a_fn, Done a_done, Args... a_args)
 		{
@@ -551,7 +570,7 @@ namespace DT
 				SKSE::log::info("{} orientation rolled {}: {} -- S494k", kTag, NameOf(a_actor), KinkAt(k).name);
 				PanelRefresh(a_actor);
 			};
-			if (!VmCall("SexLabStatistics", "GetSexuality", [roll](const Answer& r) { roll(r.number); }, a)) roll(0);
+			if (!AskSexLabSexuality(a, [roll](const Answer& r) { roll(r.number); })) roll(0);   // S501
 		}
 
 			void Roll(std::uint32_t a_actor, const std::set<std::string>& a_traits)
@@ -715,10 +734,10 @@ namespace DT
 	{
 		if (!a_actor || a_actor->IsChild()) return;
 		const auto id = a_actor->GetFormID();
-		VmCall("SexLabStatistics", "GetSexuality", [id](const Answer& r) {
+		AskSexLabSexuality(a_actor, [id](const Answer& r) {   // S501
 			std::lock_guard lk(g_slMx);
 			g_sl[id] = r.number;
-		}, a_actor);
+		});
 	}
 
 	bool OrientationSet(RE::Actor* a_actor, int a_o)

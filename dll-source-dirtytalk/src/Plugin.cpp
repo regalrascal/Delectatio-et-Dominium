@@ -273,7 +273,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse);
 	SetupLog();
 	const auto ver = REL::Module::get().version();
-	SKSE::log::info("{} DeDDirtyTalk loaded on runtime {}.{}.{}{} (legs DT-1 relationship tags, DT-2 kinks, DT-3 cue card, S416; test fixes S441; DT-5 turns).", kTag, ver.major(), ver.minor(),
+	SKSE::log::info("{} DeDDirtyTalk loaded on runtime {}.{}.{}{} (legs DT-1 relationship tags, DT-2 kinks, DT-3 cue card, S416; test fixes S441; DT-5 turns; S517: approaches held near a defeat, a fight or a quest scene; S516: the old self-test removed; S511: the approach popup waits while a text box holds the cursor; S506: the approach answer waits for the voice).", kTag, ver.major(), ver.minor(),
 		ver.patch(), REL::Module::IsVR() ? " VR" : "");
 	if (auto* ser = SKSE::GetSerializationInterface()) {
 		ser->SetUniqueID(kCosaveId);
@@ -294,6 +294,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 			BioInit();
 			ApproachInit();   // S485 (DT-6b): the approach method events
 			InputAuditInit();   // S493: the input audit (log only)
+			MarasInit();   // S494m: the MARAS probe (DT-M0, log only) and the bridge (DT-M1)
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
@@ -303,6 +304,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 			ApproachOnLoad();   // S484 (DT-6a)
 			InputAuditOnLoad();   // S493
 			TurnsOnLoad();
+			MarasOnLoad();   // S494m (DT-M1)
 			BioOnLoad();
 			ProbeOnLoad(a_msg->type == SKSE::MessagingInterface::kNewGame ? "new game" : "save loaded");
 			SKSE::log::info("{} {}: {} tag(s) in the store", kTag, a_msg->type == SKSE::MessagingInterface::kNewGame ? "new game" : "save loaded",

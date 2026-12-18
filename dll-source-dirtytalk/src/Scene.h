@@ -55,9 +55,34 @@ namespace DT
 	void FactsRead(RE::Actor* a_actor);   // S484 (DT-6a): read one actor's DeD states now (answers arrive later)
 	// Dynamic.cpp (DT-4, S480): the running scenes each tick; a_drop = a child is in a scene (R0: nothing is written)
 	void DynTick(const std::vector<SceneInfo>& a_scenes, double a_now, bool a_drop);
+	void DynForcedApproach(std::uint32_t a_from, std::uint32_t a_to, double a_now);   // S494m (D-DT151): its scene never counts for lovers
+	// Maras.cpp (S494m, leg DT-M0): the MARAS probe, log only
+	void MarasInit();
+	void MarasTick(double a_now);
+	void MarasOnCardServed(std::uint32_t a_actor);   // any thread
+	// S494m (DT-M1, spec 6.10): the MARAS bridge
+	void MarasOnLoad();
+	bool MarasPresent();   // TT_MARAS.esp loaded
+	bool MarasOn();        // present and "Read MARAS relationships" on
+	struct MarasTie { std::uint32_t other = 0; std::string status; bool open = false; };
+	std::vector<MarasTie> MarasTiesOf(std::uint32_t a_actor);   // any thread; partners and exes from the cache (a stale one is read again)
+	bool MarasHasPair(std::uint32_t a_one, std::uint32_t a_two);   // any thread: MARAS has a record for the pair
+	int  MarasCheating(std::uint32_t a_one, std::uint32_t a_two);  // MARAS's IsRelationshipCheating, cached: -1 unknown
+	bool MarasPartnerIn(std::uint32_t a_watcher, const std::vector<std::uint32_t>& a_actors);   // a closed MARAS partner is among them
+	struct MarasCatchInfo { std::uint64_t seq = 0; double at = 0.0; bool open = false; std::uint32_t cheater = 0, partner = 0, victim = 0; };
+	MarasCatchInfo MarasLastCatch();
+	void MarasNoteBetrayed(const std::string& a_scene, std::uint32_t a_watcher, std::uint32_t a_cheater, const std::vector<std::uint32_t>& a_with, int a_col);
+	std::string MarasCardNote(std::uint32_t a_actor);   // D-DT153: "allow it and watch" on the card, "" = none
+	std::string CommitStanding(RE::Actor* a_who, RE::Actor* a_other);   // D-DT150: committed elsewhere, for the approach
 	void SceneTick(const std::vector<RE::Actor*>& a_inScene, const std::vector<RE::Actor*>& a_loaded, double a_now);
 	const std::vector<SceneInfo>& Scenes();
 	const ActorFacts& FactsOf(std::uint32_t a_actor);
+	// S517: DeD Defeat's state, read live (not the cached facts). "" = nothing in the way.
+	// DeDStateWhy: downed / getting up / tied / on a defeat roster (keeps new approaches off them).
+	// DeDDefeatWhy: only a real defeat - a fight's down (party / enemy) or a defeat roster; a Baka down (an approach's
+	// own won struggle) does not count, so a running approach is stopped by a defeat but not by its own struggle.
+	std::string DeDStateWhy(std::uint32_t a_actor);
+	std::string DeDDefeatWhy(std::uint32_t a_actor);
 
 	// Arousal column (D-DT8 edges, D-DT55 orgasm floor): 0 low, 1 slightly, 2 fully. a_value = the number used.
 	double OrgasmAt(std::uint32_t a_actor);   // ProbeNow() of the actor's last orgasm in the running scene, 0 = none
@@ -81,6 +106,7 @@ namespace DT
 		bool          onlooker = false, player = false, sexlab = false;
 		int           rank = 0;       // priority onlooker: 3 cuckolded, 2 enemy, 1 family (7.3)
 		std::uint32_t target = 0;     // whom a turn addresses
+		std::string   cue;            // S494m (D-DT152): an onlooker who sees their partner forced / forcing: the event turn's cue
 	};
 	std::vector<Seat> Seats();
 	std::string CardDrawCheck();   // S490: the self-test of the element draw ("ok: ..." or "WRONG: ...")

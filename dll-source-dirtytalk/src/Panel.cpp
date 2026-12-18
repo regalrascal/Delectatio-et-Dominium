@@ -106,7 +106,7 @@ namespace DT
 			return out;
 		}
 
-		std::string TieLabel(const Tie& t) { return std::format("{} of {}", RoleName(t.role), t.otherName); }
+		std::string TieLabel(const Tie& t) { return std::format("{} of {}{}", t.label.empty() ? std::string(RoleName(t.role)) : t.label, t.otherName, t.open ? " (open)" : ""); }   // S494m: MARAS's word
 
 		const char* SourceBadge(Source s)
 		{
@@ -114,6 +114,7 @@ namespace DT
 			case Source::Manual: return "Manual";
 			case Source::Auto: return "Auto";
 			case Source::Game: return "Game";
+			case Source::Maras: return "MARAS";   // S494m (D-DT141)
 			}
 			return "";
 		}
@@ -163,7 +164,7 @@ namespace DT
 				json it{ { "id", std::format("tie:{}", i) }, { "label", TieLabel(t) }, { "badge", SourceBadge(t.source) }, { "stay", true } };
 				if (t.hidden) {
 					it["state"] = "dim";
-					it["reason"] = std::format("Hidden by your {} tag.", t.hiddenBy);
+					it["reason"] = !t.hiddenNote.empty() ? t.hiddenNote : std::format("Hidden by your {} tag.", t.hiddenBy);   // S494m
 				} else {
 					++shown;
 				}
@@ -715,7 +716,8 @@ namespace DT
 			// S480: dynamic tags (DT-4, draft text, register entry 158)
 			rows.push_back(toggle("dyn.rapist", "Tag rapists by themselves",
 				"When a scene with a victim ends, each aggressor gets the Rapist tag toward the victim. A tag you remove is never written again."));
-			rows.push_back(toggle("dyn.lovers", "Tag lovers by themselves",
+			rows.push_back(toggle("dyn.lovers", "Tag lovers by themselves", MarasOn() ?
+				"MARAS is installed and decides who become lovers, so this does nothing while Read MARAS relationships is on." :   // S494m (D-DT143, draft)
 				"Two people who keep having consensual scenes together become Lovers. A tag you remove is never written again."));
 			rows.push_back({ { "key", "dyn.lovers_after" }, { "type", "slider" }, { "label", "Lovers after this many scenes" },
 				{ "desc", "They become Lovers at the scene after this one." },
@@ -840,7 +842,17 @@ namespace DT
 				weights.push_back({ { "key", key }, { "type", "slider" }, { "label", KinkAt(k).name }, { "value", static_cast<int>(Setting(key)) },
 					{ "min", 0 }, { "max", 20 }, { "step", 1 } });
 			}
-			return json{ { "module", kModule }, { "section", "settings" },
+			// S494m (spec 6.10.3 item 11; draft text): shown only with MARAS installed
+			json maras = json::array();
+			maras.push_back(toggle("maras.read", "Read MARAS relationships",
+				"MARAS's spouses, fiances, partners and lovers count in scenes: cheating, being cheated on and open relationships as MARAS has them. Off: Dirty Talk ignores MARAS."));
+			maras.push_back(slider("maras.grace", "Wait for MARAS's catch (s)",
+				"A partner who walks in on a scene waits this long before Dirty Talk gives them a turn, so MARAS's caught-in-the-act moment comes first.", 0, 30, 1));
+			maras.push_back(toggle("maras.cuckold_allows", "A Cuckold who enjoys it allows the affair",
+				"When a scene ends, a partner with the Cuckold kink who watched it and got fully aroused tells MARAS the affair is allowed."));
+			maras.push_back(toggle("maras.ask_catch", "Ask me when I catch my partner",
+				"When you catch your partner with someone, a popup offers: Allow it and watch, or Leave it to the moment."));
+			json res = json{ { "module", kModule }, { "section", "settings" },
 				{ "settings", json::array({ { { "group", "Dirty Talk" }, { "settings", master } },
 					{ { "group", "Cue card" }, { "collapsible", true }, { "collapsed", true }, { "settings", card } },
 					{ { "group", "Talk in scenes" }, { "collapsible", true }, { "collapsed", true }, { "settings", turns } },
@@ -852,7 +864,9 @@ namespace DT
 					{ { "group", "Approaches: methods" }, { "collapsible", true }, { "collapsed", true }, { "settings", meth } },
 					{ { "group", "Approaches: by force" }, { "collapsible", true }, { "collapsed", true }, { "settings", aggr } },
 					{ { "group", "Kink chances (0 = never)" }, { "collapsible", true }, { "collapsed", true }, { "settings", weights } },
-					{ { "group", "Relationships" }, { "collapsible", true }, { "collapsed", true }, { "settings", rows } } }) } }.dump();
+					{ { "group", "Relationships" }, { "collapsible", true }, { "collapsed", true }, { "settings", rows } } }) } };
+			if (MarasPresent()) res["settings"].push_back({ { "group", "Dirty Talk: MARAS" }, { "collapsible", true }, { "collapsed", true }, { "settings", maras } });
+			return res.dump();
 		}
 
 		void DoAct(const std::string& a_pick, const std::string& a_text, std::uint32_t a_target)
@@ -860,10 +874,8 @@ namespace DT
 			if (g_tab == "appr") {   // S486 (D-DT96 / D-DT98)
 				auto* t = Holder(a_target);
 				const std::uint32_t pc = 0x14;
-				if (a_pick == "selftest") {   // S490
-					if (!t || t->IsPlayerRef() || SelfTestRunning()) return;
-					SelfTestStart(t->GetFormID());
-					g_apprStatus = "Self-test armed: close this panel. It ends with one popup question; results land here and in DeDDirtyTalk.log.";
+				if (a_pick == "selftest") {   // S516: the S490 self-test is gone (the release test kit replaces it)
+					SKSE::log::info("Approach tab: the self-test is no longer in Dirty Talk (S516)");
 					return;
 				}
 				if (a_pick == "appr:reset") {   // S494h
@@ -1067,6 +1079,10 @@ namespace DT
 				const auto i = static_cast<std::size_t>(std::stoul(a_pick.substr(4)));
 				if (i >= g_flow.ties.size()) return;
 				const auto& t = g_flow.ties[i];
+				if (t.source == Source::Maras) {   // S494m (D-DT141): read-only
+					g_flow.status = std::format("Managed by MARAS: {} of {}. Change it in MARAS.", t.label.empty() ? std::string(RoleName(t.role)) : t.label, t.otherName);   // draft text
+					return;
+				}
 				if (t.source == Source::Game) {   // override: start the add flow with this person (when they are loaded)
 					if (t.otherRef) {
 						g_flow.other = t.otherRef;
@@ -1141,7 +1157,8 @@ namespace DT
 			                   key == "bio.rel" ||   // S479 (S481: the nudge and mirror rows are gone)
 			                   key == "dyn.rapist" || key == "dyn.lovers" || key == "dyn.lovers_after" ||   // S480
 			                   (key.starts_with("appr.") && key != "appr.from.player" && key != "appr.to.player") || key.starts_with("aggr.") ||
-			                   key == "behav.random" || key == "behav.max" || key == "orient.random" || key.starts_with("orient.w.") || key == "card.nature";   // S494k   // S494g   // S484 (DT-6a); S486: appr.pc in its place
+			                   key == "behav.random" || key == "behav.max" || key == "orient.random" || key.starts_with("orient.w.") || key == "card.nature" ||
+			                   key == "maras.read" || key == "maras.grace" || key == "maras.cuckold_allows" || key == "maras.ask_catch";   // S494m   // S494k   // S494g   // S484 (DT-6a); S486: appr.pc in its place
 				if (known && data.contains("value")) {
 					const float most = weight ? 20.0f : key == "kink.max" ? 4.0f : element || edge ? 100.0f : key == "turn.silence" ? 30.0f : key == "turn.onlooker_every" ? 10.0f : key == "turn.narrate_every" ? 12.0f : key == "dyn.lovers_after" ? 20.0f : key == "turn.narrate" ? 2.0f :
 					                  key == "appr.arousal" ? 100.0f : key == "appr.poll" ? 120.0f : key == "appr.radius" ? 50.0f : key == "appr.cooldown" ? 120.0f :
@@ -1149,13 +1166,13 @@ namespace DT
 					                  key == "appr.max" ? 3.0f : key == "appr.gap" ? 60.0f : key == "appr.fromcool" ? 120.0f : key == "appr.pc" ? 2.0f :
 					                  key == "appr.pair" ? 4.0f : key == "appr.difficulty" ? 4.0f : key == "appr.seducelines" ? 10.0f :
 					                  key == "aggr.arousal" ? 100.0f : key == "aggr.cooldown" ? 240.0f : key == "aggr.public" ? 2.0f : key == "appr.samesex" ? 1.0f : key == "behav.max" ? 4.0f :
-					                  key.starts_with("orient.w.") ? 100.0f : 1.0f;   // S484; S486; S494; S494g; S494i; S494k
+					                  key.starts_with("orient.w.") ? 100.0f : key == "maras.grace" ? 30.0f : 1.0f;   // S484; S486; S494; S494g; S494i; S494k; S494m
 					const auto& v = data["value"];
 					if (v.is_boolean()) { SetSetting(key, v.get<bool>() ? 1.0f : 0.0f); ok = true; }
 					else if (v.is_number()) { SetSetting(key, std::clamp(std::round(v.get<float>()), 0.0f, most)); ok = true; }
 				}
 				SKSE::log::info("{} setting {} -> {}", kTag, key, ok ? std::format("{}", Setting(key)) : std::string("refused"));
-				if (ok && (key == "bio.rel" || key == "dt.on")) BioRebuildAll("setting");   // S479: the bio lines follow their switches
+				if (ok && (key == "bio.rel" || key == "dt.on" || key == "maras.read")) BioRebuildAll("setting");   // S494m: MARAS owns the bio of its pairs   // S479: the bio lines follow their switches
 				json res{ { "key", key }, { "value", data.contains("value") ? data["value"] : json() }, { "ok", ok } };
 				if (!ok) res["reason"] = "unknown setting";
 				g_ui->PanelSettingResult(kModule, res.dump().c_str());

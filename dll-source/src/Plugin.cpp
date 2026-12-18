@@ -4,6 +4,8 @@
 #include "PapyrusFunctions.h"
 #include "DeDPanelClient.h"
 #include "SkyrimNetBridge.h"
+#include "PairCollision.h"
+#include "PairedAlign.h"
 
 
 // Closes the active DeD menu on ESC or Tab so the player isn't stuck (Magelight also reports
@@ -99,12 +101,16 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             SKSE::log::info("Hit event sink registered.");
             // Resolve SkyrimNet's C++ API and register our action categories.
             SkyrimNetBridge::Init();
+            PairCollision::Install();   // S496: the pair collision filter (SNBaka_Debug.ini bPairCollisionFilter=1)
+            PairedAlign::Install();     // S507: Paired Align, merged (SNBaka_Debug.ini bPairedAlign=1)
             break;
         case SKSE::MessagingInterface::kPostLoadGame:
         case SKSE::MessagingInterface::kNewGame:
             // Clear any no-collision flags left dangling from a prior session.
             // No-op on a fresh process (tracking list is empty).
             DeDPanelClient::RestoreTrackedCollision();
+            PairCollision::Clear();
+            PairedAlign::Clear();       // S507
             // Magelight Phase 2 leg 5: the SlaveTats panel handler + the automatic pack rescan.
             DeDPanelClient::OnGameLoaded();
             DeDPanelClient::ReadWheelConfig();   // S487: the interaction wheel key of this save

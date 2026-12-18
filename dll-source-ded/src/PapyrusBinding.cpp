@@ -17,6 +17,7 @@
 #include "ModuleBridge.h"   // S457 L4
 #include "Dominance.h"      // S478
 #include "Choice.h"         // S491
+#include "ModuleSignals.h"  // S523
 
 #include "RE/T/TESForm.h"
 
@@ -657,6 +658,7 @@ namespace DeD
 		a_vm->RegisterFunction("DirectorHolds", kScriptName, DeD_DirectorHolds);         // S467
 		a_vm->RegisterFunction("AskChoice", kScriptName, DeD_AskChoice);                 // S467 the ask box
 		a_vm->RegisterFunction("AskAnswer", kScriptName, DeD_AskAnswer);                 // S467b
+		RegisterModuleSignalNatives(a_vm);   // S523: item watch + alias jobs (ModuleSignals.cpp)
 		RegisterSlaveTatsNatives(a_vm);   // S457 L4: the SlaveTats module natives (SlaveTatsNative.cpp)
 		a_vm->RegisterFunction("PanelPush", kScriptName, DeD_PanelPush);
 		a_vm->RegisterFunction("PanelSettingResult", kScriptName, DeD_PanelSettingResult);
@@ -706,7 +708,7 @@ namespace DeD
 		a_vm->RegisterFunction("AllowDownedTalk", kScriptName, DeD_AllowDownedTalk);
 		a_vm->RegisterFunction("RestrainFor", kScriptName, DeD_RestrainFor);
 		a_vm->RegisterFunction("ResetDowned", kScriptName, DeD_ResetDowned);
-		a_vm->RegisterFunction("GetPlaySeconds", kScriptName, DeD_GetPlaySeconds);   // S413
+		a_vm->RegisterFunction("GetPlaySeconds", kScriptName, DeD_GetPlaySeconds, true);   // S413; S499: an atomic read, no frame wait
 		a_vm->RegisterFunction("HoldEffect", kScriptName, DeD_HoldEffect);           // S413
 		a_vm->RegisterFunction("DomSetting", kScriptName, DeD_DomSetting, true);   // S478
 		a_vm->RegisterFunction("DomSetTrait", kScriptName, DeD_DomSetTrait, true);

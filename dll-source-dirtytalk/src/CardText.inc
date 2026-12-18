@@ -17,6 +17,8 @@ DT_ELEMENT("oral", "Goes along politely", "Warms to it", "Eager despite themselv
 DT_ELEMENT("toys", "Suspicious of the thing", "Curious what it does", "Will not give it back", "Has a favorite", "Directs its use", "Wants it and the partner too")
 DT_ELEMENT("feet", "Puzzled giggle", "Ticklish indulgence", "Fine, whatever works", "Compliments their feet", "Kisses an arch", "Worships at their feet")
 DT_ELEMENT("dunmer", "Mentions the red eyes", "Curious about ashen skin", "Forgets every prejudice", "Admits a weakness for Dunmer", "Praises ash skin and ember eyes", "Swears no one compares to a Dunmer")
+DT_ELEMENT("forcecheat", "Cold indifference to the one at home", "A flash of guilt, pushed down", "Power over two people at once", "Thrill at betraying and taking at once", "Relish in the double sin", "Gloats at the partner it wrongs")   // S494m (D-DT152, draft)
+DT_ELEMENT("partnerforced", "Horror at what is done to them", "Fury at the one forcing them", "Helpless, sick fascination", "Guilty arousal at the sight", "Thrill at watching them taken", "Hungry watching, wanting it to go on")   // S494m (D-DT148, draft)
 DT_FLAVOR("Dominant", "Sets the pace, calm and sure", "Gives short orders", "Claims them out loud")
 DT_FLAVOR("BDSM", "Talks rules and limits", "Savors each sting", "Craves the next one")
 DT_FLAVOR("Service", "Asks what they would like", "Takes pride in every gasp", "Lives only to please")

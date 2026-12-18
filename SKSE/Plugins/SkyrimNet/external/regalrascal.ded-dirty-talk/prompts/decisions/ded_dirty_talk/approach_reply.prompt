@@ -43,6 +43,8 @@
     {% if ties != "" %}To {{ targetName }}, {{ approacherName }} is: {{ ties }}.{% else %}{{ targetName }} and {{ approacherName }} have no known bond.{% endif %}
     {% if kinks != "" %}{{ targetName }}'s kinks: {{ kinks }}.{% endif %}
     {% if default(nature, "") != "" %}In the background, {{ targetName }} is {{ nature }}. This may colour how they take the pass; on its own it decides nothing.{% endif %}
+    {% if default(standing, "") != "" %}{{ standing }}{% endif %}
+    {% if default(approacherStanding, "") != "" %}{{ approacherStanding }}{% endif %}
     {{ targetName }}'s arousal right now: {{ arousal }} of 100.
 [ end state ]
 

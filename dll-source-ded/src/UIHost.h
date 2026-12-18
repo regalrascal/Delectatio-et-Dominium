@@ -41,6 +41,8 @@ namespace DeD
 
 		// Phase 2 (PanelHost). Any thread.
 		bool HasView(const char* a_module, const char* a_view);
+		// S514: the view is shown and holds the UI mode (an open panel)
+		bool IsOpen(const char* a_module, const char* a_view);
 		// S453: the view exists and its page has loaded (the button mash paints only then; InvokeView would queue)
 		bool ViewReady(const char* a_module, const char* a_view);
 		// Show the Framework panel, hand the page its open context ("dedOpen"), take UI mode.

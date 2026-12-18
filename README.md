@@ -8,7 +8,7 @@ Delectatio et Dominium
 **Bedroom drama for SkyrimNet.**
 *NPCs who flirt, grab, fight, pose, mark, rob and spare you — because the AI decided they would.*
 
-`83 AI actions` · `67 narration triggers` · `SexLab and OStim` · `SkyrimNet 0.25+` · `Magelight UI 1.9+`
+`85 AI actions` · `74 narration triggers` · `SexLab and OStim` · `SkyrimNet 0.25+` · `Magelight UI 1.9+`
 
 > ⚠️ **Adult content (18+).** DeD adds sexual, non-consensual and violent roleplay themes. Read the
 > [disclaimer](#disclaimer) before installing.
@@ -19,15 +19,32 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-070) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-071) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Incompatible](#incompatible) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.7.0
+What's new in 0.7.1
 -------------------
+
+**0.7.1** - fixes from your beta reports, and a few new things. Run the installer again and choose Replace.
+- **My settings:** the settings you change on the DeD menu's Settings page are also kept outside your saves, and every new
+  game gets them.
+- **Paired Align (by Shin):** Baka's paired animations line up better, so hands and lips meet more often.
+- **Party defeats that hold together:** companions lying far off are gathered beside you, creature victors take turns, no
+  outside scenes start in the middle, and the safe place you wake in is on the same map.
+- **Women who force men lead the scene:** cowgirl and other female-dominant animations come first.
+- **You get the say:** executions chosen by the AI ask you first, nobody else starts on a downed person while you have
+  their menu open, and **Companions on Companions** sets what your companions may do to each other.
+- **The AI Action Cooldown counts real seconds,** so NPCs act less often at the same setting.
+- **DeD Defeat:** **Named people only** downs named people and kills the rest, as in the plain game; Tie up starts at Never
+  unless a slavery mod is installed.
+- **Dirty Talk:** approaches wait for the voice and for your open menus; with MARAS installed, its marriages and affairs count.
+- **Fixed:** a menu that could open twice and freeze the game, NPCs stuck downed forever, Dirty Talk pages that stopped
+  answering without SexLab, and more.
+
 
 **0.7.0 "Talk Dirty to Me" (beta)** - a beta release for community testing ahead of the Plugin Hub release; feedback
 and bug reports are very welcome. Run the installer again, choose Replace, and tick **DeD Dirty Talk**.
@@ -164,6 +181,7 @@ Features
 ### Baka Interactions — the interaction core
 - **Paired interactions:** hugs, kisses, flirting, arm holds, gropes, harassment and more — affectionate, forced and
   sexual, in three menu tabs, and as AI actions NPCs choose themselves.
+- **Paired Align:** Shin's alignment work places the two actors for their sizes, so hands, arms and lips meet more closely.
 - **Escalation with resistance:** grabs, chokeholds and struggles with a QTE; the victim can resist, submit, call for
   help or break free, and the AI plays it out.
 - **The encounter wizard:** when a scene starts with you, pick who takes whom, how, the circumstance and the act.
@@ -186,7 +204,7 @@ Features
 
 ### DeD Defeat — beaten, not dead
 - **Downed instead of killed:** the player, companions and everyone else can be downed by a lethal blow, each with
-  its own chance. The downed stay down, in the bleedout pose, until the encounter is over.
+  its own chance, or **Named people only** (then generic bandits, guards and creatures die as usual). The downed stay down, in the bleedout pose, until the encounter is over.
 - **The downed menu** (with Baka Interactions): Help Up (costs a health potion in a fight), give a downed companion
   one of your potions, Talk, Execute with a kill move for your weapon, and Baka's other downed actions. Healing a
   downed person with a spell or potion gets them up too.
@@ -203,7 +221,7 @@ Features
   thought of your own. If you like, you stay **Wounded** until you sleep (less health and stamina, slower
   regeneration, shown in your active effects).
 - **Guards and creatures:** guards rarely take advantage, never rob you, and arrest you instead. Creatures can down
-  you too, or pick one of your companions.
+  you too, and each takes a turn with you or one of your companions.
 - **Special places:** the Soul Cairn, Apocrypha, Sovngarde and Skuldafn either keep everyone alive where they are, or
   let your death alternative take over (a setting).
 - **Your companions:** they fight on and may heal you back into the fight; after a win they help you up — or, if you
@@ -270,6 +288,8 @@ Features
 ### Safety and control
 - **A hard boundary:** no DeD action of any kind ever targets an engine-marked child, regardless of any setting.
 - **Panic Reset:** one button that clears every stuck hold and restores your controls.
+- **My settings:** what you change on the menu's Settings page is kept outside your saves and given to every new game;
+  **Apply my settings** and **Forget my settings** are under Settings > Framework.
 - **Everything is switchable:** master and per-module toggles, intensity sliders, and every ambient cadence.
 
 * * *
@@ -328,7 +348,7 @@ breaking. **Adds more with** are optional: each one adds the feature named after
 | **FHU Inflation** | [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) | An arousal framework |
 | **SlaveTats** | [SlaveTats](https://www.loverslab.com/files/file/619-slavetats/) ([SlaveTats NG](https://www.loverslab.com/files/file/35989-slavetatsng/) recommended) · [JContainers SE](https://www.nexusmods.com/skyrimspecialedition/mods/16495) · [RaceMenu](https://www.nexusmods.com/skyrimspecialedition/mods/19080) | [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470): the live tattoo preview · [Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/): tattoo someone whose arms are bound |
 | **DeD Defeat** | Every install (above) | [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909): the flash struggle game · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663): the injured look for beaten enemies · an arousal framework: more scenes after a defeat · [Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/): restraints · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/): Sell to Slavery · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/): Enslave Follower · [SkyrimNet Slave Auction](https://github.com/nightlantern-mods/skyrimnet_SlaveAuction): sales to the auction · [Diary of Mine](https://www.loverslab.com/files/file/16941-diary-of-mine-for-paradise-halls/): Enslave [DOM] · creature animations: creature victors |
-| **DeD Dirty Talk** | Every install (above) and SexLab or OStim. Approaches need SkyrimNet's decision model | An arousal framework: arousal on the card and for approaches · [SeverActions](https://github.com/Severause/SeverActions): kinks and Sexual Behavior traits in bios, both ways · [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet): approach scenes, the narration take-over · Baka Interactions and GS Poses: gestures and forced actions for approaches · SexLab P+: its sexuality as orientation · Fertility Mode: the Ovulation element |
+| **DeD Dirty Talk** | Every install (above) and SexLab or OStim. Approaches need SkyrimNet's decision model | An arousal framework: arousal on the card and for approaches · [SeverActions](https://github.com/Severause/SeverActions): kinks and Sexual Behavior traits in bios, both ways · [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet): approach scenes, the narration take-over · Baka Interactions and GS Poses: gestures and forced actions for approaches · SexLab P+: its sexuality as orientation · MARAS: spouses, partners and affairs on the card · Fertility Mode: the Ovulation element |
 
 **No longer needed:** PrismaUI (since 0.5.0) · Acheron (since 0.6.0; see **Incompatible**).
 
@@ -350,6 +370,8 @@ Compatibility
 | **[SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) / [OStimNet](https://github.com/tetherball88/OStimNet)** | Scenes hand off to them (setting Hand Off Scene Setup). |
 | **[SeverActions](https://github.com/Severause/SeverActions)** | Works alongside; its downed and captive actions add to the AI's options. |
 | **[Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/)** | Restraints given through DeD Defeat are recognised; locked devices stay on without their key. Someone in arm restraints can be tattooed without asking. |
+| **MARAS** | Dirty Talk reads its spouses, partners and lovers, and follows its cheating rules. With SexLab P+ 2.19, Dirty Talk also tells MARAS who is with whom. |
+| **CS - Paired Align** (Shin's standalone version) | DeD's built-in copy stands down while it is loaded, so the two never fight. |
 | **[Diary of Mine](https://www.loverslab.com/files/file/16941-diary-of-mine-for-paradise-halls/)** | DeD Defeat hands beaten enemies to DOM's capture ("Enslave [DOM]"), lets go of anyone DOM abducts, and leaves DOM's slaves out of its defeats. Built without DOM in our test game: reports welcome. |
 
 * * *
@@ -360,6 +382,7 @@ Incompatible
 | Mod | Why |
 |---|---|
 | **Other defeat mods** (SexLab Defeat, ODefeat, Naked Defeat) | Not together: while one is installed, DeD Defeat stands aside (it catches no killing blows) and says so when you go down. Disable the other mod to use DeD Defeat. If it is installed but switched off in its own menu, DeD Defeat's settings offer an override ("Override: ignore" that mod); with both active, things break. |
+| **Other bleedout mods** (Crawling Bleedout and similar) | They can pull downed people out of DeD's pose. Turn them off while you use DeD Defeat. |
 | **Acheron** *(deprecated)* | Replaced by DeD Defeat since 0.6.0 and no longer supported. Switch it off in its own MCM, or use **Prepare to Remove Acheron** (DeD MCM), save, then remove it. While it is switched on, DeD Defeat waits. |
 
 * * *
@@ -373,6 +396,10 @@ Installing and upgrading
 3. Run **Pandora / Nemesis / FNIS**.
 4. Start the game, open the **Delectatio et Dominium** MCM once, and cast **DeD Interact** (or bind **Open DeD**).
 5. In SkyrimNet's dashboard, check that the `regalrascal.*` content packs are listed.
+
+### Upgrading from 0.6.x or 0.7.0
+- Run the installer again and choose **Replace**, not Merge. Saves carry over.
+- **My settings** starts empty. Set the options you always want once more, and every new game gets them.
 
 ### Upgrading from 0.4.x
 - **Install into a new mod folder** and disable the old one; untick `SkyrimNet_AcheronIntegration.esp`.
@@ -407,8 +434,8 @@ Support and troubleshooting
 **The menu doesn't open:** check Magelight UI 1.9.0+ is installed and active, and that the DeD Interact power is in
 your powers list.
 
-**Reporting a problem:** describe what happened and attach the logs — the SkyrimNet log, `DeDService.log` and
-`DeDDowned.log` (in `Documents\My Games\Skyrim Special Edition\SKSE\`), and the Papyrus log. A report with logs is
+**Reporting a problem:** describe what happened and attach the logs — the SkyrimNet log, `DeDService.log`,
+`DeDDowned.log` and `DeDDirtyTalk.log` (in `Documents\My Games\Skyrim Special Edition\SKSE\`), and the Papyrus log. A report with logs is
 worth ten without.
 
 **Honest state:** DeD is tested in-house as far as one person can. Expect rough edges; testing, feedback and logs are
@@ -424,6 +451,7 @@ Credits
   permission and his generous full-takeover grant (2026-10-07 / 2026-10-12). It has grown a long way since — new
   modules, menus and systems — but the lineage is his, and this project would not exist without him.
 - **Oldcustard** — bug hunting, the creature-struggle fixes and Execute contributions.
+- **Shin (Hedgeborn)** — Paired Align, and the lead on 0.7.1's alignment improvements.
 - **unitek1** — DeD Defeat on Skyrim VR.
 - **The StruggleLab contributors** — the button-mash struggle and its HUD (MIT), used with their permission.
 - **Gunslicer** (GSPoses) and **Baka** (Baka Motion Data Pack, Fill Her Up — Baka Edition) — the source mods DeD builds on.

@@ -147,8 +147,9 @@ EndFunction
 ; sr.inflater.start is a parameterless broadcast; the rev-63 4-slot shape is retired).
 Function HandleFHUStartSignal(DeD_FHUHost akHost) Global
     If akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()
-        akHost._Log("[SNBaka] OnFHUStartSignal: sr.inflater.start received -- immediate level poll")
-        PollLevels(akHost)
+        akHost._Log("[SNBaka] OnFHUStartSignal: sr.inflater.start received -- level poll in 2 s (S499: coalesced)")
+        akHost.RegisterForSingleUpdate(2.0)    ; S499: replaces the pending 10 s update; a burst of signals = one poll
+        _ReadJobs("DeD_FHUJob")    ; S523: an expel among them is cued now
     EndIf
 EndFunction
 
@@ -234,20 +235,47 @@ EndFunction
 ; baselined actors and deflates (progressive writes) are unchanged. The
 ; arm-time seed pass keeps baseline-only semantics so a stale inflated actor
 ; never fires a boot cue.
-Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False) Global
+Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False, Bool abKeepClock = False) Global
     ; S365 leg 1 (audit F1/F2/F3): the poll now tracks the TOTAL load (FHU's amount = vaginal + anal, plus oral --
     ; FHU's own belly morph is amount + oral on one scale, sr_inflateQuest.ApplyBellyMorphs), writes the three
     ; per-orifice caches EVERY pass (F1: they were never written, so the orifice word and every full deflate were
     ; wrong), and passes FHU's digestion / absorption state so those quiet changes never read as fills or expels.
     Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
     If !fhq
+        StorageUtil.UnsetFormValue(None, "DeD.FHU.Quest")
         Return
     EndIf
+    StorageUtil.SetFormValue(None, "DeD.FHU.Quest", fhq)    ; S499: the decorators' cached quest form
+    ; S499: one pass at a time (the timer, the start signal and the climax used to run passes side by side, and two
+    ; could fire the same cue); a stamp older than 30 s or from an earlier session is ignored.
+    Float busyRT = Utility.GetCurrentRealTime()
+    Float busy = StorageUtil.GetFloatValue(None, "SNBaka.FHU.PollBusyRT", -1000.0)
+    If busy <= busyRT && busyRT - busy < 30.0
+        Debug.Trace("[SNBaka] FHU poll: a pass is already running - this one skipped (S499)")
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.FHU.PollBusyRT", busyRT)
     Bool digestOn = SNBaka_FHUBridge.OralDigestOn()    ; S420: FHU's types live in the bridge
     Float sinceAbsorb = _FHUNow() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.AbsorbRT", -9999.0)
     Bool absorbWin = sinceAbsorb >= 0.0 && sinceAbsorb < 30.0
-    _AdvanceFHUClock(abSeedPass)    ; S365 leg 3 (F10)
+    _AdvanceFHUClock(abSeedPass && !abKeepClock)    ; S365 leg 3 (F10); S499 (B6): a settings change keeps the clock
     Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    ; S499: per-pass constants (were re-read per actor: max inflation 3x, the floors through the host, the clock)
+    Float maxInfl = _FHUMaxInflation()
+    StorageUtil.SetFloatValue(None, "DeD.FHU.MaxInfl", maxInfl)
+    Float fNotice = maxInfl * (StorageUtil.GetIntValue(None, "DeD.FHU.NoticeBand", 30) as Float) / 100.0
+    Float fHeavy = maxInfl * (StorageUtil.GetIntValue(None, "DeD.FHU.HeavyBand", 60) as Float) / 100.0
+    If fHeavy < fNotice
+        fHeavy = fNotice
+    EndIf
+    Float now = _FHUClock()
+    Keyword kPlugV = None
+    Keyword kPlugA = None
+    If n > 0
+        kPlugV = Keyword.GetKeyword("zad_DeviousPlugVaginal")
+        kPlugA = Keyword.GetKeyword("zad_DeviousPlugAnal")
+    EndIf
+    Actor player = Game.GetPlayer()
     Bool purge = abSeedPass && StorageUtil.GetIntValue(None, "SNBaka.FHU.S365Clock", 0) == 0
     If purge
         StorageUtil.SetIntValue(None, "SNBaka.FHU.S365Clock", 1)
@@ -289,11 +317,12 @@ Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False) Global
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast.A." + sId, curA)
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast.O." + sId, curO)
             _CheckCreatureAmbient(akHost, a, cur, curV, curA, curO)
-            _CheckAmbientExpose(akHost, a, cur)   ; REV-154: bystander reaction pass (30%/60% bands)
-            _CheckPlugged(a, cur, curV, curA)    ; S365 leg 3 (F12)
+            _CheckAmbientExposeP(akHost, a, cur, sId, fNotice, fHeavy, now, player)   ; REV-154; S499: constants passed in
+            _CheckPluggedP(a, cur, curV, curA, sId, fNotice, kPlugV, kPlugA)    ; S365 leg 3 (F12); S499
         EndIf
         i += 1
     EndWhile
+    StorageUtil.UnsetFloatValue(None, "SNBaka.FHU.PollBusyRT")
 EndFunction
 
 ; S365 leg 1 (F2): the load DeD reasons about = FHU's amount (vaginal + anal) + oral, the same sum FHU's belly
@@ -310,6 +339,7 @@ EndFunction
 Function HandleFHUAbsorbSignal(DeD_FHUHost akHost) Global
     If akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()
         StorageUtil.SetFloatValue(None, "SNBaka.FHU.AbsorbRT", _FHUNow())
+        _ReadJobs("DeD_FHUAbsorbJob")    ; S523: who absorbs - never an expel
         akHost._Log("[SNBaka] FHU absorb signal: sr.inflater.absorb received -- drops in the next 30s are absorption (S365 F3)")
     EndIf
 EndFunction
@@ -361,6 +391,15 @@ Function _FireChange(DeD_FHUHost akHost, Actor akActor, Float afLast, Float afCu
         dropV = 0.0
         dropA = 0.0
     EndIf
+    If dropV > 0.0 && _ExpelCued(akActor, 1, dropV)    ; S523: cued when it started
+        dropV = 0.0
+    EndIf
+    If dropA > 0.0 && _ExpelCued(akActor, 2, dropA)
+        dropA = 0.0
+    EndIf
+    If dropO > 0.0 && _ExpelCued(akActor, 3, dropO)
+        dropO = 0.0
+    EndIf
     If fillV > 0.0 || fillA > 0.0 || fillO > 0.0
         ; ---- INSTANT INFLATE: orifice = the largest fill ----
         Int orifice = 1
@@ -370,13 +409,10 @@ Function _FireChange(DeD_FHUHost akHost, Actor akActor, Float afLast, Float afCu
             orifice = 3
         EndIf
         String sOrifice = "vaginal"
-        String sContainer = "womb"
         If orifice == 2
             sOrifice = "anal"
-            sContainer = "bowels"
         ElseIf orifice == 3
             sOrifice = "oral"
-            sContainer = "stomach"
         EndIf
         ; S365 leg 3 (spec 7.4 / 7.5): the sensation grid -- what the body feels, never how to feel about it.
         Bool entryOk = _EntryValid(sId)
@@ -433,6 +469,12 @@ Function _FireChange(DeD_FHUHost akHost, Actor akActor, Float afLast, Float afCu
     ElseIf dropO > dropV && dropO > dropA
         orificeD = 3
     EndIf
+    akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " (drop V " + dropV + " A " + dropA + " O " + dropO + ") -> expel cue, orifice " + orificeD)
+    _ExpelCue(akActor, orificeD)
+EndFunction
+
+; The expel cue of one orifice (1 vaginal, 2 anal, 3 oral): the REV-149 events and texts, one place (S523).
+Function _ExpelCue(Actor akActor, Int orificeD) Global
     String evType
     String desc
     If orificeD == 1
@@ -445,8 +487,113 @@ Function _FireChange(DeD_FHUHost akHost, Actor akActor, Float afLast, Float afCu
         evType = "sdb_fhu_deflate_oral"
         desc = akActor.GetDisplayName() + " doubles over and brings up what was forced down their throat, eyes watering."
     EndIf
-    akHost._Log("[SNBaka] _FireFHUChange: " + akActor.GetDisplayName() + " total " + afLast + " -> " + afCur + " (drop V " + dropV + " A " + dropA + " O " + dropO + ") -> " + evType)
     _Emit(evType, desc, akActor, None)
+EndFunction
+
+; ---- S523: INSTANT EXPELS ----
+; FHU writes the amounts only when an expel ENDS, and our poll comes up to 20 s after that. So the cue now fires when
+; the expel STARTS, and the drop the poll finds later is the same expel - silent. Two signals, both events, no new poll:
+; (a) FHU's start signal: every expel FHU runs itself (timed, burst, pumps, quests; any creature's, in combat, with
+;     its animations off) is a job on one of its alias threads by then; DeDService reads what each job is.
+; (b) a leak item created on an actor: the player's own push (the expel key) sends no start signal.
+; Digestion runs outside the jobs; absorption has its own signal and jobs, and is never an expel.
+Function ArmExpelWatch(DeD_FHUHost akHost) Global
+    If !Installed() || SKSE.GetPluginVersion("DeDService") <= 0
+        Return
+    EndIf
+    Int[] ids = New Int[12]
+    ids[0] = 0x003318     ; vaginal: plain, beast, rotten, green
+    ids[1] = 0x0E1D1C
+    ids[2] = 0x0E1D1D
+    ids[3] = 0x0E6E1F
+    ids[4] = 0x003319     ; anal: plain, beast, rotten, green
+    ids[5] = 0x0E6E24
+    ids[6] = 0x0E6E25
+    ids[7] = 0x0E6E21
+    ids[8] = 0x132D49     ; oral: plain, beast, rotten, green
+    ids[9] = 0x14C253
+    ids[10] = 0x14C255
+    ids[11] = 0x14C254
+    Int found = 0
+    Int i = 0
+    While i < 12
+        Form f = Game.GetFormFromFile(ids[i], "sr_FillHerUp.esp")
+        If f
+            DeDService.WatchItemGiven(f, "DeD_FHULeak", (i / 4 + 1) as Float)
+            found += 1
+        EndIf
+        i += 1
+    EndWhile
+    Debug.Trace("[SNBaka][FHU] expel watch armed: " + found + " of 12 leak items -- S523")
+EndFunction
+
+; The jobs on FHU's threads now, each one sent back as asEvent (sender = the actor, numArg = the bits).
+Function _ReadJobs(String asEvent) Global
+    If SKSE.GetPluginVersion("DeDService") > 0
+        DeDService.AliasJobs(Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp") as Quest, "sr_inflateThread", "inf,isVaginal,isAnal,isOral", asEvent)
+    EndIf
+EndFunction
+
+Function HandleFHUAbsorbJob(Actor akActor) Global
+    If akActor
+        StorageUtil.SetFloatValue(None, "SNBaka.FHU.AbsJobRT." + akActor.GetFormID(), _FHUNow())
+    EndIf
+EndFunction
+
+; aiBits: 1 = a fill, 2 vaginal, 4 anal, 8 oral (FHU's own order when more than one is set: vaginal, anal, oral).
+Function HandleFHUJob(DeD_FHUHost akHost, Actor akActor, Int aiBits) Global
+    If !akActor || Math.LogicalAnd(aiBits, 1) != 0
+        Return    ; a fill: the poll 2 s from now cues it, with its amount
+    EndIf
+    Float sinceAbs = _FHUNow() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.AbsJobRT." + akActor.GetFormID(), -9999.0)
+    If sinceAbs >= 0.0 && sinceAbs < 20.0
+        Return    ; an absorb job still on its thread
+    EndIf
+    Int orifice = 2
+    If Math.LogicalAnd(aiBits, 2) != 0
+        orifice = 1
+    ElseIf Math.LogicalAnd(aiBits, 4) == 0 && Math.LogicalAnd(aiBits, 8) != 0
+        orifice = 3
+    EndIf
+    ExpelNow(akHost, akActor, orifice, "FHU job")
+EndFunction
+
+Function ExpelNow(DeD_FHUHost akHost, Actor akActor, Int aiOrifice, String asFrom) Global
+    If !akActor || aiOrifice < 1 || aiOrifice > 3 || !akHost.bEnabled || !akHost.bFHUInflationEnabled || !Installed()
+        Return
+    EndIf
+    String sKey = "sr.inflater.cum.vaginal"
+    If aiOrifice == 2
+        sKey = "sr.inflater.cum.anal"
+    ElseIf aiOrifice == 3
+        sKey = "sr.inflater.cum.oral"
+    EndIf
+    If StorageUtil.GetFloatValue(akActor, sKey, 0.0) <= 0.0
+        Debug.Trace("[SNBaka][FHU] expel signal (" + asFrom + "): " + akActor.GetDisplayName() + " orifice " + aiOrifice + " holds nothing - no cue -- S523")
+        Return
+    EndIf
+    String sId = aiOrifice + "." + akActor.GetFormID()
+    Float now = _FHUNow()
+    Float since = now - StorageUtil.GetFloatValue(None, "SNBaka.FHU.ExpelRT." + sId, -9999.0)
+    StorageUtil.SetFloatValue(None, "SNBaka.FHU.ExpelPend." + sId, now)    ; the poll's drop of this orifice is this expel
+    If since >= 0.0 && since < 30.0
+        Return    ; the same expel's second signal, or the key pushed again at once
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.FHU.ExpelRT." + sId, now)
+    Debug.Trace("[SNBaka][FHU] expel starts (" + asFrom + "): " + akActor.GetDisplayName() + " orifice " + aiOrifice + " -> the cue now, not at the next poll -- S523")
+    _ExpelCue(akActor, aiOrifice)
+EndFunction
+
+; The poll found a drop of this orifice: True = its expel was cued when it started (read once, 120 s).
+Bool Function _ExpelCued(Actor akActor, Int aiOrifice, Float afDrop) Global
+    String k = "SNBaka.FHU.ExpelPend." + aiOrifice + "." + akActor.GetFormID()
+    Float since = _FHUNow() - StorageUtil.GetFloatValue(None, k, -9999.0)
+    StorageUtil.UnsetFloatValue(None, k)
+    If since < 0.0 || since > 120.0
+        Return False
+    EndIf
+    Debug.Trace("[SNBaka][FHU] expel done: " + akActor.GetDisplayName() + " orifice " + aiOrifice + " -" + afDrop + ", cued " + since + " s ago - silent -- S523")
+    Return True
 EndFunction
 
 ; ---- REV-149 (d): CREATURE-CUM AMBIENT CUE ----
@@ -560,20 +707,19 @@ Float Function _FHUMaxInflation() Global
 EndFunction
 
 Function _CheckAmbientExpose(DeD_FHUHost akHost, Actor akActor, Float afCur) Global
-    String sId = akActor.GetFormID()
-    String kNext  = "SNBaka.FHU.AmbNext." + sId
-    String kStart = "SNBaka.FHU.AmbStart." + sId
-    String kDone  = "SNBaka.FHU.AmbDone." + sId
-    Float fNotice = _FHUMaxInflation() * (akHost.iFHUAmbientNoticeBand as Float) / 100.0
-    Float fHeavy  = _FHUMaxInflation() * (akHost.iFHUAmbientHeavyBand as Float) / 100.0
+    Float fNotice = _AmbNoticeFloor()
+    Float fHeavy = _AmbHeavyFloor()
     If fHeavy < fNotice
         fHeavy = fNotice    ; clamp: the heavy band can never sit below noticeable
     EndIf
-    Float now = _FHUClock()    ; S365 leg 3 (F10): save-stable
-    ; REV-161 4.4: the ambient cadence is MCM-settable (key
-    ; SNBaka.FHUAmbientCadence, DEFAULT 60s = the REV-154 historic cadence,
-    ; read live at every pass -- the 159 slider pattern, no re-arm needed).
-    Float fCad = StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 60.0)
+    _CheckAmbientExposeP(akHost, akActor, afCur, akActor.GetFormID(), fNotice, fHeavy, _FHUClock(), Game.GetPlayer())
+EndFunction
+
+; S499: the poll's form (the floors, the clock, the FormID and the player resolved once per pass).
+Function _CheckAmbientExposeP(DeD_FHUHost akHost, Actor akActor, Float afCur, String sId, Float fNotice, Float fHeavy, Float now, Actor akPlayer) Global
+    String kNext  = "SNBaka.FHU.AmbNext." + sId
+    String kStart = "SNBaka.FHU.AmbStart." + sId
+    String kDone  = "SNBaka.FHU.AmbDone." + sId
     If afCur < fNotice
         ; Lifecycle end: state cleared below the band (deflate / module clear
         ; paths) -- drop every episode key so the next episode re-anchors fresh.
@@ -614,6 +760,16 @@ Function _CheckAmbientExpose(DeD_FHUHost akHost, Actor akActor, Float afCur) Glo
         akHost._Log("[SNBaka] FHU ambient expose: lifetime guard tripped for " + akActor.GetDisplayName() + " (episode past 7200s RT) -- ambient exhausted until the state clears (REV-154)")
         Return
     EndIf
+    ; S499 (B5): nobody notices a belly in another cell -- an actor away from the player waits (the cue fires when
+    ; they are back near; no catch-up of missed ticks).
+    If akActor != akPlayer && !(akActor.Is3DLoaded() && akActor.GetDistance(akPlayer) <= 4096.0)
+        If StorageUtil.GetIntValue(None, "SNBaka.FHU.AmbFar." + sId, 0) == 0
+            StorageUtil.SetIntValue(None, "SNBaka.FHU.AmbFar." + sId, 1)
+            Debug.Trace("[SNBaka] FHU ambient expose: " + akActor.GetDisplayName() + " is not near the player - ambient held until they are (S499)")
+        EndIf
+        Return
+    EndIf
+    StorageUtil.UnsetIntValue(None, "SNBaka.FHU.AmbFar." + sId)
     _AmbientFire(akHost, akActor, afCur, fHeavy, now, kNext)
 EndFunction
 
@@ -626,8 +782,8 @@ EndFunction
 Function _AmbientFire(DeD_FHUHost akHost, Actor akActor, Float afCur, Float afHeavyFloor, Float afNow, String asNextKey) Global
     ; Source resolution (the REV-149 creature-ambient resolver, reused):
     ; 0 indeterminate / 1 human / 2 creature. Indeterminate SKIPS cleanly.
-    ; REV-161 4.4: MCM cadence key (read live per fire; default 60s).
-    Float fCad = StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 60.0)
+    ; REV-161 4.4: MCM cadence key (read live per fire). S499b: default 300 s (was 60 s; the user: "a bit oppressive").
+    Float fCad = StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 300.0)
     Int iSource = 0
     Actor inj = _Injector(akActor)    ; S365 leg 3: + the OStim lists and DeD's oral list
     If !inj
@@ -837,11 +993,10 @@ Function HandleOStimOrgasm(DeD_FHUHost akHost, String asEventName, String asScen
     If iThread < 0
         Debug.Trace("[SNBaka] OStim climax: inflation slots full, skipping " + cummed.GetDisplayName())
     Else
-        StorageUtil.SetFloatValue(None, "SNBaka.FHU.OStimFills", StorageUtil.GetFloatValue(None, "SNBaka.FHU.OStimFills", 0.0) + 1.0)
         _RecordInjector(cummed, cummer, iPool)    ; F4
     EndIf
     SNBaka_FHUBridge.RunQueue()
-    PollLevels(akHost)
+    akHost.RegisterForSingleUpdate(2.0)    ; S499: FHU writes the amount when Inflate() ends - one coalesced poll, not an immediate one
 EndFunction
 
 ; F4: who filled whom (FHU's FHUSexlabEnd writes these for SexLab scenes only). Vaginal -> sr.inflater.injector,
@@ -1087,16 +1242,25 @@ EndFunction
 
 ; F12: a DD plug holds an inflated orifice shut -- one cue per episode (register DRAFT, entry 100).
 Function _CheckPlugged(Actor akActor, Float afCur, Float afCurV, Float afCurA) Global
-    String kF = "SNBaka.FHU.PlugCued." + akActor.GetFormID()
-    If afCur < _AmbNoticeFloor()
+    _CheckPluggedP(akActor, afCur, afCurV, afCurA, akActor.GetFormID(), _AmbNoticeFloor(), Keyword.GetKeyword("zad_DeviousPlugVaginal"), Keyword.GetKeyword("zad_DeviousPlugAnal"))
+EndFunction
+
+; S499: the poll's form. Devious Devices absent (no keywords) = nothing to check; the worn check re-runs only when
+; the load changed (was every 10 s for every in-band actor without a plug).
+Function _CheckPluggedP(Actor akActor, Float afCur, Float afCurV, Float afCurA, String sId, Float afNotice, Keyword kv, Keyword ka) Global
+    String kF = "SNBaka.FHU.PlugCued." + sId
+    If afCur < afNotice
         StorageUtil.UnsetIntValue(None, kF)
+        StorageUtil.UnsetFloatValue(None, "SNBaka.FHU.PlugChk." + sId)
         Return
     EndIf
-    If StorageUtil.GetIntValue(None, kF, 0) == 1
+    If (!kv && !ka) || StorageUtil.GetIntValue(None, kF, 0) == 1
         Return
     EndIf
-    Keyword kv = Keyword.GetKeyword("zad_DeviousPlugVaginal")
-    Keyword ka = Keyword.GetKeyword("zad_DeviousPlugAnal")
+    If Math.Abs(StorageUtil.GetFloatValue(None, "SNBaka.FHU.PlugChk." + sId, -1.0) - afCur) < 0.001
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.FHU.PlugChk." + sId, afCur)
     String where = ""
     If kv && afCurV > 0.001 && akActor.WornHasKeyword(kv)
         where = "womb"
@@ -1157,22 +1321,53 @@ EndFunction
 
 ; Band floors as absolute amounts (MCM percent x maxInflation; defaults
 ; 30/60 when the host pointer is unavailable - the null contract).
+; S499: the band keys straight from StorageUtil (DeD_FHUHost's properties read the same keys) and FHU's max
+; inflation as the 10 s poll last read it -- no cross-script or FHU quest reads per prompt.
 Float Function _AmbNoticeFloor() Global
-    DeD_FHUHost host = StorageUtil.GetFormValue(None, "SNBaka.FHU.Host", None) as DeD_FHUHost
-    Int pct = 30
-    If host
-        pct = host.iFHUAmbientNoticeBand
-    EndIf
-    Return _FHUMaxInflation() * (pct as Float) / 100.0
+    Return _MaxInflCached() * (StorageUtil.GetIntValue(None, "DeD.FHU.NoticeBand", 30) as Float) / 100.0
 EndFunction
 
 Float Function _AmbHeavyFloor() Global
-    DeD_FHUHost host = StorageUtil.GetFormValue(None, "SNBaka.FHU.Host", None) as DeD_FHUHost
-    Int pct = 60
-    If host
-        pct = host.iFHUAmbientHeavyBand
+    Return _MaxInflCached() * (StorageUtil.GetIntValue(None, "DeD.FHU.HeavyBand", 60) as Float) / 100.0
+EndFunction
+
+Float Function _MaxInflCached() Global
+    Float m = StorageUtil.GetFloatValue(None, "DeD.FHU.MaxInfl", 0.0)
+    If m > 0.0
+        Return m
     EndIf
-    Return _FHUMaxInflation() * (pct as Float) / 100.0
+    m = _FHUMaxInflation()
+    StorageUtil.SetFloatValue(None, "DeD.FHU.MaxInfl", m)
+    Return m
+EndFunction
+
+; S499: FHU's quest form as the poll last resolved it (the decorators' list key); resolved here only when unset.
+Form Function _FHUQuest() Global
+    Form q = StorageUtil.GetFormValue(None, "DeD.FHU.Quest", None)
+    If q
+        Return q
+    EndIf
+    If !Installed()
+        Return None
+    EndIf
+    q = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
+    If q
+        StorageUtil.SetFormValue(None, "DeD.FHU.Quest", q)
+    EndIf
+    Return q
+EndFunction
+
+; S499 (B4): the facts the 10 s poll publishes for Baka's narrator -- the actor's OWN state only (it used to run the
+; bio decorator, which describes the nearest OTHER inflated actor for someone below the band).
+String Function OwnFacts(Actor akActor, Float afNotice, Float afHeavy, Float afNow) Global
+    If !akActor
+        Return ""
+    EndIf
+    Float amt = _Fullness(akActor)
+    If amt < afNotice
+        Return ""
+    EndIf
+    Return _InflationFactsJson(akActor, True, amt, afHeavy, afNow)
 EndFunction
 
 ; Shared facts-JSON composer. NULL CONTRACT: name falls back to a plain
@@ -1214,58 +1409,65 @@ Function _S461Note(Int n) Global
     Float last = StorageUtil.GetFloatValue(None, "SNBaka.FHU.S461Said", -1000.0)
     If last > now || now - last >= 60.0
         StorageUtil.SetFloatValue(None, "SNBaka.FHU.S461Said", now)
-        Debug.Trace("[SNBaka] inflation decorators: " + n + " on FHU's list, fullness read first (S461)")
+        Debug.Trace("[SNBaka] inflation decorators: " + n + " on FHU's list, list and fullness read first (S461 / S499)")
     EndIf
 EndFunction
 
 String Function GetDedInflation(Actor akActor) Global
-    If !Installed()
+    ; S499: the cached quest form + the list count first (was Installed + GetFormFromFile + the floors + the clock
+    ; before anything was known); the observer's cell is read only once an in-band candidate turns up.
+    Form fhq = _FHUQuest()
+    If !fhq || !akActor
         Return "{\"present\": false}"
     EndIf
-    Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
-    If !fhq
+    Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    _S461Note(n)
+    If n == 0
         Return "{\"present\": false}"
     EndIf
     Float fNotice = _AmbNoticeFloor()
-    Float fHeavy = _AmbHeavyFloor()
-    If fHeavy < fNotice
-        fHeavy = fNotice
+    Float amt = _Fullness(akActor)
+    If amt >= fNotice
+        Return _InflationFactsJson(akActor, True, amt, _HeavyAtLeast(fNotice), _FHUClock())
     EndIf
-    Float now = _FHUClock()    ; S365 leg 3 (F10): save-stable
-    If akActor
-        Float amt = _Fullness(akActor)
-        If amt >= fNotice
-            Return _InflationFactsJson(akActor, True, amt, fHeavy, now)
-        EndIf
-        Cell here = akActor.GetParentCell()
-        If !here
-            Return "{\"present\": false}"
-        EndIf
-        Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
-        Int i = 0
-        Actor best = None
-        Float bestDist = -1.0
-        While i < n
-            Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
-            ; S461: the free fullness read first; the frame-synced checks only for actors full enough
-            If a && a != akActor && _Fullness(a) >= fNotice
-                If a.GetParentCell() == here && !a.IsDead()
-                    Float d = a.GetDistance(akActor)
-                    If bestDist < 0.0 || d < bestDist
-                        best = a
-                        bestDist = d
-                    EndIf
+    Cell here = None
+    Bool hereRead = False
+    Int i = 0
+    Actor best = None
+    Float bestDist = -1.0
+    While i < n
+        Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
+        ; S461: the free fullness read first; the frame-synced checks only for actors full enough
+        If a && a != akActor && _Fullness(a) >= fNotice
+            If !hereRead
+                hereRead = True
+                here = akActor.GetParentCell()
+            EndIf
+            If !here
+                Return "{\"present\": false}"
+            EndIf
+            If a.GetParentCell() == here && !a.IsDead()
+                Float d = a.GetDistance(akActor)
+                If bestDist < 0.0 || d < bestDist
+                    best = a
+                    bestDist = d
                 EndIf
             EndIf
-            i += 1
-        EndWhile
-        _S461Note(n)
-        If best
-            Float amtBest = _Fullness(best)
-            Return _InflationFactsJson(best, False, amtBest, fHeavy, now)
         EndIf
+        i += 1
+    EndWhile
+    If best
+        Return _InflationFactsJson(best, False, _Fullness(best), _HeavyAtLeast(fNotice), _FHUClock())
     EndIf
     Return "{\"present\": false}"
+EndFunction
+
+Float Function _HeavyAtLeast(Float afNotice) Global
+    Float h = _AmbHeavyFloor()
+    If h < afNotice
+        Return afNotice
+    EndIf
+    Return h
 EndFunction
 
 ; get_ded_inflation_any: the witness-eligibility read (the 132b minimal
@@ -1274,11 +1476,13 @@ EndFunction
 ; {"any": false}. The speaker/target rule is compliant by construction
 ; (the observer is always the actor in scope).
 String Function GetDedInflationAny(Actor akObserver) Global
-    If !Installed() || !akObserver
+    Form fhq = _FHUQuest()    ; S499: as GetDedInflation
+    If !fhq || !akObserver
         Return "{\"any\": false}"
     EndIf
-    Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
-    If !fhq
+    Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    _S461Note(n)
+    If n == 0
         Return "{\"any\": false}"
     EndIf
     Float fNotice = _AmbNoticeFloor()
@@ -1289,12 +1493,8 @@ String Function GetDedInflationAny(Actor akObserver) Global
         EndIf
         Return "{\"any\": true, \"nearest\": \"" + selfNm + "\"}"
     EndIf
-    Cell here = akObserver.GetParentCell()
-    If !here
-        Return "{\"any\": false}"
-    EndIf
-    Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
-    _S461Note(n)
+    Cell here = None
+    Bool hereRead = False
     Int i = 0
     Actor best = None
     Float bestDist = -1.0
@@ -1302,6 +1502,13 @@ String Function GetDedInflationAny(Actor akObserver) Global
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
         ; S461: the free fullness read first; the frame-synced checks only for actors full enough
         If a && a != akObserver && _Fullness(a) >= fNotice
+            If !hereRead
+                hereRead = True
+                here = akObserver.GetParentCell()
+            EndIf
+            If !here
+                Return "{\"any\": false}"
+            EndIf
             If a.GetParentCell() == here && !a.IsDead()
                 Float d = a.GetDistance(akObserver)
                 If bestDist < 0.0 || d < bestDist
@@ -1628,7 +1835,7 @@ String Function _PanelSettingsJson() Global
     out += ",{\"key\":\"ostimdrive\",\"type\":\"toggle\",\"label\":\"DeD Drives FHU From OStim\",\"desc\":\"OStim climaxes fill FHU through DeD (turn off if another bridge already does it)\",\"value\":" + _PB(StorageUtil.GetIntValue(None, "SNBaka.FHU.OStimDrive", 1) == 1) + "}"
     out += ",{\"key\":\"sizemid\",\"type\":\"slider\",\"label\":\"Medium Fill From\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeMid", 25.0) as Int) + ",\"min\":5,\"max\":90,\"step\":5,\"unit\":\"%\"}"
     out += ",{\"key\":\"sizelarge\",\"type\":\"slider\",\"label\":\"Large Fill From\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeLarge", 50.0) as Int) + ",\"min\":10,\"max\":100,\"step\":5,\"unit\":\"%\"}"
-    out += ",{\"key\":\"cadence\",\"type\":\"slider\",\"label\":\"Ambient Cue Interval\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 60.0) as Int) + ",\"min\":15,\"max\":240,\"step\":5,\"unit\":\"s\"}"
+    out += ",{\"key\":\"cadence\",\"type\":\"slider\",\"label\":\"Ambient Cue Interval\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 300.0) as Int) + ",\"min\":60,\"max\":900,\"step\":15,\"unit\":\"s\"}"
     out += "]}]}"
     Return out
 EndFunction
@@ -1758,8 +1965,12 @@ EndFunction
 ; modules keep it (neither needs the other).
 Function RememberSexScene(Int aiThreadID) Global
     String sc = OThread.GetScene(aiThreadID)
+    If sc == "" || StorageUtil.GetStringValue(None, "DeD.OStim.SceneSeen." + aiThreadID, "") == sc
+        Return    ; S499: this scene was already looked at (FHU and Cum both hear the event)
+    EndIf
+    StorageUtil.SetStringValue(None, "DeD.OStim.SceneSeen." + aiThreadID, sc)
     Actor[] acts = OThread.GetActors(aiThreadID)
-    If sc == "" || !acts
+    If !acts
         Return
     EndIf
     Int i = 0
@@ -1775,4 +1986,5 @@ EndFunction
 
 Function ForgetSexScene(Int aiThreadID) Global
     StorageUtil.UnsetStringValue(None, "DeD.OStim.SexScene." + aiThreadID)
+    StorageUtil.UnsetStringValue(None, "DeD.OStim.SceneSeen." + aiThreadID)    ; S499
 EndFunction

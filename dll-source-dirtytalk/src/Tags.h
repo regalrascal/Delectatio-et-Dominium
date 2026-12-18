@@ -23,7 +23,7 @@ namespace DT
 		Count
 	};
 	enum class Category : std::uint8_t { Family, Romance, Standing, Rank, Violation };
-	enum class Source : std::uint8_t { Manual = 0, Auto = 1, Game = 2 };
+	enum class Source : std::uint8_t { Manual = 0, Auto = 1, Game = 2, Maras = 3 };   // S494m (D-DT141): Maras = read live from MARAS, never stored
 
 	const char* RoleName(Role a_role);          // "Father", "Step-mother", ... (draft text, register Entry 92)
 	const char* RoleKey(Role a_role);           // stable ASCII key for the cosave log and panel ids ("father")

@@ -20,15 +20,16 @@ namespace DT
 	{
 		constexpr double kMinScene = 20.0;   // seconds a scene must run to count
 
+		using Pair = std::pair<std::uint32_t, std::uint32_t>;   // low, high
 		struct Snap
 		{
 			double                  start = 0.0, last = 0.0;
 			std::set<std::uint32_t> actors, victims;
 			bool                    nonConsent = false;
+			std::string             forced;   // S494m (D-DT151): why the scene was not consensual ("" = nothing seen)
 		};
+		std::map<Pair, double> g_forcedPairs;   // S494m (D-DT151): Dirty Talk's forced approaches -> when their scene was asked for
 		std::map<std::string, Snap> g_snaps;   // the running scenes as seen so far ("s<tid>" / "o<tid>")
-
-		using Pair = std::pair<std::uint32_t, std::uint32_t>;   // low, high
 		std::map<Pair, int> g_count;                                    // non-aggressive scenes together (cosave)
 		std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint8_t>> g_blocked;   // removed dynamic tags (cosave)
 
@@ -91,7 +92,15 @@ namespace DT
 						}
 				return;
 			}
+			if (!s.forced.empty()) {   // S494m (D-DT151, the user): only consensual scenes lead to lovers
+				SKSE::log::info("[DeD.DT] dynamic tags: scene {} not counted for lovers ({}) -- S494m", a_key, s.forced);
+				return;
+			}
 			if (Setting("dyn.lovers") < 0.5f) return;
+			if (MarasOn()) {   // S494m (D-DT143, the user): MARAS owns the emergent generation of lovers
+				SKSE::log::info("[DeD.DT] dynamic tags: scene {} - lovers are MARAS's to decide (D-DT143) -- S494m", a_key);
+				return;
+			}
 			const int after = static_cast<int>(Setting("dyn.lovers_after"));
 			const std::vector<std::uint32_t> ids(s.actors.begin(), s.actors.end());
 			for (std::size_t i = 0; i < ids.size(); ++i)
@@ -103,6 +112,35 @@ namespace DT
 					if (n > after && !HasRomance(a, b)) Write(a, b, Role::Lover, std::format("{} scenes together", n).c_str());
 				}
 		}
+	}
+
+	namespace
+	{
+		// S494m (D-DT151): signs that a scene is not consensual beyond SexLab's victims and the non-consent flag
+		std::string ForcedWhy(const SceneInfo& s, double a_now)
+		{
+			for (const char* t : { "aggressive", "forced", "rape", "nonconsent", "non-consent" })
+				if (s.tags.contains(t)) return std::format("scene tag '{}'", t);
+			for (const auto id : s.actors) {
+				const auto& f = FactsOf(id);
+				if (f.downed) return std::format("{} downed (DeD)", NameOf(id));
+				if (f.tied || f.restrained) return std::format("{} tied or restrained (DeD)", NameOf(id));
+				if (f.groundAggressor) return std::format("{} held on the ground (DeD)", NameOf(id));
+				if (f.dedTid == s.tid && f.dedBackend == (s.sexlab ? 1 : 2)) return std::format("{} the victim of a DeD scene", NameOf(id));
+			}
+			for (std::size_t i = 0; i < s.actors.size(); ++i)
+				for (std::size_t j = i + 1; j < s.actors.size(); ++j) {
+					auto it = g_forcedPairs.find(Ordered(s.actors[i], s.actors[j]));
+					if (it != g_forcedPairs.end() && a_now - it->second < 180.0) return "a forced approach";
+				}
+			return {};
+		}
+	}
+
+	void DynForcedApproach(std::uint32_t a_from, std::uint32_t a_to, double a_now)
+	{
+		g_forcedPairs[Ordered(a_from, a_to)] = a_now;
+		SKSE::log::info("[DeD.DT] dynamic tags: forced approach {} -> {} noted (its scene is not consensual) -- S494m", NameOf(a_from), NameOf(a_to));
 	}
 
 	void DynTick(const std::vector<SceneInfo>& a_scenes, double a_now, bool a_drop)
@@ -123,6 +161,7 @@ namespace DT
 			n.actors.insert(s.actors.begin(), s.actors.end());
 			n.victims.insert(s.victims.begin(), s.victims.end());
 			n.nonConsent = n.nonConsent || s.nonConsent;
+			if (n.forced.empty()) n.forced = ForcedWhy(s, a_now);   // S494m (D-DT151)
 		}
 		for (auto it = g_snaps.begin(); it != g_snaps.end();) {
 			if (seen.contains(it->first) || a_now - it->second.last < 3.0) {   // a thread id can be missing for a tick
@@ -154,6 +193,7 @@ namespace DT
 		g_count.clear();
 		g_blocked.clear();
 		g_snaps.clear();
+		g_forcedPairs.clear();
 		for (const auto& c : a_state.counts) g_count[Ordered(c.a, c.b)] = c.n;
 		for (const auto& b : a_state.blocked) g_blocked.insert({ b.holder, b.target, static_cast<std::uint8_t>(b.role) });
 		SKSE::log::info("[DeD.DT] dynamic tags: {} pair count(s), {} removed tag(s) loaded -- S480", g_count.size(), g_blocked.size());

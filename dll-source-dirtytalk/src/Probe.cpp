@@ -137,7 +137,7 @@ namespace DT
 			SceneTick(sceneActors, loaded, t);   // DT-3: the cue cards
 			TurnsTick(t);                        // DT-5: the turns
 			ApproachTick(t);                     // S484 (DT-6a): approaches
-			SelfTestTick(t);                     // S490: the self-test
+			MarasTick(t);                        // S494m (DT-M0): the MARAS probe (log only)
 			if (!sceneActors.empty() && t - g_lastBodyLog >= 10.0) {
 				g_lastBodyLog = t;
 				for (auto* a : sceneActors) LogBody(a, "in scene");

@@ -60,6 +60,20 @@ Actor[] Function Positions(Int tid) Global
     Return tc.Positions
 EndFunction
 
+; S518: one SexLab permutation step for akActor in a playing thread (P+ SetNextPermutation, the "change positions" hotkey's
+; own call - in a two-actor scene the two swap slots). False when the scene's slots do not allow it.
+Bool Function SwapSlots(Int tid, Actor akActor) Global
+    SexLabFramework sl = _SL()
+    If !sl || tid < 0 || !akActor
+        Return False
+    EndIf
+    sslThreadController tc = sl.GetController(tid)
+    If !tc
+        Return False
+    EndIf
+    Return tc.SetNextPermutation(akActor)
+EndFunction
+
 Int Function ThreadOf(Actor ak) Global
     SexLabFramework sl = _SL()
     If !sl || !ak
@@ -160,13 +174,41 @@ Int Function StartScene(Actor[] akActors, Actor akVictim, Actor akAggressor, Str
     EndIf
     String intTags = SkyrimNet_BakaSL._IntensityTags(intensity)
     sslBaseAnimation[] anims
+    ; S503 (a user: a female player forcing a male target got male-dominant animations): a woman forcing a man gets
+    ; female-dominant animations first (FemDom / Cowgirl / Facesitting tags); none installed -> the search as before.
+    Bool femdom = akActors.Length == 2 && akAggressor && akVictim && akAggressor != akVictim && !_AnyCreatureIn(akActors) && _SexOf(akAggressor) == 1 && _SexOf(akVictim) == 0
+    If femdom
+        String fdTags = "FemDom,Femdom,Female Domination,Cowgirl,Reverse Cowgirl,ReverseCowgirl,Facesitting,Facesit"
+        ; S506: a conversion pack tags some doggy scenes FemDom (her slot the passive one) - those are kept out
+        String fdOut = "Doggy,Doggystyle,DoggyStyle,Missionary"
+        String ex1 = SkyrimNet_BakaSL._ExcludeTags(position, intensity)
+        String ex2 = SkyrimNet_BakaSL._ExcludeTags("", intensity)
+        If ex1 != ""
+            ex1 += ","
+        EndIf
+        If ex2 != ""
+            ex2 += ","
+        EndIf
+        anims = sl.GetAnimationsByTags(2, fdTags, ex1 + fdOut, False)
+        If !(anims && anims.Length > 0)
+            anims = sl.GetAnimationsByTags(2, fdTags, ex2 + fdOut, False)
+        EndIf
+        Debug.Trace("[SNBakaSL] FEMDOM: doggy / missionary kept out of the female-dominant set -- S506")
+        Int fdN = 0
+        If anims
+            fdN = anims.Length
+        EndIf
+        Debug.Trace("[SNBakaSL] FEMDOM: " + akAggressor.GetDisplayName() + " (female) forces " + akVictim.GetDisplayName() + " (male) - " + fdN + " female-dominant animation(s) found -- S503")
+    EndIf
     ; GetAnimationsByTags only ever searches HUMAN animation slots — confirmed by reading
     ; SexLabFramework.psc itself: it's a thin wrapper around AnimSlots.GetByTags, and never touches
     ; CreatureSlots. For a creature pair it silently returns nothing usable, so SexLab falls back to
     ; picking blind and frequently fails to start at all. GetCreatureAnimationsByActorsTags is the
     ; public, documented creature-aware equivalent (same official pattern SexLabFramework's own
     ; QuickStart() uses internally to decide between the two).
-    If _AnyCreatureIn(akActors)   ; S457 L7: a local copy (was Baka's)
+    If anims && anims.Length > 0
+        Debug.Trace("[SNBakaSL] FEMDOM: the female-dominant set is used -- S503")
+    ElseIf _AnyCreatureIn(akActors)   ; S457 L7: a local copy (was Baka's)
         If intTags != ""
             anims = sl.GetCreatureAnimationsByActorsTags(akActors.Length, akActors, intTags, SkyrimNet_BakaSL._ExcludeTags(position, intensity), False)
             If !(anims && anims.Length > 0)
@@ -197,7 +239,9 @@ Int Function StartScene(Actor[] akActors, Actor akVictim, Actor akAggressor, Str
     ; accepted visual tradeoff (female-authored skeletons on male frames) is on record; jank feeds
     ; the M2M tag-curation ledger item, not a rollback.
     Bool l2Applied = False
-    If akVictim && _SexOf(akVictim) != 1   ; S457 L7: a local copy (was Baka's)
+    If femdom
+        Debug.Trace("[SNBakaSL] L2 override SKIPPED: " + akVictim.GetDisplayName() + " is a man forced by a woman - SexLab keeps his real sex -- S503")
+    ElseIf akVictim && _SexOf(akVictim) != 1   ; S457 L7: a local copy (was Baka's)
         ; [L2c — P+ runtime fence] unknown (0) or ruled-out (2) → override OFF (fail-safe default).
         ; OStim never reaches this code (the caller's backend selector routes BakaSL.StartScene only
         ; at backend==1), so the version fence is the only guard needed here. If a future path adds
@@ -237,7 +281,19 @@ Bool Function HasCreatureScene(Actor[] akActors) Global
         Return False
     EndIf
     sslBaseAnimation[] anims = sl.GetCreatureAnimationsByActors(akActors.Length, akActors)
-    Return anims && anims.Length > 0
+    If anims && anims.Length > 0
+        Return True
+    EndIf
+    ; S519 (wolf + Karlac -> False at 12-16 21:01 while the registry - the user's Gender-Agnostic Matching overlay - has
+    ; 61 two-actor wolf scenes a man may fill): the legacy lookup misses men; StartScene treats a male victim as female
+    ; (L2) before SexLab picks, so the check asks P+'s own scene lookup too.
+    String[] scenes = SexLabRegistry.LookupScenes(akActors, "", None, 1, None)
+    Int n = 0
+    If scenes
+        n = scenes.Length
+    EndIf
+    Debug.Trace("[SNBakaSL] creature scene check: the legacy lookup found none; P+ LookupScenes found " + n + " -- S519")
+    Return n > 0
 EndFunction
 
 Bool Function _AnyCreatureIn(Actor[] akActors) Global

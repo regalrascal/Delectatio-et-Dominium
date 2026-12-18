@@ -48,6 +48,10 @@ namespace DT
 				{ "turn.conductor", 0.0f },       // S478 (D-DT69): purge SkyrimNet's queue before each turn
 				{ "bio.rel", 1.0f },              // S479 (D-DT68): DeD's relationship bio section
 				{ "dyn.rapist", 1.0f },           // S480 (DT-4): Rapist written when a scene with a victim ends
+				{ "maras.read", 1.0f },          // S494m (D-DT141): read MARAS relationships (MARAS installed)
+				{ "maras.grace", 10.0f },         // S494m (D-DT145): a closed MARAS partner watching waits this long for MARAS's catch
+				{ "maras.cuckold_allows", 1.0f }, // S494m (D-DT149, the user: on by default)
+				{ "maras.ask_catch", 1.0f },      // S494m (D-DT153): the popup when the player catches a partner
 				{ "dyn.lovers", 1.0f },           // S480: Lover written after N non-aggressive scenes together
 				{ "appr.on", 0.0f },              // S484 (DT-6a, D-DT27): approaches, off by default
 				{ "appr.poll", 15.0f },           // 8.1: seconds between polls
@@ -254,6 +258,32 @@ namespace DT
 			out.push_back(std::move(tie));
 		}
 
+		// S494m (D-DT141 / D-DT143): MARAS's records, read live. A current partner is a tie with the badge MARAS (married:
+		// Husband / Wife; engaged, dating and lover: Lover with MARAS's word). Exes are colour only (the card), never a tie.
+		// Dirty Talk's own romance tags for a pair MARAS knows are struck through; they come back when MARAS drops the pair.
+		if (MarasOn()) {
+			const bool female = IsFemale(a_holder);
+			for (const auto& m : MarasTiesOf(holderId)) {
+				for (auto& d : out)
+					if (d.otherRef == m.other && CategoryOf(d.role) == Category::Romance && !d.hidden) {
+						d.hidden = true;
+						d.hiddenBy = "MARAS";
+						d.hiddenNote = std::format("MARAS has this pair as {}.", m.status);   // draft text
+					}
+				const bool married = m.status == "married";
+				if (!married && m.status != "engaged" && m.status != "dating" && m.status != "lover") continue;
+				Tie tie;
+				tie.otherRef = m.other;
+				tie.otherBase = BaseOf(m.other);
+				tie.otherName = NameOf(m.other);
+				tie.role = married ? (female ? Role::Wife : Role::Husband) : Role::Lover;
+				tie.label = m.status == "engaged" ? (female ? "Fiancee" : "Fiance") : m.status == "dating" ? "Dating partner" : "";   // draft text
+				tie.source = Source::Maras;
+				tie.open = m.open;
+				out.push_back(std::move(tie));
+			}
+		}
+
 		// the game's relationships, live
 		auto* base = a_holder->GetActorBase();
 		if (Setting("rel.game") >= 0.5f && base && base->relationships) {
@@ -285,8 +315,14 @@ namespace DT
 					if (CategoryOf(d.role) == CategoryOf(tie.role)) {
 						tie.hidden = true;
 						tie.hiddenBy = RoleName(d.role);
+						if (d.source == Source::Maras) tie.hiddenNote = "MARAS has a record for this pair.";   // S494m (draft text)
 						break;
 					}
+				}
+				if (!tie.hidden && CategoryOf(tie.role) == Category::Romance && tie.otherRef && MarasHasPair(holderId, tie.otherRef)) {   // S494m
+					tie.hidden = true;
+					tie.hiddenBy = "MARAS";
+					tie.hiddenNote = "MARAS has a record for this pair.";   // draft text
 				}
 				out.push_back(std::move(tie));
 			}

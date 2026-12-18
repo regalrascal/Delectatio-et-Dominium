@@ -8,6 +8,7 @@
 #include "UIHost.h"
 #include "PanelFlags.h"
 #include "PanelHost.h"
+#include "MySettings.h"     // S519f
 #include "Preview.h"
 #include "Downed.h"
 #include "Struggle.h"
@@ -186,6 +187,13 @@ static void OnSaveCallback(SKSE::SerializationInterface* a_intfc)
             SKSE::log::error("[DeDService] DWND save failed.");
         }
     }
+    {
+        // S519f My settings: this save has had the kept settings (one byte)
+        const std::uint8_t had = DeD::MySettings::Applied() ? 1 : 0;
+        if (!a_intfc->WriteRecord(DeD::MySettings::kRecordType, DeD::MySettings::kSchemaVersion, &had, 1)) {
+            SKSE::log::error("[DeDService] MYST save failed.");
+        }
+    }
 }
 
 static void OnLoadCallback(SKSE::SerializationInterface* a_intfc)
@@ -241,6 +249,10 @@ static void OnLoadCallback(SKSE::SerializationInterface* a_intfc)
             } else {
                 ++loaded;
             }
+        } else if (type == DeD::MySettings::kRecordType) {
+            // S519f My settings: this save has had the kept settings
+            DeD::MySettings::SetApplied(length >= 1 && data[0] != 0);
+            ++loaded;
         } else {
             // Unknown tags: skipped silently (standard SKSE shape; spec 0.1.3).
             ++unknown;
@@ -261,6 +273,7 @@ static void OnRevertCallback(SKSE::SerializationInterface*)
     DeD::Scheduler::GetSingleton().Revert();
     DeD::ActorContextStore::GetSingleton().Revert(); // REV-170 Leg 3: in-memory only, dropped wholesale
     DeD::PanelFlags::GetSingleton().Revert();
+    DeD::MySettings::Revert();                       // S519f: MYST reloads from the cosave (none = a new game)
     DeD::Downed::GetSingleton().Revert();            // A3b leg 1: DWND rows reload from the cosave        // Phase 2: modules re-publish their flags after load
     SKSE::log::info("[DeDService] reverted (new game / cosave discard).");
 }
@@ -421,6 +434,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             DeD::Preview::GetSingleton().OnGameLoad();
             DeD::ModuleBridge::OnGameLoaded();   // S457 L4
             DeD::Director::OnGameLoaded();       // S457 Director Mode
+            DeD::MySettings::OnGameLoaded(msg->type == SKSE::MessagingInterface::kNewGame);   // S519f
             SyncPanelPower();
             break;
         }

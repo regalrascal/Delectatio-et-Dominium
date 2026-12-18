@@ -56,6 +56,7 @@ Function OnModuleArm(Bool abLoad)
     RegisterForModEvent("ocum_applied_cum",           "OnOCumApplied")
     RegisterForModEvent("ocum_applied_cum_npc_scene", "OnOCumAppliedNPCScene")
     RegisterForModEvent("HookStageEnd",               "OnSLStageEnd")
+    RegisterForModEvent("HookAnimationEnd",           "OnSLAnimationEndCum")   ; S499: the SL proxy cue at scene end
     RegisterForModEvent("SexLabApplyCumFX",           "OnSLApplyCumFX")
     RegisterForModEvent("sdb_cum_ambient_due",        "OnCumAmbientDue")
     RegisterForModEvent("SexLabClearCum",             "OnSexLabClearCum")
@@ -97,6 +98,9 @@ Event OnOStimThreadStartCum(String eventName, String strArg, Float afThreadID, F
 EndEvent
 
 Event OnOStimSceneChangedCum(String eventName, String strArg, Float afThreadID, Form akSender)   ; S468
+    If !bEnabled || !bCumDetectionEnabled    ; S499
+        Return
+    EndIf
     SNBaka_CumDetectionModule.RememberSexScene(afThreadID as Int)
 EndEvent
 
@@ -110,6 +114,10 @@ EndEvent
 
 Event OnSLStageEnd(Int aiThreadID, Bool abHasPlayer)
     SNBaka_CumDetectionModule.HandleSLStageEnd(Self, aiThreadID, abHasPlayer)
+EndEvent
+
+Event OnSLAnimationEndCum(Int aiThreadID, Bool abHasPlayer)   ; S499
+    SNBaka_CumDetectionModule.HandleSLSceneEnd(Self, aiThreadID)
 EndEvent
 
 Event OnSLApplyCumFX(Form akTarget, Form akSource, Int aiType)
@@ -147,6 +155,9 @@ EndEvent
 ; ---- the WipeCum action (regalrascal.cum/actions/wipecum.yaml; moved from Baka's quest, S365 leg 2 logic) ----
 Bool Function WipeCum_IsEligible(Actor akActor)
     If !bEnabled || !bCumDetectionEnabled || !akActor
+        Return False
+    EndIf
+    If StorageUtil.FormListCount(None, "SNBaka.CumMarked") == 0    ; S499: nobody marked - before the frame-synced checks
         Return False
     EndIf
     If _IsDowned(akActor) || _InSexScene(akActor) || DeDService.IsRestrained(akActor)

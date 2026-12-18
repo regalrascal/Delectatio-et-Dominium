@@ -19,6 +19,7 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/UIHost.cpp
         src/PanelFlags.cpp
         src/PanelHost.cpp
+        src/MySettings.cpp
         src/Preview.cpp
         src/Downed.cpp
         src/Struggle.cpp
@@ -29,6 +30,7 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/SlaveTatsNative.cpp
         src/TattooVision.cpp
         src/Choice.cpp
+        src/ModuleSignals.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)

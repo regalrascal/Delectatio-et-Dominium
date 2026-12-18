@@ -257,6 +257,14 @@ Actor[] Function SceneActorsOf(Actor akActor) Global
     Return SLThreadPositions(SNBaka_SexLabBridge.ThreadOf(akActor))
 EndFunction
 
+; S518: the DeD encounter slot check - one SexLab permutation step for akActor (False without SexLab or when not allowed)
+Bool Function SwapSlots(Int tid, Actor akActor) Global
+    If tid < 0 || !_Plugin()
+        Return False
+    EndIf
+    Return SNBaka_SexLabBridge.SwapSlots(tid, akActor)
+EndFunction
+
 Actor[] Function SLThreadPositions(Int tid) Global
     If tid < 0 || !_Plugin()
         Return None

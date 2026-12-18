@@ -140,22 +140,7 @@ EndFunction
 
 ; ASCII lowercase (Papyrus has no ToLower; SKSE StringUtil AsOrd/AsChar loop).
 String Function _ToLower(String asText) Global
-    ; S316: native (SNBakaUI.ToLowerAscii); the Papyrus loop below is unreachable fallback text kept for reference.
-    If asText != ""
-        Return DeDService.ToLowerAscii(asText)
-    EndIf
-    Int n = StringUtil.GetLength(asText)
-    String result = ""
-    Int i = 0
-    While i < n
-        Int c = StringUtil.AsOrd(StringUtil.GetNthChar(asText, i))
-        If c >= 65 && c <= 90    ; A-Z
-            c += 32
-        EndIf
-        result += StringUtil.AsChar(c)
-        i += 1
-    EndWhile
-    Return result
+    Return DeDService.ToLowerAscii(asText)    ; S316 native; S499b: the unreachable Papyrus fallback removed
 EndFunction
 
 ; The female-anatomy keyword denylist (REV-150.1 ruling wording: pussy/
@@ -280,12 +265,6 @@ Bool Function RemoveTattoo(Actor akTarget, String asSection, String asName, Bool
         Debug.Trace("[SNBaka.ST] RemoveTattoo: FAILED ? SlaveTats rejected '" + asName + "' (" + asSection + ") on " + akTarget.GetDisplayName())
     EndIf
     Return ok
-EndFunction
-
-; REV-74: applied-list entry now carries the color: "section|name|color" (old "section|name"
-; entries from REV-72 saves remain readable ? the color field simply parses as absent/0).
-String Function sectionColorEntry(String asSection, String asName, Int aiColor) Global
-    Return asSection + "|" + asName + "|" + aiColor
 EndFunction
 
 ; REV-74: drop one section|name pair from the applied bookkeeping (color-insensitive).
@@ -458,78 +437,6 @@ Function RemoveAllFromActor(Actor akTarget, String asMode = "bulk") Global
 EndFunction
 
 ; ------------------------------------------------------------------
-; EVENT HOOKS (motherboard-called; per-event toggles gate them)
-; ------------------------------------------------------------------
-; These EXTEND Baka's spank-mark system (approved 2b design): the existing "SkyrimNet
-; Spank" heat-stage marks are untouched; a user-chosen set from a discovered pack is
-; applied ALONGSIDE when the event fires and the toggle is on.
-; ------------------------------------------------------------------
-
-; Spank-heat event: called from ApplySpankMark after Baka's own marks.
-Function OnSpankHeat(Actor akTarget) Global
-    Actor p = Game.GetPlayer()
-    If !akTarget || StorageUtil.GetIntValue(p, "SNBaka.ST.Enabled", 1) != 1
-        Return
-    EndIf
-    If StorageUtil.GetIntValue(p, "SNBaka.ST.ApplyOnSpank", 1) != 1
-        Return
-    EndIf
-    String section = StorageUtil.GetStringValue(p, "SNBaka.ST.SpankSetSection", "")
-    String name = StorageUtil.GetStringValue(p, "SNBaka.ST.SpankSetName", "")
-    If section == "" || name == ""
-        ; [REV-184 D5] FRESH-DEFAULT: no set chosen yet -> default to OUR
-        ; shipped spank set ("SkyrimNet Spank" / "spank_ass", the shipped
-        ; skyrimnet_spank.json pack) instead of idling. Saved values are
-        ; untouched (existing saves keep their pick -- fresh-default-vs-saved
-        ; migration note of record); the MCM picker still overrides this.
-        section = "SkyrimNet Spank"
-        name = "spank_ass"
-        Debug.Trace("[SNBaka.ST] OnSpankHeat: no set chosen -- defaulting to our shipped set (SkyrimNet Spank / spank_ass) (REV-184 D5)")
-    EndIf
-    If ApplyTattoo(akTarget, section, name, StorageUtil.GetIntValue(p, "SNBaka.ST.SpankSetColor", -1), True, "spank")
-        Debug.Trace("[SNBaka.ST] OnSpankHeat: applied '" + name + "' (" + section + ") to " + akTarget.GetDisplayName())
-    EndIf
-EndFunction
-
-; Defeat/downed event: called from the motherboard's defeat path.
-Function OnDefeat(Actor akVictim) Global
-    Actor p = Game.GetPlayer()
-    If !akVictim || StorageUtil.GetIntValue(p, "SNBaka.ST.Enabled", 1) != 1
-        Return
-    EndIf
-    If StorageUtil.GetIntValue(p, "SNBaka.ST.ApplyOnDefeat", 1) != 1
-        Return
-    EndIf
-    String section = StorageUtil.GetStringValue(p, "SNBaka.ST.DefeatSetSection", "")
-    String name = StorageUtil.GetStringValue(p, "SNBaka.ST.DefeatSetName", "")
-    If section == "" || name == ""
-        Return
-    EndIf
-    If ApplyTattoo(akVictim, section, name, StorageUtil.GetIntValue(p, "SNBaka.ST.DefeatSetColor", -1), True, "defeat")
-        Debug.Trace("[SNBaka.ST] OnDefeat: applied '" + name + "' (" + section + ") to " + akVictim.GetDisplayName())
-    EndIf
-EndFunction
-
-; Escalation handoff event: called from the motherboard's escalation path.
-Function OnEscalation(Actor akVictim) Global
-    Actor p = Game.GetPlayer()
-    If !akVictim || StorageUtil.GetIntValue(p, "SNBaka.ST.Enabled", 1) != 1
-        Return
-    EndIf
-    If StorageUtil.GetIntValue(p, "SNBaka.ST.ApplyOnEscalation", 0) != 1
-        Return
-    EndIf
-    String section = StorageUtil.GetStringValue(p, "SNBaka.ST.EscalationSetSection", "")
-    String name = StorageUtil.GetStringValue(p, "SNBaka.ST.EscalationSetName", "")
-    If section == "" || name == ""
-        Return
-    EndIf
-    If ApplyTattoo(akVictim, section, name, StorageUtil.GetIntValue(p, "SNBaka.ST.EscalationSetColor", -1), True, "escalation")
-        Debug.Trace("[SNBaka.ST] OnEscalation: applied '" + name + "' (" + section + ") to " + akVictim.GetDisplayName())
-    EndIf
-EndFunction
-
-; ------------------------------------------------------------------
 ; FADING (NG-gated) ? v1 SCOPE DECISION, RECORDED (user ruling, this rev):
 ; minimal-LLM-context v1 ships hard on/off for module-applied sets; the NG alpha-step
 ; fade curve (apply_overlay_ex) is deferred to the tweak pass/v2 with its own gate report.
@@ -599,28 +506,6 @@ String Function _ResolveAreaFor(String asSection, String asName) Global
     Return result
 EndFunction
 
-; 4.2: freshness band for an apply timestamp (real-time seconds). Bands per
-; the cum fragment precedent (0175: <600 fresh / <3600 drying / else faded);
-; timestamp 0 = legacy entry (pre-REV-150) -> "unknown".
-String Function FreshnessBand(Float afStamp, Float afNow = -1.0) Global
-    If afStamp <= 0.0
-        Return "unknown"
-    EndIf
-    If afNow < 0.0
-        afNow = Utility.GetCurrentRealTime()
-    EndIf
-    Float age = afNow - afStamp
-    If age < 0.0
-        age = 0.0    ; clock reset / new session - never band-negative
-    EndIf
-    If age < 600.0
-        Return "fresh"
-    ElseIf age < 3600.0
-        Return "drying"
-    EndIf
-    Return "faded"
-EndFunction
-
 ; 4.2: parse an applied entry into its parts (positional; absent trailing
 ; fields default). [0]=section [1]=name [2]=color(-1 class) [3]=mode
 ; [4]=area [5]=timestamp.
@@ -654,76 +539,6 @@ Int Function _AreaSlotMask(String asArea) Global
         Return Math.LeftShift(1, 30 - 30)
     EndIf
     Return Math.LeftShift(1, 32 - 30)    ; Body (and ""/unknown) -> body slot
-EndFunction
-
-; 4.1 LAYER 2 - revealing-armor keyword exceptions. REV-150 3.3 VERDICT:
-; NOT BUILT - the installed packs' json metadata carries ONLY
-; name/section/texture/area/credit (probed read-only, anal.json + Femboy.json
-; cited); the "revealing" keyword class lives in the ARMOR mods' esps, and no
-; source-resolvable keyword IDs exist in any readable tree. Per the spec'd
-; fallback order the cascade runs layer 1 + layer 3; this stub keeps the
-; layer-2 extension point named + sentinel'd, never silently true.
-Bool Function _RevealingKeywordException(Actor akTarget, Int aiSlotMask) Global
-    Return False
-EndFunction
-
-; 4.1 LAYER 3 - DD occlusion, presence-gated. REV-150 3.3/6.2 VERDICT: DD IS
-; installed (DeviousDevices.dll, SexLab - Devious Devices NG folder cited)
-; but the zad_ keyword FORM IDS are NOT source-resolvable (Devious Devices -
-; BRRF.esp is fully compressed - zero plain-text zad_ strings; the SE patch
-; esp carries zad_ strings in non-KEYM contexts only), so an occlusion read
-; cannot be built pure-Papyrus this session. Presence is reported (probe
-; pattern = NGDetected); occlusion stays not-blocking, sentinel'd - the gap
-; is surfaced, not papered over. Needs DD form IDs (a source probe) or a DD
-; script-surface bridge decision at a later session.
-Bool Function _DDPresent() Global
-    Return SKSE.GetPluginVersion("DeviousDevices") > 0
-EndFunction
-
-; 4.1: per-actor VISIBILITY resolution - which applied tattoos are
-; observable. Read-only query surface (the LLM/cue consumers of later
-; passes); ASCII sentinel per resolve. Returns one line per applied entry:
-;   "section|name|area|band|0-or-1|reason"
-; reason strings: layer1-covered / layer1-exposed /
-; layer1-exposed-dd-occlusion-unresolved.
-String[] Function ResolveVisibility(Actor akTarget) Global
-    String[] noLines = Utility.CreateStringArray(0)
-    If !akTarget
-        Return noLines
-    EndIf
-    Int cnt = StorageUtil.StringListCount(akTarget, "SNBaka.ST.Applied")
-    If cnt == 0
-        Return noLines
-    EndIf
-    Bool dd = _DDPresent()
-    Int exposed = 0
-    String[] out = Utility.CreateStringArray(0)
-    Int i = 0
-    While i < cnt
-        String[] p = _EntryParts(StorageUtil.StringListGet(akTarget, "SNBaka.ST.Applied", i))
-        String area = p[4]
-        If area == ""
-            area = "Body"    ; unknown area (legacy entry) - body-class default, coarse
-        EndIf
-        Int mask = _AreaSlotMask(area)
-        Bool covered = akTarget.GetWornForm(mask) != None
-        If _RevealingKeywordException(akTarget, mask)
-            covered = False    ; unreachable this session (layer-2 stub) - kept for the extension point
-        EndIf
-        Bool obs = !covered
-        String reason = "layer1-covered"
-        If obs
-            reason = "layer1-exposed"
-            If dd
-                reason = "layer1-exposed-dd-occlusion-unresolved"    ; named gap: DD may occlude, unreadable this session
-            EndIf
-            exposed += 1
-        EndIf
-        out = PapyrusUtil.PushString(out, p[0] + "|" + p[1] + "|" + area + "|" + FreshnessBand(p[5] as Float) + "|" + (obs as Int) + "|" + reason)
-        i += 1
-    EndWhile
-    Debug.Trace("[SNBaka.ST] ResolveVisibility: " + akTarget.GetDisplayName() + " entries=" + cnt + " exposed=" + exposed + " dd-present=" + dd + " (layer2=skip: no source-resolvable keyword IDs, REV-150 3.3 verdict)")
-    Return out
 EndFunction
 
 ; 4.3: the forced-tattoo SERVICE (the motherboard executor owns the gates,
@@ -959,49 +774,57 @@ Function AmbientExposurePass() Global
         Debug.Trace("[SNBaka.ST] ambient: master gate off (SNBaka.ST.Observe=0) - skip -- REV-156")
         Return
     EndIf
+    ; S499: the chance roll comes BEFORE the walk (it never depended on who is picked: same odds, ~65% of the walks
+    ; skipped); the nearby living adults come from one native call (DeDService.STNearPeers) instead of IsDead /
+    ; IsChild / GetDistance per loaded actor; the mark found in the walk is the one the cue uses (no second query).
+    Int pct = StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientPct", 35)
+    Int roll = Utility.RandomInt(1, 100)
+    If roll > pct
+        Debug.Trace("[SNBaka.ST] ambient: roll failed (" + roll + " > " + pct + "%) - no walk, no prompt -- REV-156 / S499")
+        Return
+    EndIf
     ; --- the marked-population walk (pool-convention radius 2500, the
-    ; daemon-scan class; children excluded like the pools; the dead and
-    ; the too-far are walk-neutral). Up to 8 wearers recorded; the pick
-    ; rotates by chance (the v1 recorded scope decision, generalized).
+    ; daemon-scan class; children excluded like the pools). Up to 8 wearers recorded; the pick rotates by chance.
     Actor[] wearers = New Actor[8]
+    String[] marks = New String[8]
     Int nW = 0
-    Actor[] all = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
+    Actor[] near = DeDService.STNearPeers(p, 2500.0)
+    Int nNear = 0
+    If near
+        nNear = near.Length
+    EndIf
     Int i = 0
-    While i < all.Length && nW < 8
-        ; REV-167c 2.4 (community performance fold, DEFENSIVE HARDENING for
-        ; crowded cells / NGVO-class loadouts): yield 0.01s every 4 processed
-        ; entries so the walk shares the VM frame with the rest of the game.
-        ; The finder's careful design point is preserved -- NO query handle is
-        ; held across the wait: GetActorsByProcessingLevel returns a plain
-        ; Papyrus array (a snapshot copy), so nothing engine-side is open
-        ; during Utility.Wait. Cadence/chance rules unchanged (their note):
-        ; this only spreads the walk's cost, the roll/cooldown logic below is
-        ; untouched. Our 8-wearer cap makes this rarely-load-bearing; adopted
-        ; as hardening for the wild-NGVO case.
+    While i < nNear && nW < 8
+        ; REV-167c 2.4 hardening kept: yield every 4 queried actors so the walk shares the VM frame.
         If i > 0 && (i % 4) == 0
             Utility.Wait(0.01)
         EndIf
-        Actor a = all[i]
-        If a && !a.IsDead() && !a.IsChild() && a.GetDistance(p) <= 2500.0
-            If _FirstVisibleMark(a) != ""
+        Actor a = near[i]
+        If a
+            String mk = _FirstVisibleMark(a)
+            If mk != ""
                 wearers[nW] = a
+                marks[nW] = mk
                 nW += 1
             EndIf
         EndIf
         i += 1
     EndWhile
-    ; PO3's processing-level list does not reliably include the player ?
-    ; the player's own visible marks count too (witness reactions key on
-    ; the wearer's state; the wearer may be the player).
-    If nW < 8 && _FirstVisibleMark(p) != ""
-        wearers[nW] = p
-        nW += 1
+    ; the player's own visible marks count too (the native list never holds the player)
+    If nW < 8
+        String pm = _FirstVisibleMark(p)
+        If pm != ""
+            wearers[nW] = p
+            marks[nW] = pm
+            nW += 1
+        EndIf
     EndIf
     If nW == 0
-        Debug.Trace("[SNBaka.ST] ambient: no visible marks in radius - skip the prompt entirely (no dead weight) -- REV-156")
+        Debug.Trace("[SNBaka.ST] ambient: no visible marks in radius (" + nNear + " nearby) - skip the prompt entirely -- REV-156 / S499")
         Return
     EndIf
-    Actor ak = wearers[Utility.RandomInt(0, nW - 1)]
+    Int pick = Utility.RandomInt(0, nW - 1)
+    Actor ak = wearers[pick]
     ; per-actor exposure cooldown (muse-floor pattern, real-time seconds)
     Float now = Utility.GetCurrentRealTime()
     Float floorS = StorageUtil.GetFloatValue(p, "SNBaka.ST.AmbientFloor", 600.0)
@@ -1009,13 +832,7 @@ Function AmbientExposurePass() Global
         Debug.Trace("[SNBaka.ST] ambient: cooldown skip - " + ak.GetDisplayName() + " was exposed recently (floor=" + floorS + "s) -- REV-156")
         Return
     EndIf
-    Int pct = StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientPct", 35)
-    Int roll = Utility.RandomInt(1, 100)
-    If roll > pct
-        Debug.Trace("[SNBaka.ST] ambient: roll failed (" + roll + " > " + pct + "%) - silent-with-sentinel, no prompt -- REV-156")
-        Return
-    EndIf
-    String[] m = StringUtil.Split(_FirstVisibleMark(ak), "|")
+    String[] m = StringUtil.Split(marks[pick], "|")
     String loc = "their exposed skin"
     If m.Length > 2 && m[2] == "Body"
         loc = "their exposed torso"
@@ -1099,40 +916,6 @@ String Function _FirstVisibleMark(Actor akTarget) Global
     Return hit
 EndFunction
 
-; REV-156 4.5/4.6: validate an LLM-chosen (section, name) against the
-; live pack cache. Returns "section|name" as a 2-slot array; "" on
-; refuse. Invalid section -> random section; invalid name -> random
-; name from the chosen section (bounded, sentinel'd fallbacks ? the LLM
-; guidance points at the cache, the fallback keeps the lane functional
-; on a stray pick). Body-compat is NOT screened here ? the ApplyTattoo
-; choke point owns it ([male-not-curated], the REV-150.1 class).
-String[] Function ValidatePick(String asSection, String asName) Global
-    String[] out = Utility.CreateStringArray(2, "")
-    String[] sections = GetSections()
-    If sections.Length == 0
-        Debug.Trace("[SNBaka.ST] ValidatePick: REFUSED [nopacks] - no sections discovered -- REV-156")
-        Return out
-    EndIf
-    String sec = asSection
-    If sections.Find(sec) < 0
-        Debug.Trace("[SNBaka.ST] ValidatePick: section '" + asSection + "' not in cache - random fallback -- REV-156")
-        sec = sections[Utility.RandomInt(0, sections.Length - 1)]
-    EndIf
-    String[] names = GetSetNames(sec)
-    If names.Length == 0
-        Debug.Trace("[SNBaka.ST] ValidatePick: REFUSED [emptyset] - section '" + sec + "' has no entries -- REV-156")
-        Return out
-    EndIf
-    String nm = asName
-    If names.Find(nm) < 0
-        Debug.Trace("[SNBaka.ST] ValidatePick: name '" + asName + "' not in '" + sec + "' - random fallback -- REV-156")
-        nm = names[Utility.RandomInt(0, names.Length - 1)]
-    EndIf
-    out[0] = sec
-    out[1] = nm
-    Return out
-EndFunction
-
 ; [REV-178e] LLM-lane curated picking: EXCLUDES event makeup AND pre-screens
 ; body-compat (curate-before-pick). The LLM lanes are agent/dialogue-initiated
 ; decoration lanes -- the event-consequence textures (Baka's hardcoded
@@ -1143,25 +926,6 @@ EndFunction
 ; MaleMayWear screening moved INTO the pick (male targets can no longer be
 ; handed a pick the choke point will then refuse) -- the ApplyTattoo choke
 ; point stays as the belt, the pick is now the suspenders.
-
-; Shared event-makeup section list: Baka's hardcoded event section + the
-; three configured MCM degradation-set slot sections ("" when unconfigured).
-String[] Function _EventSections() Global
-    Actor p = Game.GetPlayer()
-    String[] excluded = Utility.CreateStringArray(4, "")
-    excluded[0] = "SkyrimNet Spank"
-    excluded[1] = StorageUtil.GetStringValue(p, "SNBaka.ST.SpankSetSection", "")
-    excluded[2] = StorageUtil.GetStringValue(p, "SNBaka.ST.DefeatSetSection", "")
-    excluded[3] = StorageUtil.GetStringValue(p, "SNBaka.ST.EscalationSetSection", "")
-    Return excluded
-EndFunction
-
-Bool Function _SectionIsEvent(String asSection) Global
-    If asSection == ""
-        Return False
-    EndIf
-    Return _EventSections().Find(asSection) >= 0
-EndFunction
 
 ; ------------------------------------------------------------------
 ; REV-185 - SPANK-MAKEUP BLACKLIST (user ruling, Issue-class): the
@@ -1753,13 +1517,6 @@ EndFunction
 ;                              {"present": false} / {"any": false}; no
 ;                              read can surface null.
 ; ------------------------------------------------------------------
-; The first visible mark on an actor as a facts string
-; "section|name|area", or "" when nothing visible (the _FirstVisibleMark
-; truth, reused as the single-fact projection).
-String Function _DedFirstVisibleMark(Actor akTarget) Global
-    Return _FirstVisibleMark(akTarget)
-EndFunction
-
 ; All visible marks on an actor, any source, as a facts string
 ; "section|name|area" joined by "~", or "" when nothing visible. Truth
 ; identical to _FirstVisibleMark (the REV-150 layer-1 cascade; layers
@@ -1768,10 +1525,30 @@ EndFunction
 ; coverage slot is unworn. Pool pattern per the installed-source
 ; convention (its own pool name, cleaned wholesale every call).
 String Function _DedAllVisibleMarks(Actor akTarget) Global
-    String out = ""
     If !akTarget || !Installed()
-        Return out
+        Return ""
     EndIf
+    Return _DedAllVisibleMarksQ(akTarget)
+EndFunction
+
+; S499: an actor's visible marks for the decorators, kept 5 s real time per actor (the same speaker is read by
+; get_ded_marks and get_ded_marks_any in one prompt, and again by the next render seconds later). Caller checked
+; Installed().
+String Function _VisibleMarksCached(Actor akTarget) Global
+    Float now = Utility.GetCurrentRealTime()
+    Float at = StorageUtil.GetFloatValue(akTarget, "SNBaka.ST.VisRT", -1000.0)
+    If at <= now && now - at < 5.0
+        Return StorageUtil.GetStringValue(akTarget, "SNBaka.ST.VisMarks", "")
+    EndIf
+    String m = _DedAllVisibleMarksQ(akTarget)
+    StorageUtil.SetStringValue(akTarget, "SNBaka.ST.VisMarks", m)
+    StorageUtil.SetFloatValue(akTarget, "SNBaka.ST.VisRT", now)
+    Return m
+EndFunction
+
+; The query itself (caller checked akTarget and Installed()).
+String Function _DedAllVisibleMarksQ(Actor akTarget) Global
+    String out = ""
     Int matches = JValue.addToPool(JArray.object(), "SNBaka-ST-DedMarksQuery")
     Bool qErr = SlaveTats.query_applied_tattoos(akTarget, 0, matches)
     If qErr
@@ -1809,8 +1586,7 @@ EndFunction
 ; subject's cell now serves every render in that cell for 10 s (the subject's own marks stay fresh per render), and
 ; only one scan runs at a time: a call that finds one running uses the last result (or none). The cell's living
 ; adults come from one native call (DeDService.STCellPeers). Kept: SNBaka.ST.Peer.* on None.
-Function _PeerScan(Actor akSubject) Global
-    Cell c = akSubject.GetParentCell()
+Function _PeerScan(Actor akSubject, Cell c) Global
     If !c
         Return
     EndIf
@@ -1837,22 +1613,18 @@ Function _PeerScan(Actor akSubject) Global
         n = peers.Length
     EndIf
     Int i = 0
-    While i < n && (!fAll || !fAny)
+    While i < n && !fAll
         Actor a = peers[i]
         If a
-            If !fAll
-                String m = _DedAllVisibleMarks(a)
-                If m != ""
-                    fAll = a
-                    mAll = m
-                EndIf
-            EndIf
-            If !fAny && _DedFirstVisibleMark(a) != ""
-                fAny = a
+            String m = _DedAllVisibleMarksQ(a)
+            If m != ""
+                fAll = a
+                mAll = m
             EndIf
         EndIf
         i += 1
     EndWhile
+    fAny = fAll    ; S499: both used the same visibility test - one query per peer, not two
     StorageUtil.SetFormValue(None, "SNBaka.ST.Peer.Cell", c)
     If fAll
         StorageUtil.SetFormValue(None, "SNBaka.ST.Peer.All", fAll)
@@ -1883,15 +1655,15 @@ String Function GetDedMarks(Actor akActor) Global
     If !akActor || !Installed()
         Return "{\"present\": false}"
     EndIf
-    ; SELF: the subject's own visible marks
-    String selfMarks = _DedAllVisibleMarks(akActor)
+    ; SELF: the subject's own visible marks (S499: kept 5 s per actor)
+    String selfMarks = _VisibleMarksCached(akActor)
     If selfMarks != ""
         String[] sm = StringUtil.Split(selfMarks, "~")
         Int i = 0
         String out = "{\"present\": true, \"self\": true, \"marks\": ["
         While i < sm.Length
             String[] p = StringUtil.Split(sm[i], "|")
-            out += "{\"section\": \"" + p[0] + "\", \"name\": \"" + p[1] + "\", \"area\": \"" + p[2] + "\", \"description\": \"" + _JEsc(DescriptionOfWorn(p[0], p[1])) + "\"}"
+            out += "{\"section\": \"" + p[0] + "\", \"name\": \"" + p[1] + "\", \"area\": \"" + p[2] + "\", \"description\": \"" + _JEsc(_DescForPrompt(p[0], p[1])) + "\"}"
             If i < sm.Length - 1
                 out += ","
             EndIf
@@ -1899,19 +1671,24 @@ String Function GetDedMarks(Actor akActor) Global
         EndWhile
         Return out + "]}"
     EndIf
-    ; OTHER: visible marks on actors in the subject's cell
-    If !akActor.GetParentCell()
+    ; OTHER: visible marks on actors in the subject's cell (S459: one cached scan per cell; S499: the cell read once)
+    Cell c = akActor.GetParentCell()
+    If !c
         Return "{\"present\": false}"
     EndIf
-    ; S459: one cached scan per cell (_PeerScan), no per-actor walk here
-    _PeerScan(akActor)
-    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") != akActor.GetParentCell()
+    _PeerScan(akActor, c)
+    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") != c
         Return "{\"present\": false}"
     EndIf
     Form pf = StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.All")
     String pm = StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.AllMarks", "")
     If !pf || pf == akActor || pm == ""
         Return "{\"present\": false}"
+    EndIf
+    ; S499: the finished JSON is kept with the scan that found it (was rebuilt, descriptions and all, every render)
+    Float scanRT = StorageUtil.GetFloatValue(None, "SNBaka.ST.Peer.RT", -1.0)
+    If StorageUtil.GetFloatValue(None, "SNBaka.ST.Peer.JsonRT", -2.0) == scanRT
+        Return StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.Json", "{\"present\": false}")
     EndIf
     String pn = StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.AllName", "")
     If pn == ""
@@ -1922,13 +1699,40 @@ String Function GetDedMarks(Actor akActor) Global
     String pout = "{\"present\": true, \"self\": false, \"wearer\": \"" + pn + "\", \"marks\": ["
     While j < parts.Length
         String[] q = StringUtil.Split(parts[j], "|")
-        pout += "{\"section\": \"" + q[0] + "\", \"name\": \"" + q[1] + "\", \"area\": \"" + q[2] + "\", \"description\": \"" + _JEsc(DescriptionOfWorn(q[0], q[1])) + "\"}"
+        pout += "{\"section\": \"" + q[0] + "\", \"name\": \"" + q[1] + "\", \"area\": \"" + q[2] + "\", \"description\": \"" + _JEsc(_DescForPrompt(q[0], q[1])) + "\"}"
         If j < parts.Length - 1
             pout += ","
         EndIf
         j += 1
     EndWhile
-    Return pout + "]}"
+    pout += "]}"
+    StorageUtil.SetStringValue(None, "SNBaka.ST.Peer.Json", pout)
+    StorageUtil.SetFloatValue(None, "SNBaka.ST.Peer.JsonRT", scanRT)
+    Return pout
+EndFunction
+
+; S499 (B3 + load): a worn mark's description for a prompt. The stored description first (a no-wait native); only a
+; design with none is queued for an automatic one, and the LLM ask itself goes out from the 30 s pass
+; (DeD_SlaveTatsHost.OnUpdate -> KickDueAutoDescribe), never from inside a prompt render.
+String Function _DescForPrompt(String asSection, String asName) Global
+    String d = DeDService.STDescription(asSection, asName)
+    If d != ""
+        Return d
+    EndIf
+    If StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.ST.AutoDesc", 1) == 1 && DeDService.STAutoDescribeQueue(asSection, asName)
+        StorageUtil.SetIntValue(None, "SNBaka.ST.KickDue", 1)
+        Debug.Trace("[SNBaka.ST] auto description queued from a prompt: '" + asName + "' (" + asSection + ") - asked on the next 30 s pass (S499)")
+    EndIf
+    Return "'" + asName + "' (" + asSection + ")"
+EndFunction
+
+; S499: the 30 s pass sends a queued automatic-description ask (see _DescForPrompt).
+Function KickDueAutoDescribe() Global
+    If StorageUtil.GetIntValue(None, "SNBaka.ST.KickDue", 0) != 1
+        Return
+    EndIf
+    StorageUtil.UnsetIntValue(None, "SNBaka.ST.KickDue")
+    _AutoDescribeKick()
 EndFunction
 
 ; get_ded_marks_any: the witness-eligibility read (the 132b minimal
@@ -1939,19 +1743,20 @@ String Function GetDedMarksAny(Actor akObserver) Global
     If !akObserver || !Installed()
         Return "{\"any\": false}"
     EndIf
-    If _DedFirstVisibleMark(akObserver) != ""
+    If _VisibleMarksCached(akObserver) != ""    ; S499: the 5 s per-actor cache (same visibility test)
         String selfNm = akObserver.GetDisplayName()
         If selfNm == ""
             selfNm = "the marked person"
         EndIf
         Return "{\"any\": true, \"nearest\": \"" + selfNm + "\"}"
     EndIf
-    If !akObserver.GetParentCell()
+    Cell c = akObserver.GetParentCell()    ; S499: read once
+    If !c
         Return "{\"any\": false}"
     EndIf
     ; S459: one cached scan per cell (_PeerScan), no per-actor walk here
-    _PeerScan(akObserver)
-    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") != akObserver.GetParentCell()
+    _PeerScan(akObserver, c)
+    If StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Cell") != c
         Return "{\"any\": false}"
     EndIf
     Form pf = StorageUtil.GetFormValue(None, "SNBaka.ST.Peer.Any")
@@ -3347,6 +3152,11 @@ Function OnForeignApplied(String asSection, String asName, Actor akTarget) Globa
         Return
     EndIf
     String markKey = asSection + "|" + asName
+    ; S499: DeD Cum's own SlaveTats decals (DeD_Cum_STApplied / the pending key it sets around the apply) return here,
+    ; before the wait (each one used to hold a stack 1.5 s and was then queued as "another mod's" mark).
+    If StorageUtil.StringListFind(akTarget, "DeD_Cum_STApplied", markKey) >= 0 || StorageUtil.GetStringValue(akTarget, "DeD_Cum_STPending", "") == markKey
+        Return
+    EndIf
     Utility.Wait(1.5)   ; the module's own apply writes its record right after SlaveTats returns
     If StorageUtil.StringListFind(p, "SNBaka.ST.P.Tried", markKey) >= 0 || StorageUtil.GetStringValue(p, "SNBaka.ST.P.Browse", "") == markKey
         Return   ; the menu's preview

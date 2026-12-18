@@ -364,6 +364,13 @@ namespace DeD
 		return m_available && a_module && a_view && Find(a_module, a_view) != nullptr;
 	}
 
+	bool UIHost::IsOpen(const char* a_module, const char* a_view)
+	{
+		std::lock_guard lk(m_mx);
+		View* v = (a_module && a_view) ? Find(a_module, a_view) : nullptr;
+		return m_available && v && v->open && v->focused;
+	}
+
 	bool UIHost::ViewReady(const char* a_module, const char* a_view)
 	{
 		std::lock_guard lk(m_mx);
@@ -388,8 +395,18 @@ namespace DeD
 		if (!m_available || !v) return false;
 		m_ml->ShowView(v->id, true);
 		const std::uint32_t mlFlags = a_pause ? ML::kUIModeFlagPause : ML::kUIModeFlagNone;
-		if (const auto r = m_ml->RequestUIMode(v->id, mlFlags); r != ML::Result::Ok) {
+		// S514 (a tester's log: two opens from one DeD power cast in the same millisecond; the second asked for the UI
+		// mode the first already held, was refused, and the refusal hid the page and marked the panel closed - the page
+		// stayed up, the cursor and the pause stayed held, and closing it did nothing: the game froze): the panel already
+		// open and holding the UI mode takes the new context without asking again.
+		if (v->open && v->focused && m_ml->GetUIModeOwner() == m_mod) {
+			SKSE::log::info("[DeDService][PANEL] re-open: the panel already holds the UI mode - not asked again (S514).");
+		} else if (const auto r = m_ml->RequestUIMode(v->id, mlFlags); r != ML::Result::Ok) {
 			SKSE::log::warn("[DeDService][PANEL] UI mode not granted ({}): {}", static_cast<int>(r), Str(m_ml->GetLastErrorMessage(m_mod)));
+			if (v->open && v->focused) {   // S514: an open panel stays open - only this re-open is refused
+				SKSE::log::warn("[DeDService][PANEL] re-open refused, the open panel stays as it is (S514).");
+				return false;
+			}
 			m_ml->ShowView(v->id, false);
 			return false;
 		}

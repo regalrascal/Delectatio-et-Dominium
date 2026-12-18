@@ -377,6 +377,7 @@ namespace DT
 		// S443 (the user, replacing D-DT25's "every second turn"): the people in the scene are the main speakers and take turns
 		// with each other; every Nth line (any source) goes to an onlooker for flavor, a priority onlooker (cuckolded > enemies >
 		// family) before a regular one. The player's pause (LLM off) stands in for every 4th participant turn.
+		bool Grace(const Seat& a_seat, double now);   // S494m (D-DT145), below
 		std::optional<Seat> Pick(const std::vector<Seat>& a_seats, bool a_snslWait)
 		{
 			std::vector<Seat> part, pri, reg;
@@ -392,6 +393,7 @@ namespace DT
 					if (s.sexlab && a_snslWait) continue;   // SNSL's own nudge has this gap (S443)
 					part.push_back(s);
 				} else {
+					if (Grace(s, ProbeNow())) continue;   // S494m (D-DT145)
 					(s.rank > 0 ? pri : reg).push_back(s);
 				}
 			}
@@ -541,6 +543,70 @@ namespace DT
 		}
 	}
 
+	namespace   // S494m (D-DT145 / D-DT152): the MARAS bridge in the turns
+	{
+		std::uint64_t g_mSeq = 0;           // the last MARAS catch seen
+		bool          g_mHolding = false;
+		double        g_mAt = 0.0;
+		int           g_mBase = 0;
+		std::vector<std::uint32_t> g_mWho;
+		std::map<std::uint32_t, double> g_onlookSince;          // onlooker -> since when
+		std::set<std::uint32_t> g_graceLogged;
+		std::map<std::string, std::set<std::uint32_t>> g_cueSeen;   // scene -> onlookers whose forced catch was queued
+		struct Ended { std::vector<std::uint32_t> actors; int phase = 0; bool left = false; double at = 0.0; };
+		std::vector<Ended> g_recentEnds;
+
+		int StartsOf(const std::vector<std::uint32_t>& a_ids)
+		{
+			int n = 0;
+			for (const auto id : a_ids)
+				if (auto it = g_bySpeaker.find(id); id && it != g_bySpeaker.end()) n += it->second.starts;
+			return n;
+		}
+
+		// MARAS's catch owns the moment: Dirty Talk holds its own turns until the three people's reaction lines are done
+		// (2 lines and quiet) or 30 s
+		void MarasWatch(double now)
+		{
+			if (!MarasOn()) return;
+			const auto c = MarasLastCatch();
+			if (c.seq && c.seq != g_mSeq) {
+				g_mSeq = c.seq;
+				if (now - c.at < 30.0) {
+					g_mHolding = true;
+					g_mAt = c.at;
+					g_mWho = { c.cheater, c.partner, c.victim };
+					g_mBase = StartsOf(g_mWho);
+					SKSE::log::info("{} MARAS {} {} + {}, seen by {}: holding Dirty Talk turns -- S494m", kTag, c.open ? "open walk-in" : "catch", NameOf(c.cheater),
+						NameOf(c.partner), NameOf(c.victim));
+				}
+			}
+			if (!g_mHolding) return;
+			const int lines = StartsOf(g_mWho) - g_mBase;
+			if ((lines >= 2 && !Busy(now)) || now - g_mAt >= 30.0) {
+				g_mHolding = false;
+				SKSE::log::info("{} MARAS catch hold done ({} lines, {:.0f} s) -- S494m", kTag, lines, now - g_mAt);
+			}
+		}
+
+		// a closed MARAS partner watching waits for MARAS's catch before their first Dirty Talk turn
+		bool Grace(const Seat& a_seat, double now)
+		{
+			if (a_seat.rank != 3 || !MarasOn()) return false;
+			const double g = std::clamp(static_cast<double>(Setting("maras.grace")), 0.0, 30.0);
+			const auto since = g_onlookSince.find(a_seat.id);
+			if (g <= 0.0 || since == g_onlookSince.end()) return false;
+			const auto c = MarasLastCatch();
+			if (c.seq && c.victim == a_seat.id && c.at >= since->second - 1.0) return false;   // the catch came: the hold took over
+			const auto tr = g_tracks.find(a_seat.scene);
+			if (tr == g_tracks.end() || !MarasPartnerIn(a_seat.id, tr->second.actors)) return false;
+			if (now - since->second < g) return true;
+			if (g_graceLogged.insert(a_seat.id).second)
+				SKSE::log::info("{} MARAS: no catch within {:.0f} s: {} speaks -- S494m", kTag, g, NameOf(a_seat.id));
+			return false;
+		}
+	}
+
 	std::string ScenePhaseLine(const std::string& a_scene)
 	{
 		if (Setting("turn.phases") < 0.5f) return {};
@@ -636,14 +702,22 @@ namespace DT
 				SKSE::log::info("{} turns: scene {} on ({} actor(s)); threshold {:.0f} s{}", kTag, key, s.actors.size(), thr,
 					s.sexlab ? (g_snslSilence > 0 ? std::format("; SNSL nudge at {:.0f} s, Dirty Talk from {:.0f} s", g_snslSilence, g_snslSilence + 4.0) :
 					                                std::string("; SNSL nudge off")) : std::string{});
+				const Ended* cont = nullptr;   // S494m (D-DT145): MARAS's "allowed, join" restart: the same people plus one within 10 s
+				if (MarasOn())
+					for (const auto& r : g_recentEnds)
+						if (now - r.at <= 10.0 && s.actors.size() > r.actors.size() &&
+							std::all_of(r.actors.begin(), r.actors.end(), [&](std::uint32_t x) { return std::find(s.actors.begin(), s.actors.end(), x) != s.actors.end(); }))
+							cont = &r;
+				if (cont) SKSE::log::info("{} turns: scene {} goes on from the one that ended {:.1f} s ago (MARAS's join): no start turn, phase kept -- S494m", kTag, key, now - cont->at);
 				if (!s.sexlab) {   // S478 (D-DT73): the start, once OStimNet's own start comment is muted
-					g_events.push_back({ "start", key, {}, 0, now + 2.0 });
+					if (!cont) g_events.push_back({ "start", key, {}, 0, now + 2.0 });
 					if (g_ostimNet && !g_ostimByUs)
 						VmCall("OStimNet", "IsMuted", [](const Answer& a) { g_ostimPlayerMuted = a.truthy; });
 				}
 				it->second.pos = s.sceneId;
 				it->second.firstPos = s.sceneId;   // S494k
-				it->second.phase = 0;
+				it->second.phase = cont ? cont->phase : 0;
+				it->second.leftOpening = cont && cont->left;
 				if (Setting("turn.phases") >= 0.5f) SKSE::log::info("{} phase {}: - -> {} -- S478", kTag, key, kPhase[0]);
 			}
 			auto& tr = it->second;
@@ -704,6 +778,8 @@ namespace DT
 				continue;
 			}
 			if (g_turn && g_turn->scene == it->first && !g_turn->closing) Finish("EXPIRED", "the scene ended");
+			g_recentEnds.push_back({ it->second.actors, it->second.phase, it->second.leftOpening, now });   // S494m
+			g_cueSeen.erase(it->first);
 			EndScene(it->first, it->second, now);
 			it = g_tracks.erase(it);
 		}
@@ -849,6 +925,24 @@ namespace DT
 			}
 		}
 
+		// S494m: MARAS's catch, the onlookers' arrival, the forced catch (D-DT145 / D-DT152)
+		std::erase_if(g_recentEnds, [&](const Ended& r) { return now - r.at > 10.0; });
+		MarasWatch(now);
+		{
+			std::set<std::uint32_t> watching;
+			for (const auto& st : Seats()) {
+				if (!st.onlooker) continue;
+				watching.insert(st.id);
+				g_onlookSince.try_emplace(st.id, now);
+				if (!st.cue.empty() && g_tracks.contains(st.scene) && g_cueSeen[st.scene].insert(st.id).second) {
+					g_events.push_back({ "forcedcatch", st.scene, st.cue, st.id, now });
+					SKSE::log::info("{} forced catch: {} -- queued -- S494m", kTag, st.cue);
+				}
+			}
+			std::erase_if(g_onlookSince, [&](const auto& kv) { return !watching.contains(kv.first); });
+			std::erase_if(g_graceLogged, [&](std::uint32_t x) { return !watching.contains(x); });
+		}
+
 		// timeouts
 		if (g_turn) {
 			auto& t = *g_turn;
@@ -901,6 +995,7 @@ namespace DT
 			}
 			return;
 		}
+		if (g_mHolding) return;   // S494m (D-DT145): MARAS's catch has the moment
 		// S478 (D-DT73 / D-DT76): event turns and narrator turns, before the silence path
 		if (static_cast<int>(Setting("turn.narrate")) == 2 && !g_tracks.empty()) EnsureNarrator();
 		while (!g_events.empty()) {
@@ -910,7 +1005,7 @@ namespace DT
 				g_events.pop_front();
 				continue;
 			}
-			if (e.kind != "narration") {
+			if (e.kind != "narration" && e.kind != "forcedcatch") {   // S494m: the forced catch is Dirty Talk's word in any scene
 				const bool taken = !tr->second.sexlab && (g_ostimByUs || g_ostimPlayerMuted);
 				if (Setting("turn.events") < 0.5f || !taken) {
 					if (Setting("turn.events") >= 0.5f) SKSE::log::info("{} event turn {} scene {}: not taken (OStimNet not muted, its own comment stands) -- S478", kTag, e.kind, e.scene);
@@ -924,7 +1019,7 @@ namespace DT
 			}
 			if (now < e.at) break;
 			if (busy || silence < 1.0) {
-				if (now - e.at > 20.0) {   // S482: 20 s (was 10)
+				if (now - e.at > (e.kind == "forcedcatch" ? 50.0 : 20.0)) {   // S482: 20 s (was 10); S494m: the forced catch waits out MARAS's hold
 					SKSE::log::info("{} event turn {}: dropped (no quiet in 20 s) -- S482", kTag, e.kind);
 					g_events.pop_front();
 					continue;
@@ -948,6 +1043,14 @@ namespace DT
 					holder = p->id;
 					target = e.who;
 					cue = std::format("{} reacts to {} coming.", NameOf(holder), e.who == kPlayer ? NameOf(RE::PlayerCharacter::GetSingleton()) : NameOf(e.who));
+				}
+			} else if (e.kind == "forcedcatch") {   // S494m (D-DT152): the one who sees it
+				if (Usable(e.who)) {
+					holder = e.who;
+					cue = e.detail;
+					for (const auto& st : Seats())
+						if (st.id == e.who) target = st.target;
+					SKSE::log::info("{} forced catch: {} -- S494m", kTag, e.detail);
 				}
 			} else if (const auto p = PickPart(e.scene, 0)) {
 				holder = p->id;

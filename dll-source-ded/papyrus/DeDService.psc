@@ -202,6 +202,8 @@ Bool Function STCacheStale() Global Native
 Function STCacheBuilt() Global Native
 ; S459: the living adults in akSubject's cell among the loaded actors (for get_ded_marks); at most 64.
 Actor[] Function STCellPeers(Actor akSubject) Global Native
+; S499: living adults among the loaded actors within afRadius of akCenter (akCenter excluded)
+Actor[] Function STNearPeers(Actor akCenter, Float afRadius) Global Native
 String Function STSettingsJson(String[] akOffForced, String[] akOffVoluntary, String[] akStyleMakeup, String[] akStyleTattoo, Bool abObserve, Int aiPct, Bool abNarr, Bool abEnabled, Int aiColorIndex, Bool abRelease, Float afAmbientFloor, Bool abAskDesc, Bool abAutoDesc) Global Native
 String Function STPackItemsJson(String asStyle, String[] akOff, String[] akStyleMakeup, String[] akStyleTattoo) Global Native
 String Function STDescription(String asSection, String asName) Global Native
@@ -256,3 +258,10 @@ Bool Function DomFeelsStronger(Actor akA, Actor akB) Global Native
 String Function DomDescribe(Actor akActor) Global Native
 Function DomSetting(String asKey, Float afValue) Global Native
 Function DomSetTrait(Actor akActor, Int aiKind) Global Native
+; S523 (ModuleSignals.cpp): two general signals a module may ask for; nothing runs until one does. WatchItemGiven: the mod
+; event asEvent (sender = the actor, numArg = afNum) the moment akItem is created into an actor's inventory; ask again at
+; every load. AliasJobs: one asEvent per filled reference alias of akQuest that carries asScript (sender = the actor,
+; numArg = its Bool variables named in asVars, comma-separated, as bits: the first = 1, the second = 2, the third = 4 ...).
+; Returns how many, -1 = nothing to read.
+Function WatchItemGiven(Form akItem, String asEvent, Float afNum) Global Native
+Int Function AliasJobs(Quest akQuest, String asScript, String asVars, String asEvent) Global Native

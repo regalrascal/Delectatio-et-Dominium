@@ -35,6 +35,9 @@ namespace DT
 		Source        source = Source::Manual;
 		bool          hidden = false;  // a game tie hidden by a DeD tag of the same category (D-DT18)
 		std::string   hiddenBy;        // the DeD role that hides it
+		std::string   hiddenNote;      // S494m (D-DT143): the panel's reason when not "Hidden by your <role> tag."
+		std::string   label;           // S494m: a MARAS status shown instead of the role name ("Fiancee", "Dating partner")
+		bool          open = false;    // S494m (D-DT142): MARAS has this pair as an open relationship
 	};
 	std::vector<Tie> TiesOf(RE::Actor* a_holder);
 	std::uint32_t BaseOf(std::uint32_t a_ref);

@@ -13,7 +13,7 @@ String Function ModuleServices()
     Return "fhu.state"
 EndFunction
 
-Float Property PollInterval = 10.0 AutoReadOnly   ; Baka's _RT_POLL_INTERVAL (real seconds)
+Float Property PollInterval = 20.0 AutoReadOnly   ; real seconds; S499b: 20 (was 10) - FHU's start signal and the OStim climax still poll 2 s after
 
 ; ---- settings (StorageUtil, None-keyed) ----
 Bool Property bFHUInflationEnabled
@@ -66,6 +66,10 @@ Function OnModuleArm(Bool abLoad)
     RegisterForModEvent("sr.inflater.start",     "OnFHUStartSignal")
     RegisterForModEvent("sr.inflater.absorb",    "OnFHUAbsorbSignal")
     RegisterForModEvent("DeD_FHUPlayerInflated", "OnDeDFHUPlayerInflated")
+    RegisterForModEvent("DeD_FHUJob",            "OnFHUJob")          ; S523: what FHU's started jobs are (instant expels)
+    RegisterForModEvent("DeD_FHUAbsorbJob",      "OnFHUAbsorbJob")
+    RegisterForModEvent("DeD_FHULeak",           "OnFHULeak")         ; S523: FHU gave someone a leak item
+    SNBaka_FHUInflationModule.ArmExpelWatch(Self)
     RegisterForModEvent("HookAnimationStart",    "OnSLAnimationStart")
     RegisterForModEvent("HookAnimationEnd",      "OnSLAnimationEnd")
     If Game.IsPluginInstalled("OStim.esp")
@@ -76,15 +80,19 @@ Function OnModuleArm(Bool abLoad)
         RegisterForModEvent("SNBaka_FHUCueLater", "OnFHUCueLater")   ; S408: the fill cue after OStimNet's climax line
     EndIf
     SNBaka_FHUInflationModule.ArmDecorators(Self)
-    Setup()
+    _SetupPoll(False)
     Debug.Trace("[DeD_FHU] host armed (load " + abLoad + "): awareness " + bFHUInflationEnabled + ", FHU " \
         + SNBaka_FHUInflationModule.Installed() + " -- S457")
 EndFunction
 
 ; The level poll (was Baka's _FHUStartPoll / _FHUStopPoll + its OnUpdate leg). Name kept: the panel setter calls h.Setup().
 Function Setup()
+    _SetupPoll(True)    ; S499 (B6): a settings change keeps the FHU clock (the arm / load pass rebases it)
+EndFunction
+
+Function _SetupPoll(Bool abKeepClock)
     If bEnabled && bFHUInflationEnabled && SNBaka_FHUInflationModule.Installed()
-        SNBaka_FHUInflationModule.PollLevels(Self, True)   ; seed pass: records current amounts, fires no cue
+        SNBaka_FHUInflationModule.PollLevels(Self, True, abKeepClock)   ; seed pass: records current amounts, fires no cue
         RegisterForSingleUpdate(PollInterval)
         _Log("[DeD_FHU] level poll armed (" + PollInterval + "s) -- S457")
     Else
@@ -121,11 +129,16 @@ Function _PublishFacts()
         EndIf
     EndWhile
     Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    ; S499 (B4 + load): the actor's own facts, the floors and the clock once per pass (was the whole bio decorator
+    ; per actor, with its nearest-other walk; a below-band actor got someone else's facts)
+    Float fNotice = SNBaka_FHUInflationModule._AmbNoticeFloor()
+    Float fHeavy = SNBaka_FHUInflationModule._HeavyAtLeast(fNotice)
+    Float now = SNBaka_FHUInflationModule._FHUClock()
     Int k = 0
     While k < n
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", k) as Actor
         If a
-            String facts = SNBaka_FHUInflationModule.GetDedInflation(a)
+            String facts = SNBaka_FHUInflationModule.OwnFacts(a, fNotice, fHeavy, now)
             If facts == ""
                 StorageUtil.UnsetStringValue(a, "DeD.FHU.Facts")
             Else
@@ -174,6 +187,18 @@ Event OnFHUCueLater(String asType, String asDesc, Form akForm)
     SNBaka_FHUInflationModule.HandleFHUCueLater(Self, asType, asDesc, akForm)
 EndEvent
 
+Event OnFHUJob(String eventName, String strArg, Float numArg, Form sender)   ; S523
+    SNBaka_FHUInflationModule.HandleFHUJob(Self, sender as Actor, numArg as Int)
+EndEvent
+
+Event OnFHUAbsorbJob(String eventName, String strArg, Float numArg, Form sender)   ; S523
+    SNBaka_FHUInflationModule.HandleFHUAbsorbJob(sender as Actor)
+EndEvent
+
+Event OnFHULeak(String eventName, String strArg, Float numArg, Form sender)   ; S523
+    SNBaka_FHUInflationModule.ExpelNow(Self, sender as Actor, numArg as Int, "leak item")
+EndEvent
+
 Event OnFHUAbsorbSignal()
     SNBaka_FHUInflationModule.HandleFHUAbsorbSignal(Self)
 EndEvent
@@ -196,6 +221,9 @@ Event OnOStimThreadStartFHU(String eventName, String strArg, Float afThreadID, F
 EndEvent
 
 Event OnOStimSceneChangedFHU(String eventName, String strArg, Float afThreadID, Form akSender)   ; S468
+    If !bEnabled || !bFHUInflationEnabled    ; S499
+        Return
+    EndIf
     SNBaka_FHUInflationModule.RememberSexScene(afThreadID as Int)
 EndEvent
 

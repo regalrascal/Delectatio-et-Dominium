@@ -1,0 +1,25 @@
+{# DeD Dirty Talk (spec 6.10.3 item 9b, D-DT153, S494m): a partner who caught the player with someone else (MARAS's
+   maras_cheating_caught). Context from DeDDirtyTalk.dll: victimId (FormID), victimName, cheaterName (the player),
+   partnerName (the one the player was with), status (MARAS's word for the pair: married, engaged, dating, lover; "" =
+   not read yet), kinks (the victim's kinks), arousal (theirs, 0-100).
+   Read by question id: answer -> allow / leave (answers trimmed, rule 9). LLM-facing; DRAFT at the user's pen. #}
+{% set victim = formid_to_uuid(victimId) %}
+
+[ state caught ]
+    {{ victimName }} has just caught {{ cheaterName }}{% if status != "" %}, their {{ status }} partner,{% endif %} having sex with {{ partnerName }}.
+[ end state ]
+
+[ state victim ]
+    ### {{ victimName }}
+    {{ render_character_profile("short_inline", victim) }}
+    {% if kinks != "" %}{{ victimName }}'s kinks: {{ kinks }}.{% endif %}
+    {{ victimName }}'s arousal right now: {{ arousal }} of 100.
+[ end state ]
+
+[ question answer choice ]
+    How does {{ victimName }} take it, true to their character and kinks in `victim`? Some would be hurt or furious; a few would be thrilled, let it go on and stay to watch. Allowing it should be rare unless their kinks or character lean that way.
+    [ criteria ]
+    allow: they let it go on and stay to watch
+    leave: anything else; they react as they will
+    [ end criteria ]
+[ end question ]

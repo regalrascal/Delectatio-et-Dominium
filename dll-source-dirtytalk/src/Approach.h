@@ -36,11 +36,5 @@ namespace DT
 	bool ApproachTestMenus();                                // a menu holds the screen (the popup waits)
 	bool ApproachTestPopup(const std::string& a_body, const std::vector<std::string>& a_buttons);   // false = no page
 	int  ApproachTestPopupAnswer();                          // -9 waiting, -1 Escape, -2 the page failed, else the button
-
-	void        SelfTestStart(std::uint32_t a_npc);   // game thread
-	void        SelfTestTick(double a_now);
-	bool        SelfTestRunning();
-	std::string SelfTestSummary();                    // "" = never run
-	struct SelfTestLine { bool pass; std::string name, detail; };
-	std::vector<SelfTestLine> SelfTestLines();
+	// S516: SelfTest.cpp is out of the build (the release test kit replaces it); these hooks have no caller
 }

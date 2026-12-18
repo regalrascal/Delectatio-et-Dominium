@@ -1,4 +1,6 @@
 #include "DeDPanelClient.h"
+#include "AlignmentProbe.h"
+#include "PairCollision.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -241,6 +243,8 @@ void DeDPanelClient::RestoreTrackedCollision() noexcept {
 // Per-actor collision toggle, exposed to Papyrus. Called for both participants
 // at animation start (disable) and from _CleanupPair (restore).
 void DeDPanelClient::SetActorCollision(RE::Actor* actor, bool disable) noexcept {
+    AlignmentProbe::OnCollisionToggle(actor, disable);   // S449 Phase 0: read-only alignment log
+    PairCollision::OnCollisionToggle(actor, disable);    // S496 Phase 1 spike: scene actors ignore each other
     SetActorNoCharCollision(actor, disable);
 }
 

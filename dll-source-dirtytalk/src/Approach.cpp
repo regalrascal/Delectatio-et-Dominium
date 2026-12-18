@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <list>
 #include <memory>
@@ -106,6 +107,8 @@ namespace DT
 			bool          forced = false;               // the scene comes from a forced method
 			bool          yesDone = false;              // the after-a-yes hug / kiss ran
 			double        listenFrom = 0.0;             // the player's words count from here
+			double        openerAt = 0.0;               // S506: the opener's words arrived (0 = not yet); the answer waits for the voice
+			bool          openerHeard = false;          // S506: the opener's voice was seen playing
 			// S489: the walk and the hold
 			double        walkStart = 0.0;
 			std::uint32_t walkSeq = 0;                  // the walk call in flight (older answers are dropped)
@@ -324,6 +327,27 @@ namespace DT
 			if (a->IsInCombat()) return "in combat";
 			if (a->IsOnMount()) return "on a mount";
 			if (InScene(a->GetFormID())) return "in a scene";
+			// S517 (the user: Sigrid, downed, started an approach on the downed player in a party defeat): states where an
+			// approach never fits
+			if (auto d = DeDStateWhy(a->GetFormID()); !d.empty()) return d;
+			if (auto* st = a->AsActorState()) {
+				if (st->IsBleedingOut() || st->IsUnconscious()) return "bleeding out or unconscious";
+				if (st->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) return "knocked down";
+				if (st->IsSwimming()) return "swimming";
+				if (st->IsWeaponDrawn()) return "weapon drawn";
+				switch (st->GetSitSleepState()) {
+				case RE::SIT_SLEEP_STATE::kWantToSleep:
+				case RE::SIT_SLEEP_STATE::kWaitingForSleepAnim:
+				case RE::SIT_SLEEP_STATE::kIsSleeping:
+				case RE::SIT_SLEEP_STATE::kWantToWake:
+					return "asleep";
+				default:
+					break;
+				}
+			}
+			if (a->IsInRagdollState() || a->IsInKillMove()) return "knocked down or in a kill move";
+			if (a->IsInMidair()) return "in the air";
+			if (a->GetCurrentScene()) return "in a quest scene";
 			if (a_busy && PublicIsActorBusy && !a->IsPlayerRef() && PublicIsActorBusy(a->GetFormID())) return "marked busy in SkyrimNet";
 			return {};
 		}
@@ -884,19 +908,64 @@ namespace DT
 			return false;
 		}
 
+		// S511 (the user: "I opened the SN text box to respond to her before the pop-up came up ... the pop-up came up, but as
+		// the message box fallback ... is there a way the message send could be paused with other menus open?"): while a text
+		// box or another page holds the cursor, the popup waits (the flight stays in its popup stage, its 120 s clock held) and
+		// opens as the page once the cursor is free; after 60 s of real time it opens anyway (the page, or the message box).
+		struct BoxWait
+		{
+			bool                     on = false;
+			std::uint32_t            ticket = 0;
+			std::string              what, body;
+			std::vector<std::string> buttons;
+			int                      cancel = -1;
+			std::chrono::steady_clock::time_point from{};
+		};
+		BoxWait g_boxWait;   // game thread
+
+		const char* CursorHeldBy()
+		{
+			auto* ui = RE::UI::GetSingleton();
+			if (!ui) return nullptr;
+			for (const char* m : { "MagelightFocus", "PrismaUI_FocusMenu", "Console", "Journal Menu", "MessageBoxMenu" })
+				if (ui->IsMenuOpen(m)) return m;
+			return nullptr;
+		}
+
 		bool Box(const std::string& a_what, const std::string& a_body, const std::vector<std::string>& a_buttons, int a_cancel = -1)
 		{
 			if (a_buttons.empty()) return false;
 			F->popup = a_what;
+			if (const char* m = CursorHeldBy()) {
+				g_boxWait = { true, F->ticket, a_what, a_body, a_buttons, a_cancel, std::chrono::steady_clock::now() };
+				SKSE::log::info("{} approach popup '{}' waits: '{}' holds the cursor (a text box?) - it opens once that closes, 60 s at most -- S511",
+					kTag, a_what, m);
+				return true;
+			}
 			if (!Page(F->ticket, a_what, a_body, a_buttons, a_cancel)) GameBox(F->ticket, a_what, a_body, a_buttons);
 			return true;
+		}
+
+		// S511: the waiting popup, each tick of its flight's popup stage; true = still waiting
+		bool BoxWaiting()
+		{
+			if (!g_boxWait.on || g_boxWait.ticket != F->ticket) return false;
+			const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_boxWait.from).count();
+			const char* m = CursorHeldBy();
+			if (m && waited < 60.0) return true;
+			BoxWait w = std::move(g_boxWait);
+			g_boxWait = {};
+			SKSE::log::info("{} approach popup '{}' opens now: {} after {:.1f} s -- S511", kTag, w.what,
+				m ? "still held, 60 s cap" : "the cursor is free", waited);
+			if (!Page(w.ticket, w.what, w.body, w.buttons, w.cancel)) GameBox(w.ticket, w.what, w.body, w.buttons);
+			return false;
 		}
 
 		std::string TieText(const std::vector<const Tie*>& a_ties)
 		{
 			std::string s;
 			for (const auto* t : a_ties) {
-				std::string r = RoleName(t->role);
+				std::string r = t->label.empty() ? std::string(RoleName(t->role)) : t->label;   // S494m: MARAS's word
 				if (!r.empty()) r[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[0])));
 				s += (s.empty() ? "their " : " and their ") + r;
 			}
@@ -1094,6 +1163,8 @@ namespace DT
 			Stage_(Stage::Opener, now);
 			F->listenFrom = now;
 			F->reprompted = false;
+			F->openerAt = 0.0;   // S506
+			F->openerHeard = false;
 			if (m) {
 				F->tried += m->id + ",";
 				RunMethod(*m, now);
@@ -1102,6 +1173,34 @@ namespace DT
 				F->method.clear();
 				F->mpending = false;
 			}
+		}
+
+		// S518 (user: "Bending/presenting should favour doggy, and anything with breasts should favour boobjob"): the scene type
+		// a gesture implies when its owner registered none
+		std::string MethodTag(const Method& a_m)
+		{
+			if (!a_m.tag.empty()) return a_m.tag;
+			if (a_m.id == "PosePresent") return "doggy";
+			if (a_m.id == "FlirtBreast" || a_m.id == "TouchBreasts" || a_m.id == "SuckBreasts") return "boobjob";
+			return {};
+		}
+
+		// S518 (the S517c run: the riding gesture almost every time - all four explicit gestures came marked preferred and a
+		// breeding kink sorted the riding one first): the openers used last are remembered across approaches
+		std::deque<std::string> g_recentOpeners;
+		std::mutex              g_recentMx;   // its own lock: the callers may hold g_mx
+		void NoteOpener(const std::string& a_id)
+		{
+			if (a_id.empty()) return;
+			std::lock_guard lk(g_recentMx);
+			std::erase(g_recentOpeners, a_id);
+			g_recentOpeners.push_front(a_id);
+			while (g_recentOpeners.size() > 3) g_recentOpeners.pop_back();
+		}
+		bool RecentOpener(const std::string& a_id)
+		{
+			std::lock_guard lk(g_recentMx);
+			return std::find(g_recentOpeners.begin(), g_recentOpeners.end(), a_id) != g_recentOpeners.end();
 		}
 
 		// S485: the opener for another try: a method not used yet, else words (8.6 "another way")
@@ -1143,7 +1242,8 @@ namespace DT
 		// The scene hint for SexLab's tag search
 		std::string SexLabTags(const std::string& a_tag, bool a_forced, bool a_maleTarget)
 		{
-			std::string t = a_tag == "cowgirl" ? "Cowgirl" : a_tag == "vaginal" ? "Vaginal" : a_tag == "oral" ? (a_maleTarget ? "Blowjob" : "Oral") : a_tag == "anal" ? "Anal" : "";
+			std::string t = a_tag == "cowgirl" ? "Cowgirl" : a_tag == "vaginal" ? "Vaginal" : a_tag == "oral" ? (a_maleTarget ? "Blowjob" : "Oral") : a_tag == "anal" ? "Anal"
+			              : a_tag == "doggy" ? "Doggy" : a_tag == "boobjob" ? "Boobjob" : "";   // S518
 			if (a_forced) t += t.empty() ? "Aggressive" : ",Aggressive";
 			return t;
 		}
@@ -1166,7 +1266,7 @@ namespace DT
 			if ((F->from == kPlayer || F->to == kPlayer) && !F->tag.empty() && !F->scenePicked) {
 				F->scenePicked = true;
 				static const std::unordered_map<std::string, std::string> kLabel{ { "oral", "an oral" }, { "anal", "an anal" }, { "vaginal", "a vaginal" },
-					{ "cowgirl", "a cowgirl / reverse cowgirl" } };
+					{ "cowgirl", "a cowgirl / reverse cowgirl" }, { "doggy", "a doggy-style" }, { "boobjob", "a boobjob" } };   // S518 (draft)
 				const auto it = kLabel.find(F->tag);
 				const std::string what = it != kLabel.end() ? it->second : "a " + F->tag;
 				if (Box("scene", std::format("Start {} scene with {} now, or use the usual scene popup?", what, NameOf(F->from == kPlayer ? F->to : F->from)),
@@ -1242,8 +1342,10 @@ namespace DT
 				};
 				if (j.tag == "cowgirl")
 					VmCall("OLibrary", "GetRandomSceneWithAnySceneTagCSV", done, actors, RE::BSFixedString("cowgirl,reversecowgirl"));
+				else if (j.tag == "doggy")   // S518
+					VmCall("OLibrary", "GetRandomSceneWithAnySceneTagCSV", done, actors, RE::BSFixedString("doggystyle,doggy"));
 				else {
-					const std::string act = j.tag == "vaginal" ? "vaginalsex" : j.tag == "anal" ? "analsex" : IsFemale(t) ? "cunnilingus" : "blowjob";
+					const std::string act = j.tag == "vaginal" ? "vaginalsex" : j.tag == "anal" ? "analsex" : j.tag == "boobjob" ? "boobjob" : IsFemale(t) ? "cunnilingus" : "blowjob";
 					VmCall("OLibrary", "GetRandomSceneWithAction", done, actors, RE::BSFixedString(act.c_str()));
 				}
 			}
@@ -1331,7 +1433,8 @@ namespace DT
 					}, RE::BSFixedString(pos.c_str()), 2);
 				}
 			} else if (fw == 2 && HasPlugin("TT_OStimNet.esp") && pos != "cowgirl") {   // S494: cowgirl through OStim's own scene tags
-				std::string act = pos == "vaginal" ? "vaginalsex" : pos == "anal" ? "analsex" : pos == "oral" ? (IsFemale(t) ? "cunnilingus" : "blowjob") : "";
+				std::string act = pos == "vaginal" || pos == "doggy" ? "vaginalsex" : pos == "anal" ? "analsex" : pos == "oral" ? (IsFemale(t) ? "cunnilingus" : "blowjob")
+				                : pos == "boobjob" ? "boobjob" : "";   // S518
 				const std::string intent = j.forced ? "aggressive" : "lustful";
 				std::vector<RE::Actor*> dom{ a }, subs{ t };
 				VmCall("TTON_OStimIntegration", "StartOstimSex", [j](const Answer& r) {
@@ -1341,6 +1444,7 @@ namespace DT
 			} else {
 				DirectScene(j);
 			}
+			if (j.forced) DynForcedApproach(j.from, j.to, ProbeNow());   // S494m (D-DT151): never counts for lovers
 			SKSE::log::info("{} approach {} {} -> {}: Dirty Talk's own scene start through {} (tag '{}') -- S486", kTag, j.forced ? "forced" : "accepted", NameOf(j.from), NameOf(j.to),
 				fw == 1 ? "SexLab" : "OStim", j.tag);
 			Stage_(Stage::Confirm, ProbeNow());   // S489: wait up to 20 s for the scene to show
@@ -1355,8 +1459,10 @@ namespace DT
 			ArousalColumn(t->GetFormID(), arousal);
 			json ctx{ { "approacherId", F->from }, { "targetId", F->to }, { "approacherName", NameOf(a) }, { "targetName", NameOf(t) },
 				{ "targetIsPlayer", t->IsPlayerRef() }, { "opener", F->opener }, { "reply", F->reply }, { "ties", TieText(TiesTo(TiesOf(t), a)) },
-				{ "kinks", KinkText(t->GetFormID()) }, { "nature", NatureText(t->GetFormID(), false) }, { "arousal", arousal },   // S494k { "attempt", F->attempt }, { "place", PlaceText(t) }, { "public", PublicHere(t) },
-				{ "gesture", "" }, { "exchange", F->exchange }, { "difficulty", "" } };
+				{ "kinks", KinkText(t->GetFormID()) }, { "nature", NatureText(t->GetFormID(), false) }, { "arousal", arousal },   // S494k
+				{ "attempt", F->attempt }, { "place", PlaceText(t) }, { "public", PublicHere(t) },   // S494m: were inside the S494k comment, never sent
+				{ "gesture", "" }, { "exchange", F->exchange }, { "difficulty", "" },
+				{ "standing", CommitStanding(t, a) }, { "approacherStanding", CommitStanding(a, t) } };   // S494m (D-DT150)
 			if (F->from == kPlayer && !F->exchange.empty()) {   // S494 (D-DT124): a suggestion, not a rule
 				static constexpr const char* kDiff[] = {
 					"lean strongly toward yes (the player's setting: Always yes)",
@@ -1663,6 +1769,9 @@ namespace DT
 			json ctx{ { "approacherId", F->from }, { "targetId", F->to }, { "targetName", NameOf(t) }, { "targetIsPlayer", t->IsPlayerRef() },
 				{ "arousal", arousal }, { "ties", a_ties }, { "kinks", KinkText(F->from) }, { "place", PlaceText(a) }, { "public", PublicHere(a) },
 				{ "timeOfDay", TimeText() }, { "nearby", Nearby(a, t) }, { "targetState", "" }, { "reasons", a_why }, { "ordered", F->manual } };
+			// S494m (D-DT150): committed elsewhere is context, never a filter (draft text)
+			ctx["standing"] = CommitStanding(a, t);
+			ctx["targetStanding"] = CommitStanding(t, a);
 			const auto& f = FactsOf(F->to);
 			std::string state;
 			if (!f.mark.empty()) state = "a tattoo: " + f.mark;
@@ -1676,9 +1785,22 @@ namespace DT
 				if ((m.tag == "cowgirl" || m.tag == "vaginal") && HasKink(F->from, "breeding")) return "their wish to breed";
 				return {};
 			};
-			std::stable_sort(ms.begin(), ms.end(), [&](const Method& x, const Method& y) { return !fits(x).empty() > !fits(y).empty(); });
-			for (const auto& m : ms)
-				ctx["methods"].push_back({ { "key", m.id }, { "text", m.label }, { "preferred", m.flags.find('x') != std::string::npos }, { "fits", fits(m) } });
+			// S518 (the S517c run; user: "Loosen the randomness"): a fresh random order each time, the openers used last at the
+			// end; one explicit gesture at most is marked preferred (a random one, not a recent one); a kink stays a "suits"
+			// note and no longer sorts anything first
+			std::shuffle(ms.begin(), ms.end(), Rng());
+			std::stable_partition(ms.begin(), ms.end(), [](const Method& m) { return !RecentOpener(m.id); });
+			std::vector<std::size_t> expl;
+			for (std::size_t i = 0; i < ms.size(); ++i)
+				if (ms[i].flags.find('x') != std::string::npos && !RecentOpener(ms[i].id)) expl.push_back(i);
+			const std::size_t pref = expl.empty() ? ms.size() : expl[std::uniform_int_distribution<std::size_t>(0, expl.size() - 1)(Rng())];
+			std::string order;
+			for (std::size_t i = 0; i < ms.size(); ++i) {
+				const auto& m = ms[i];
+				ctx["methods"].push_back({ { "key", m.id }, { "text", m.label }, { "preferred", i == pref }, { "fits", RecentOpener(m.id) ? std::string{} : fits(m) } });
+				order += (order.empty() ? "" : ",") + m.id + (i == pref ? "*" : "");
+			}
+			SKSE::log::info("{} approach openers offered: {} (* preferred) -- S518", kTag, order);
 			return ctx;
 		}
 
@@ -1754,8 +1876,9 @@ namespace DT
 				if (pick == "-") return Clear("the player changed their mind");
 				F->muse = "opener";
 				F->method = pick;
-				F->tag = pick.empty() ? std::string{} : (Find(pick, "opener") ? Find(pick, "opener")->tag : std::string{});
+				F->tag = pick.empty() ? std::string{} : (Find(pick, "opener") ? MethodTag(*Find(pick, "opener")) : std::string{});   // S518
 				F->tagFrom = pick;
+				NoteOpener(pick);
 				SendOpener(now);
 				F->listenFrom = now;
 				if (Setting("appr.seduce") >= 0.5f) {   // S494 (D-DT119): the player and the target talk first, then the decision
@@ -1848,8 +1971,12 @@ namespace DT
 				const auto m = method.empty() || Lower(method) == "words" ? std::nullopt : Find(method, "opener");
 				F->method = m ? m->id : std::string{};
 				F->muse = "opener";
-				F->tag = m ? m->tag : std::string{};
+				F->tag = m ? MethodTag(*m) : std::string{};   // S518
 				F->tagFrom = m ? m->id : std::string{};
+				if (m) {
+					NoteOpener(m->id);
+					SKSE::log::info("{} approach opener {} picked (scene type '{}'); last openers kept back -- S518", kTag, m->id, F->tag);
+				}
 				if (F->manual) yes = true;   // S486 (D-DT96): ordered; the decision picks only the method
 				if (yes && F->aggr) {   // S494g (AG-1): the seize by place (AG-2 brings its own decision prompt)
 					const auto ss = Seizes(Get(F->from), Get(F->to));
@@ -1987,10 +2114,44 @@ namespace DT
 			return a->GetPosition().GetDistance(t->GetPosition()) > kDrift;
 		}
 
+		// S517: why no approach may start around the player now ("" = none). The area, not the pair: a defeat on the
+		// ground (anyone downed in a fight or on a defeat roster), a fight (anyone in combat, or a living enemy of the
+		// player), the player in a quest scene, bleeding out, swimming, sneaking or with a weapon out.
+		std::string AreaWhy(RE::PlayerCharacter* pc, float a_radius)
+		{
+			if (auto d = DeDStateWhy(kPlayer); !d.empty()) return "you are " + d;
+			if (pc->GetCurrentScene()) return "you are in a quest scene";
+			if (auto* st = pc->AsActorState()) {
+				if (st->IsBleedingOut()) return "you are bleeding out";
+				if (st->IsSwimming()) return "you are swimming";
+				if (st->IsSneaking()) return "you are sneaking";
+				if (st->IsWeaponDrawn()) return "your weapon is out";
+			}
+			const float reach = std::max(a_radius, 2100.0f);
+			if (auto* pl = RE::ProcessLists::GetSingleton())
+				for (auto& h : pl->highActorHandles) {
+					auto o = h.get();
+					if (!o || o->IsDead() || o->GetPosition().GetDistance(pc->GetPosition()) > reach) continue;
+					if (auto d = DeDDefeatWhy(o->GetFormID()); !d.empty()) return std::format("{} is {}", NameOf(o->GetFormID()), d);
+					if (o->IsInCombat()) return std::format("{} is fighting", NameOf(o->GetFormID()));
+					if (o->IsHostileToActor(pc) && !o->IsCommandedActor()) return std::format("{} is hostile to you", NameOf(o->GetFormID()));
+				}
+			return {};
+		}
+
 		void Poll(double now)
 		{
 			auto* pc = RE::PlayerCharacter::GetSingleton();
 			if (!pc || Menus() || pc->IsInCombat() || InScene(kPlayer)) return;
+			{   // S517: the area guard, logged when its reason changes
+				static std::string last;
+				const auto why = AreaWhy(pc, 70.0f * std::clamp(Setting("appr.radius"), 5.0f, 50.0f));
+				if (why != last) {
+					SKSE::log::info("{} approaches {}{} -- S517", kTag, why.empty() ? "may start again" : "held: ", why);
+					last = why;
+				}
+				if (!why.empty()) return;
+			}
 			const int active = static_cast<int>(std::count_if(g_flights.begin(), g_flights.end(), [](const Flight& f) { return !f.dead && !f.manual; }));
 			if (active >= std::clamp(static_cast<int>(Setting("appr.max")), 1, 3)) return;   // S486 (D-DT100)
 			const double gap = 60.0 * std::max(0.0f, Setting("appr.gap"));                   // S486 (D-DT93)
@@ -2062,6 +2223,22 @@ namespace DT
 					return Clear("another scene took them");
 				}
 				return Clear("interrupted (gone, dead or in combat)");
+			}
+			{   // S517: a real defeat (a fight's down or a defeat roster) or a quest scene takes one of the pair: the approach ends.
+				// A Baka down from the approach's own won struggle is no defeat here (DeDDefeatWhy), so that scene still follows.
+				std::string why;
+				for (auto* x : { a, t }) {
+					if (why.empty()) why = DeDDefeatWhy(x->GetFormID());
+					if (why.empty() && x->GetCurrentScene()) why = "in a quest scene";
+					if (!why.empty()) {
+						why = NameOf(x->GetFormID()) + " is " + why;
+						break;
+					}
+				}
+				if (!why.empty()) {
+					SKSE::log::info("{} approach {} -> {} stopped at {}: {} -- S517", kTag, NameOf(F->from), NameOf(F->to), StageName(F->stage), why);
+					return Clear("a defeat or a quest scene took them");
+				}
 			}
 			if (!F->locked.empty() && now - F->lockAt >= 5.0) Lock(now);   // S490
 			{   // S494 (8.8.2): the stage's lines: the pair (the player when the LLM voices them) and the onlookers near
@@ -2161,6 +2338,10 @@ namespace DT
 				break;
 			case Stage::Asking:
 			case Stage::Popup:
+				if (BoxWaiting()) {   // S511: the popup itself has not opened yet - its answer clock starts when it does
+					F->since = now;
+					break;
+				}
 				if (in > 120.0) Clear("no popup answer in 120 s");
 				break;
 			case Stage::Forced:
@@ -2202,17 +2383,35 @@ namespace DT
 				}
 				break;
 			case Stage::Opener: {   // wait for the approacher's line
-				std::lock_guard lk(g_lx);
-				if (auto it = g_lines.find(F->from); it != g_lines.end() && it->second.t >= F->since) {
-					F->opener = it->second.text;
-					g_lines.erase(F->from);
-					F->stage = Stage::Reply;
-					F->since = now;
-				} else if (in > 25.0) {
-					F->opener.clear();
-					F->stage = Stage::Reply;
-					F->since = now;
+				if (F->openerAt <= 0.0) {
+					std::lock_guard lk(g_lx);
+					if (auto it = g_lines.find(F->from); it != g_lines.end() && it->second.t >= F->since) {
+						F->opener = it->second.text;
+						g_lines.erase(F->from);
+						F->openerAt = now;   // S506: the words are in; the answer waits until they have been spoken
+						F->openerHeard = false;
+					} else if (in > 25.0) {
+						F->opener.clear();
+						F->stage = Stage::Reply;
+						F->since = now;
+					}
+					break;
 				}
+				// S506 (a tester: "Mikael approached me, and I got dialogue before the first pop-up, but not the second" - the
+				// second attempt's line was written 1.5 s before the pop-up and voiced only after it): the reply stage (and its
+				// pop-up) starts once the approacher's voice has played - their line seen playing and then quiet, or no voice
+				// seen within 6 s (no voice for it), or 20 s at most
+				std::string who;
+				const bool busy = TurnsBusyFor(now, F->from, F->from, who);
+				if (busy) F->openerHeard = true;
+				const double since = now - F->openerAt;
+				const bool done = (F->openerHeard && !busy) || (!F->openerHeard && since > 6.0) || since > 20.0;
+				if (!done) break;
+				SKSE::log::info("{} approach opener spoken (attempt {}): {} after {:.1f} s; the answer comes now -- S506", kTag, F->attempt,
+					F->openerHeard && !busy ? "the voice finished" : (!F->openerHeard ? "no voice seen" : "20 s cap"), since);
+				F->openerAt = 0.0;
+				F->stage = Stage::Reply;
+				F->since = now;
 				break;
 			}
 			case Stage::Reply: {
@@ -2614,6 +2813,7 @@ namespace DT
 		}
 		g_flights.clear();
 		g_box = {};
+		g_boxWait = {};   // S511
 		{
 			std::lock_guard lk(g_cx);
 			g_acards.clear();

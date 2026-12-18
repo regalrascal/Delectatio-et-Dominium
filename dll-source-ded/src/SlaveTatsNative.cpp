@@ -683,6 +683,33 @@ static std::vector<RE::Actor*> STCellPeers(RE::StaticFunctionTag*, RE::Actor* a_
         out.push_back(a);
         if (out.size() >= 64) break;
     }
+    // S499: the player is never in highActorHandles, so NPCs could not see the player's marks. Add the player when
+    // they share the subject's cell (first: the player is who the NPCs are talking to).
+    if (auto* player = RE::PlayerCharacter::GetSingleton(); player && player != a_subject && player->GetParentCell() == cell && !player->IsDead()) {
+        out.insert(out.begin(), player);
+        if (out.size() > 64) out.pop_back();
+    }
+    return out;
+}
+
+// S499: the living adults (not the center) among the loaded actors within a_radius of a_center, for the SlaveTats ambient
+// exposure pass. Replaces a Papyrus walk of every high-process actor with IsDead / IsChild / GetDistance each.
+static std::vector<RE::Actor*> STNearPeers(RE::StaticFunctionTag*, RE::Actor* a_center, float a_radius)
+{
+    std::vector<RE::Actor*> out;
+    auto* pl = RE::ProcessLists::GetSingleton();
+    if (!a_center || !pl) return out;
+    const auto here = a_center->GetPosition();
+    const float r2 = a_radius * a_radius;
+    for (auto& h : pl->highActorHandles) {
+        auto ptr = h.get();
+        auto* a = ptr.get();
+        if (!a || a == a_center || a->IsDead() || a->IsChild() || a->IsDisabled()) continue;
+        const auto d = a->GetPosition() - here;
+        if (d.x * d.x + d.y * d.y + d.z * d.z > r2) continue;
+        out.push_back(a);
+        if (out.size() >= 64) break;
+    }
     return out;
 }
 
@@ -692,21 +719,22 @@ void DeD::RegisterSlaveTatsNatives(RE::BSScript::IVirtualMachine* vm)
     vm->RegisterFunction("STSections",    "DeDService", STSections);
     vm->RegisterFunction("STNames",       "DeDService", STNames);
     vm->RegisterFunction("STArea",        "DeDService", STArea);
-    vm->RegisterFunction("STMaleMayWear", "DeDService", STMaleMayWear);
-    vm->RegisterFunction("ToLowerAscii",  "DeDService", ToLowerAscii);
+    vm->RegisterFunction("STMaleMayWear", "DeDService", STMaleMayWear, true);   // S499: no game state, no frame wait
+    vm->RegisterFunction("ToLowerAscii",  "DeDService", ToLowerAscii, true);   // S499: no game state, no frame wait
     vm->RegisterFunction("STCacheStale",  "DeDService", STCacheStale);
     vm->RegisterFunction("STCacheBuilt",  "DeDService", STCacheBuilt);
     vm->RegisterFunction("STSettingsJson",  "DeDService", STSettingsJson);
     vm->RegisterFunction("STPackItemsJson", "DeDService", STPackItemsJson);
-    vm->RegisterFunction("STDescription",       "DeDService", STDescription);
-    vm->RegisterFunction("STCustomDescription", "DeDService", STCustomDescription);
+    vm->RegisterFunction("STDescription",       "DeDService", STDescription, true);   // S499: g_descMx only, no frame wait
+    vm->RegisterFunction("STCustomDescription", "DeDService", STCustomDescription, true);   // S499: g_descMx only, no frame wait
     vm->RegisterFunction("STSetDescription",    "DeDService", STSetDescription);
-    vm->RegisterFunction("STNeedsDescription",  "DeDService", STNeedsDescription);
+    vm->RegisterFunction("STNeedsDescription",  "DeDService", STNeedsDescription, true);   // S499: g_descMx only, no frame wait
     vm->RegisterFunction("STSkipDescription",   "DeDService", STSkipDescription);
     vm->RegisterFunction("STAutoDescribeQueue", "DeDService", STAutoDescribeQueue);
     vm->RegisterFunction("STAutoDescribeNext",  "DeDService", STAutoDescribeNext);
     vm->RegisterFunction("STAutoDescribeDone",  "DeDService", STAutoDescribeDone);
     vm->RegisterFunction("ModText",             "DeDService", ModText);   // S367
     vm->RegisterFunction("STCellPeers",         "DeDService", STCellPeers);   // S459
-    SKSE::log::info("[DeD.ST] SlaveTats natives registered on DeDService (19) -- S457 L4.");
+    vm->RegisterFunction("STNearPeers",         "DeDService", STNearPeers);   // S499
+    SKSE::log::info("[DeD.ST] SlaveTats natives registered on DeDService (20; 5 without a frame wait, the player in STCellPeers) -- S499.");
 }

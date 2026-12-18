@@ -70,7 +70,8 @@ namespace DT
 		using PairKey = std::tuple<std::uint32_t, std::uint32_t, std::uint8_t>;
 		std::mutex g_mx;
 		std::map<PairKey, std::string> g_pair;                 // per-pair texts (cosave)
-		using Lines = std::vector<std::pair<std::uint32_t, std::string>>;   // (the other person, the line)
+		struct Line { std::uint32_t other = 0; std::string text; bool romance = false; };   // S494m: romance, for MARAS's pairs (D-DT144)
+		using Lines = std::vector<Line>;
 		std::unordered_map<std::uint32_t, Lines> g_bio;   // finished lines per actor (the decorator picks from them)
 		constexpr std::size_t kMaxShown = 8;               // S482: at most this many lines in one bio read
 
@@ -97,7 +98,7 @@ namespace DT
 			for (const auto& t : Store::Get().Held(a_actor)) {
 				if (!Adult(t.target)) continue;
 				auto line = BioLine(t.holder, t.target, t.role);
-				if (!line.empty()) out.emplace_back(t.target, std::move(line));
+				if (!line.empty()) out.push_back({ t.target, std::move(line), CategoryOf(t.role) == Category::Romance });
 			}
 			return out;
 		}
@@ -224,9 +225,10 @@ namespace DT
 		// card), at most kMaxShown; the actor's other tags stay out of the prompt
 		std::string out;
 		std::size_t n = 0;
-		for (const auto& [other, line] : lines) {
+		for (const auto& [other, line, romance] : lines) {
 			if (n >= kMaxShown) break;
 			if (CardOf(other).empty()) continue;
+			if (romance && MarasHasPair(a_actor->GetFormID(), other)) continue;   // S494m (D-DT144): MARAS's own bio says it
 			out += (out.empty() ? "" : "\n") + line;
 			++n;
 		}

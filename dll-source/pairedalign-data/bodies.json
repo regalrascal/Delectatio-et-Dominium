@@ -1,0 +1,7 @@
+{
+  "_comment": "CS - Paired Align body surface model, game units at height 1.0. Levels: pelvis, spine, spine1, spine2, neck (= shoulder height), head. Torso values from tools/body_radii.py on the NGVO BodySlide output (HIMBO male, 3BA Softbody female, bind pose); neck/head/shoulder values are estimates, and per-scene calibration (calib.json, measured on the posed real bodies) overrides them toward the partner. mouth = lips in the head node's space (tools/mouth_local.py).",
+  "male":   {"front": [7.05, 11.96, 12.28, 13.86, 7.0, 10.4], "frontPeak": [7.05, 11.96, 12.28, 13.98, 7.0, 10.4], "back": [9.62, 4.01, 2.48, 2.45, 6.0, 8.0], "side": [11.72, 10.56, 11.5, 14.0, 18.0, 7.5],
+             "upperArmR": 3.5, "foreArmR": 2.6, "neckR": 3.2, "headR": 4.6, "thighR": 5.6, "calfR": 3.9, "mouth": [0.0, 10.45, -0.8]},
+  "female": {"front": [4.22, 10.57, 10.52, 12.93, 6.0, 9.8], "frontPeak": [4.22, 10.57, 10.61, 14.09, 6.0, 9.8], "back": [9.96, 4.71, 1.6, 0.63, 5.0, 7.5], "side": [13.29, 12.51, 11.5, 13.0, 16.0, 7.0],
+             "upperArmR": 3.4, "foreArmR": 2.3, "neckR": 2.6, "headR": 4.3, "thighR": 5.4, "calfR": 3.6, "mouth": [0.0, 9.7, -1.1]}
+}
