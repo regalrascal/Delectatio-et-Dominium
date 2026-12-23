@@ -7,9 +7,8 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} crouches over the beaten {{ target }} and goes through their belongings
-    while they lie helpless. Narrate the robbery and the robber's attitude (contempt, greed,
-    mockery, cold business), and the victim's helplessness. What was taken:
+    {{ originator }} crouches over the beaten {{ target }} and goes through their belongings while they
+    lie helpless.
     {{ event_data }}
 
 audience: "nearby_npcs"

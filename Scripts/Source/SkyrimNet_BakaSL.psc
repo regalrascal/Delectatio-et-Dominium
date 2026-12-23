@@ -29,6 +29,22 @@ Int Function Gender(Actor ak) Global
     Return -1
 EndFunction
 
+; FHU-RECV: SexLab's version (for the receivers lane's log), 0 = no SexLab.
+Int Function SexLabVersion() Global
+    If _Plugin()
+        Return SNBaka_SexLabBridge.Version()
+    EndIf
+    Return 0
+EndFunction
+
+; FHU-RECV: SexLab's gender faction, None = no SexLab.
+Faction Function GenderFaction() Global
+    If _Plugin()
+        Return SNBaka_SexLabBridge.GenderFaction()
+    EndIf
+    Return None
+EndFunction
+
 Bool Function HasActorLib() Global
     Return _Plugin() && SNBaka_SexLabBridge.HasActorLib()
 EndFunction

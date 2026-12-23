@@ -6,6 +6,27 @@
   "panelScript": "SNBaka_FHUInflationModule",
   "panel": {
     "tagline": "inflation status and settings",
+    "home": [
+      { "tab": "status", "icon": "jar", "text": "Who nearby is filled, and how full." },
+      { "tab": "vag", "icon": "womb", "label": "Vaginal reactions", "text": "What is said about a filled womb." },
+      { "tab": "anal", "icon": "bowel", "label": "Anal reactions", "text": "What is said about filled bowels." },
+      { "tab": "oral", "icon": "lips", "label": "Oral reactions", "text": "What is said about a full stomach." },
+      { "tab": "other", "icon": "stopper", "label": "Other reactions", "text": "Plugs, leaks and everything else." },
+      { "tab": "expel", "icon": "expel", "label": "Expel", "text": "Make someone push it out." }
+    ],
+    "tour": {
+      "version": 1,
+      "steps": [
+        {"tab": "__home", "title": "Fill Her Up", "text": "Follows how full someone is after sex, and lets them and people nearby react."},
+        {"tab": "status", "at": "page", "title": "How full", "text": "Everyone nearby who is filled. Pick a name to see where, and how much."},
+        {"tab": "vag", "at": "first", "title": "What is said", "text": "These pages hold the sentences the AI is given at each size. Change any of them; Reset brings the original back."},
+        {"tab": "expel", "at": "page", "title": "Letting it out", "text": "Choose who, how much and how, then press Close and do it."},
+        {"tab": "__settings", "at": "set:aware", "title": "Module Toggle - Fill Her Up Awareness", "text": "Whether anyone notices or reacts."},
+        {"tab": "__settings", "at": "set:onlyrecv", "title": "Fill Only Receivers", "text": "In a group scene, only those who take the load are filled. Best left on."},
+        {"tab": "__settings", "at": "set:aievac", "title": "AI Evacuation", "text": "Whether people let it out by themselves, or press others to."},
+        {"tab": "__settings", "at": "set:ostimdrive", "title": "DeD Drives FHU From OStim", "text": "Leave this on if you use OStim, unless another mod already does it."}
+      ]
+    },
     "order": 50,
     "rules": []
   },

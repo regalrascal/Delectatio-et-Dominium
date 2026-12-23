@@ -7,10 +7,8 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    The fight is long over and the player was the one who lost it. Narrate the
-    moment they come to: where they are, how the body feels (bruises, the ache
-    of every breath, stiffness, the cold of the ground), and the first thought
-    that surfaces. Keep it to this waking beat; whoever beat them is gone.
+    The fight is long over, and whoever won it is gone. Every breath aches; the body is
+    bruised and stiff from the cold ground.
     {{ event_data }}
 
 audience: "player"

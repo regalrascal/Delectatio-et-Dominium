@@ -2,6 +2,7 @@
 // 6.5). The game's relationships are read live from the actor's base (TESNPC::relationships); nothing of them is
 // stored. ASCII only.
 #include "PCH.h"
+#include "Checks.h"
 #include "Kinks.h"
 #include "Module.h"
 #include "Scene.h"
@@ -46,6 +47,8 @@ namespace DT
 				{ "turn.narrate", 0.0f },         // S478 (D-DT76): 0 off, 1 woven into lines, 2 narrator turns
 				{ "turn.narrate_every", 6.0f },   // S478: narrate every Nth turn
 				{ "turn.conductor", 0.0f },       // S478 (D-DT69): purge SkyrimNet's queue before each turn
+				{ "bio.check", 1.0f },            // S540: the two bio questions (Checks.cpp)
+				{ "ledger.read", 1.0f },          // S540: Lovers Ledger's history
 				{ "bio.rel", 1.0f },              // S479 (D-DT68): DeD's relationship bio section
 				{ "dyn.rapist", 1.0f },           // S480 (DT-4): Rapist written when a scene with a victim ends
 				{ "maras.read", 1.0f },          // S494m (D-DT141): read MARAS relationships (MARAS installed)
@@ -67,13 +70,15 @@ namespace DT
 				{ "appr.pcvoiceto", 0.0f },       // S490: the LLM voices the player when approached
 				{ "appr.lock", 1.0f },            // S490: the pair starts no other SkyrimNet-SexLab scene until the approach's own
 				{ "appr.pc", 2.0f },              // S486 (D-DT101): NPCs may approach you: 0 off, 1 ask first, 2 on
-				{ "appr.pair", 0.0f },            // S486 (D-DT101): who with whom, 0 anything goes
+				{ "appr.pair", 0.0f },            // S486 (D-DT101); S544: unread, "appr.pairing" now
+				{ "appr.pairing", 0.0f },         // S544: who with whom, a pairing number (DeDPairing.h), 0 anyone
+				{ "appr.genderver", 0.0f },       // S544: the version of the gender settings in this save (GenderVersion)
 				{ "appr.onlookers", 1.0f },       // S486 (D-DT100): onlookers react to NPC-NPC approaches
 				{ "appr.quiet", 1.0f },           // S486 (D-DT99): Baka's and GS Poses' own cues held back during approaches
 				{ "card.draw", 1.0f },            // S486 (D-DT94): the element draw on each card
 				{ "appr.attempts", 2.0f },        // 8.6: tries before the refusal is accepted
 				{ "appr.reply", 8.0f },           // D-DT38: the player's pause, seconds
-				{ "appr.fw", 0.0f },              // 0 automatic (SexLab first), 1 SexLab, 2 OStim
+				{ "appr.fw", 0.0f },              // 0 automatic (S534: follows Baka, else SexLab first), 1 SexLab, 2 OStim
 				{ "appr.forced", 1.0f },          // S485 (DT-6b, D-DT39): forced methods after a no, on by default
 				{ "appr.mengs", 0.0f },           // D-DT70; S494: retired (GS Poses' own gender policy decides)
 				{ "appr.narrate", 1.0f },         // S494 (D-DT121 / D-DT123): the walk-over narrator line
@@ -91,6 +96,7 @@ namespace DT
 				{ "appr.pcall", 0.0f },           // D-DT140: every opener for the player (off: their own sex's, as NPCs)
 				{ "aggr.on", 0.0f },              // D-DT130: NPCs may take someone by force
 				{ "aggr.arousal", 85.0f },
+				{ "aggr.tie.friend", 1.0f }, { "aggr.tie.ally", 1.0f }, { "aggr.tie.partner", 1.0f }, { "aggr.tie.family", 1.0f },   // S542 (the user): never by force
 				{ "aggr.cooldown", 60.0f },       // D-DT133: minutes; the pair, and the "wary" card note
 				{ "aggr.public", 1.0f },          // D-DT134: 0 never in public, 1 no guard near, 2 anywhere
 				{ "aggr.witness", 0.0f },         // D-DT134: witnesses step in
@@ -241,6 +247,22 @@ namespace DT
 		}
 	}
 
+	namespace
+	{
+		std::string KnownName(std::uint32_t a_ref, std::uint32_t a_base)
+		{
+			auto n = NameOf(a_ref);
+			return n == "?" && a_base ? NameOf(a_base) : n;
+		}
+
+		bool SamePair(const Tie& a, std::uint32_t a_ref, std::uint32_t a_base)
+		{
+			return (a_ref && a.otherRef == a_ref) || (a_base && a.otherBase == a_base);
+		}
+	}
+
+	// S540 (the user: "the users manual settings should always win"): for the romance of a pair, in this order: the player's
+	// own tag, MARAS, Dirty Talk's automatic tag, the bio's answer (Checks.cpp), the game. The losers stay in the list, struck through.
 	std::vector<Tie> TiesOf(RE::Actor* a_holder)
 	{
 		std::vector<Tie> out;
@@ -251,35 +273,57 @@ namespace DT
 		for (const auto& t : Store::Get().Held(holderId)) {
 			Tie tie;
 			tie.otherRef = t.target;
-			tie.otherBase = BaseOf(t.target);
-			tie.otherName = NameOf(t.target);
+			tie.otherBase = PairBase(t.target);   // S540: known while the other is not loaded too
+			tie.otherName = KnownName(t.target, tie.otherBase);
 			tie.role = t.role;
 			tie.source = t.source;
 			out.push_back(std::move(tie));
 		}
 
+		const auto manual = [&](std::uint32_t a_ref, std::uint32_t a_base) -> Tie* {
+			for (auto& d : out)
+				if (d.source == Source::Manual && CategoryOf(d.role) == Category::Romance && SamePair(d, a_ref, a_base)) return &d;
+			return nullptr;
+		};
+		for (auto& d : out)   // S540: an automatic romance tag gives way to the player's own
+			if (d.source == Source::Auto && CategoryOf(d.role) == Category::Romance)
+				if (const auto* m = manual(d.otherRef, d.otherBase)) {
+					d.hidden = true;
+					d.hiddenBy = RoleName(m->role);
+				}
+
 		// S494m (D-DT141 / D-DT143): MARAS's records, read live. A current partner is a tie with the badge MARAS (married:
-		// Husband / Wife; engaged, dating and lover: Lover with MARAS's word). Exes are colour only (the card), never a tie.
-		// Dirty Talk's own romance tags for a pair MARAS knows are struck through; they come back when MARAS drops the pair.
+		// Husband / Wife; engaged, dating and lover: Lover with MARAS's word). S540: MARAS's exes are ties too (Ex-husband /
+		// Ex-wife / Ex-lover), wherever the ex is. Dirty Talk's automatic romance tags for a pair MARAS knows are struck through.
 		if (MarasOn()) {
 			const bool female = IsFemale(a_holder);
 			for (const auto& m : MarasTiesOf(holderId)) {
-				for (auto& d : out)
-					if (d.otherRef == m.other && CategoryOf(d.role) == Category::Romance && !d.hidden) {
-						d.hidden = true;
-						d.hiddenBy = "MARAS";
-						d.hiddenNote = std::format("MARAS has this pair as {}.", m.status);   // draft text
-					}
-				const bool married = m.status == "married";
-				if (!married && m.status != "engaged" && m.status != "dating" && m.status != "lover") continue;
+				const auto otherBase = PairBase(m.other);
 				Tie tie;
+				if (m.status == "married") tie.role = female ? Role::Wife : Role::Husband;
+				else if (m.status == "divorced") tie.role = female ? Role::ExWife : Role::ExHusband;
+				else if (m.status == "engaged" || m.status == "dating" || m.status == "lover") tie.role = Role::Lover;
+				else if (m.status == "jilted" || m.status == "exdating" || m.status == "exlover") tie.role = Role::ExLover;
+				else continue;
 				tie.otherRef = m.other;
-				tie.otherBase = BaseOf(m.other);
-				tie.otherName = NameOf(m.other);
-				tie.role = married ? (female ? Role::Wife : Role::Husband) : Role::Lover;
-				tie.label = m.status == "engaged" ? (female ? "Fiancee" : "Fiance") : m.status == "dating" ? "Dating partner" : "";   // draft text
+				tie.otherBase = otherBase;
+				tie.otherName = KnownName(m.other, otherBase);
+				tie.label = m.status == "engaged" ? (female ? "Fiancee" : "Fiance") : m.status == "dating" ? "Dating partner" :
+				            m.status == "jilted" ? (female ? "Ex-fiancee" : "Ex-fiance") : m.status == "exdating" ? "Ex-partner" : "";   // draft text
 				tie.source = Source::Maras;
-				tie.open = m.open;
+				tie.open = m.open && IsPartner(tie.role);
+				if (auto* own = manual(m.other, otherBase)) {   // S540: the player's tag wins; MARAS's "open" still counts for a partner
+					if (tie.open && IsPartner(own->role)) own->open = true;
+					tie.hidden = true;
+					tie.hiddenBy = RoleName(own->role);
+				} else {
+					for (auto& d : out)
+						if (d.source == Source::Auto && SamePair(d, m.other, otherBase) && CategoryOf(d.role) == Category::Romance && !d.hidden) {
+							d.hidden = true;
+							d.hiddenBy = "MARAS";
+							d.hiddenNote = std::format("MARAS has this pair as {}.", m.status);   // draft text
+						}
+				}
 				out.push_back(std::move(tie));
 			}
 		}
@@ -292,6 +336,9 @@ namespace DT
 				auto* other = rel->npc1 == base ? rel->npc2 : rel->npc1;
 				if (!other || other == base) continue;
 				auto role = GameRole(rel, base);
+				// S540: a couple of the plugins that is none any more in this save
+				if (const int was = RelationshipEnded(rel, role && CategoryOf(*role) == Category::Romance))
+					role = was == 1 ? Role::ExLover : base->GetSex() == RE::SEX::kFemale ? Role::ExWife : Role::ExHusband;
 				if (!role) continue;
 				// S482 (the user: "overkill and mostly irrelevant"): from the game only family and romance; the friend / ally /
 				// enemy ranks that quests and mods hand out (the player gets dozens, many with people never met) are left out
@@ -309,9 +356,15 @@ namespace DT
 				tie.otherName = tie.otherRef ? NameOf(tie.otherRef) : NameOf(other->GetFormID());
 				tie.role = *role;
 				tie.source = Source::Game;
+				// S540: the player's marriage: the game's marriage faction (vanilla has no "spouse" record for it)
+				if (CategoryOf(tie.role) == Category::Romance && (a_holder->IsPlayerRef() || tie.otherRef == 0x14)) {
+					auto* npc = a_holder->IsPlayerRef() ? RE::TESForm::LookupByID<RE::Actor>(tie.otherRef) : a_holder;
+					const bool fem = base->GetSex() == RE::SEX::kFemale;
+					if (const int pm = PlayerMarriage(npc); pm) tie.role = pm == 1 ? (fem ? Role::Wife : Role::Husband) : (fem ? Role::ExWife : Role::ExHusband);
+				}
 				// D-DT18: a DeD tag of the same category for this pair hides the game's tie
 				for (const auto& d : out) {
-					if (d.source == Source::Game || d.otherBase != tie.otherBase) continue;
+					if (d.source == Source::Game || d.source == Source::Bio || d.hidden || !SamePair(d, tie.otherRef, tie.otherBase)) continue;
 					if (CategoryOf(d.role) == CategoryOf(tie.role)) {
 						tie.hidden = true;
 						tie.hiddenBy = RoleName(d.role);
@@ -324,7 +377,29 @@ namespace DT
 					tie.hiddenBy = "MARAS";
 					tie.hiddenNote = "MARAS has a record for this pair.";   // draft text
 				}
+				// S540: the bio says the marriage ended (asked by the cards, Checks.cpp)
+				if (!tie.hidden && (tie.role == Role::Husband || tie.role == Role::Wife) && SpouseSays(base->GetFormID(), tie.otherBase) == Spouse::Ended) {
+					tie.role = tie.role == Role::Wife ? Role::ExWife : Role::ExHusband;
+					tie.source = Source::Bio;
+				}
 				out.push_back(std::move(tie));
+			}
+			// S540: a former spouse of the player whom the game no longer ties to the player at all
+			const auto playerEx = [&](std::uint32_t a_ref, std::uint32_t a_base) {
+				for (const auto& d : out)
+					if (CategoryOf(d.role) == Category::Romance && SamePair(d, a_ref, a_base)) return;
+				Tie tie;
+				tie.otherRef = a_ref;
+				tie.otherBase = a_base;
+				tie.otherName = KnownName(a_ref, a_base);
+				tie.role = base->GetSex() == RE::SEX::kFemale ? Role::ExWife : Role::ExHusband;
+				tie.source = Source::Game;
+				out.push_back(std::move(tie));
+			};
+			if (a_holder->IsPlayerRef()) {
+				for (const auto b : PlayerExes()) playerEx(RefOfBase(RE::TESForm::LookupByID<RE::TESNPC>(b)), b);
+			} else if (PlayerMarriage(a_holder) == 2) {
+				if (auto* pc = RE::PlayerCharacter::GetSingleton()) playerEx(pc->GetFormID(), BaseOf(pc->GetFormID()));
 			}
 		}
 		return out;

@@ -40,6 +40,9 @@ namespace DeD
 				SkelPathIs(p, "actors\\character\\character assets female\\skeleton_female.nif") ||
 				SkelPathIs(p, "actors\\character\\character assets female\\skeletonbeast_female.nif"))
 				return 1;
+			// S536: any skeleton in the game's character folders (LoreRim's Racial Body Morphs gives each race its own in
+			// "character assets\Body by Race"). Without this a bandit called "Axe-Bearer" was a bear by name.
+			if (SkelPathIs(p, "actors\\character\\character assets\\", true) || SkelPathIs(p, "actors\\character\\character assets female\\", true)) return 1;
 			if (SkelPathIs(p, "actors\\giant\\", true)) return 0;
 		}
 		return -1;

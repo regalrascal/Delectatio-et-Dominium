@@ -7,16 +7,7 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} has just initiated physical contact with {{ target }} -- the animation
-    begins right now, the first touch landing. The opening beat is {{ originator }}'s:
-    a word, a breath, a look, or one short line, in the register of the act and
-    the character behind it. A gentle hug sounds different from a forced grab; a
-    romantic kiss differs from a chokehold; affection, dominance, violation,
-    playfulness, and cruelty each carry their own voice in {{ originator }}'s mouth.
-
-    The moment belongs to {{ originator }}'s body and voice. {{ target }}'s reaction
-    comes in its own time, from the conversation that follows. One sharp,
-    character-true beat.
+    {{ originator }} has just moved in on {{ target }}, the first touch landing.
 
 audience: "nearby_npcs"
 

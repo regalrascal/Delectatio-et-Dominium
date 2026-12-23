@@ -1,0 +1,19 @@
+name: "baka_decision_spent"
+description: "Someone is still down and helpless, and forcing them into sex is not open to the one standing over them: the settings do not allow it, or it has already happened as often as the player's setting allows. The decision without Escalate (S528)."
+
+eventCriteria:
+  eventType: "baka_decision_spent"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ target }} lies helpless in front of {{ originator }}, who has handled them enough. All that is
+    left is {{ target }}'s fate, and it is {{ originator }}'s to settle: mercy and a hand up, walking away,
+    or a killing blow.
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 10

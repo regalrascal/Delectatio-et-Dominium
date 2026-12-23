@@ -19,7 +19,10 @@ eventCriteria:
 
 response:
   type: "direct_narration"
-  content: "People feel the need to express their reaction to the cum covered person, and begin to make comments.\n"
+  content: |
+    The others nearby feel the need to express their reaction to {{ originator }}, who is covered in cum, and begin to
+    make comments. {{ originator }} is the one being looked at: it is their own body, and if they speak, they speak as
+    the one who is covered.
 
 audience: "nearby_npcs"
 enabled: true

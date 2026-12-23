@@ -129,6 +129,16 @@ namespace DeDDowned
 		// ---- S457 L7 (module separation): the module registry (DeDService.RegisterModule). True when the module's
 		// host registered this load. The Defeat module asks it instead of reading another module's plugin.
 		bool (*RegistryModuleActive)(const char* moduleId);
+
+		// ---- S544 (the gender filter): whose sex counts, one answer for every module. 0 a man, 1 a woman, 2 either (a futa
+		// character while "Futa characters count as" is on Either), -1 no answer (a creature, or not there). SexLab's own
+		// setting for the character wins, then the futa row, then the game's sex. Game thread.
+		int (*PersonSex)(std::uint32_t actorFormId);
+
+		// ---- S547 (the user: small talk never interrupts DeD) ----
+		// Is this person held by NPC small talk right now? 0 = in no playing scene, 1 = small talk (stopped when act is
+		// true), 2 = another scene, left alone (story quests, journal objectives, the player is in it). Game thread.
+		int (*FreeFromSmallTalk)(std::uint32_t actorFormId, const char* why, bool act);
 	};
 
 #ifndef DEDDOWNED_API_NO_LOADER

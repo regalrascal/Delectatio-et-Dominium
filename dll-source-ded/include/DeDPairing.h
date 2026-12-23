@@ -3,10 +3,15 @@
 // and DeDService.dll (DefeatPairAllowed / DefeatLaneOpen and the get_ded_pair_* decorators for Baka's downed actions).
 // Header only, no game types: callers pass the doer's and the receiver's sex (0 male, 1 female).
 //
-// Settings (DeDDowned's store, layout B): "pair.all" = a pairing index 0..10 (0 Anyone); each lane "pair.<lane>" =
-// 0 "As above" (follow pair.all) or 1..11 = pairing index + 1. Robbery, threaten and execute default to 1 (Anyone).
+// S544: every gender setting in DeD is one of these numbers now (Baka, SlaveTats, Dirty Talk, DeD Defeat, the global one).
+// 11 - 14 are new, so men and women can each have their own choice; 0 - 10 keep their S451 meaning. A sex may be 2 = "either"
+// (a futa character on "count as: Either"): it passes when one of the two readings does.
+//
+// Settings (DeDDowned's store, layout B): "pair.all" = a pairing index 0..14 (0 Anyone); each lane "pair.<lane>" =
+// 0 "As above" (follow pair.all) or 1..15 = pairing index + 1. Robbery, threaten and execute default to 1 (Anyone).
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace DeDPairing
 {
@@ -23,6 +28,10 @@ namespace DeDPairing
 		6,    // 8  Same sex
 		2,    // 9  Men on men
 		4,    // 10 Women on women
+		7,    // 11 men with anyone, women with women   (S544)
+		11,   // 12 men with anyone, women with men
+		13,   // 13 men with women, women with anyone
+		14,   // 14 men with men, women with anyone
 	};
 	constexpr int kCount = sizeof(kMask) / sizeof(kMask[0]);
 
@@ -66,6 +75,8 @@ namespace DeDPairing
 
 	inline bool Allowed(int a_index, int a_doerSex, int a_receiverSex)
 	{
+		if (a_doerSex == 2) return Allowed(a_index, 0, a_receiverSex) || Allowed(a_index, 1, a_receiverSex);   // S544: either
+		if (a_receiverSex == 2) return Allowed(a_index, a_doerSex, 0) || Allowed(a_index, a_doerSex, 1);
 		return (kMask[a_index < 0 || a_index >= kCount ? 0 : a_index] & Bit(a_doerSex, a_receiverSex)) != 0;
 	}
 
@@ -81,7 +92,29 @@ namespace DeDPairing
 	inline const char* Name(int a_index)
 	{
 		static const char* const n[] = { "Anyone", "Women as targets", "Men as targets", "Men as the doers", "Women as the doers",
-			"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women" };
+			"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women",
+			"All but women on men", "All but women on women", "All but men on men", "All but men on women" };   // S544: the last four
 		return n[a_index < 0 || a_index >= kCount ? 0 : a_index];
 	}
+
+	// S544: with whom men (a_doerSex 0) / women (1) may: 0 anyone, 1 women, 2 men, 3 no one
+	inline int With(int a_index, int a_doerSex)
+	{
+		const bool w = Allowed(a_index, a_doerSex, 1), m = Allowed(a_index, a_doerSex, 0);
+		return w && m ? 0 : w ? 1 : m ? 2 : 3;
+	}
+
+	// S544: the pairing in words, for prompts, notices and logs: "men with men, women with anyone", "both with women"
+	inline std::string Words(int a_index)
+	{
+		static const char* const o[] = { "anyone", "women", "men", "no one" };
+		const int m = With(a_index, 0), w = With(a_index, 1);
+		if (m == w) return std::string("both with ") + o[m];
+		if (m == 1 && w == 2) return "both with the opposite sex";
+		if (m == 2 && w == 1) return "both with the same sex";
+		return std::string("men with ") + o[m] + ", women with " + o[w];
+	}
+
+	// S544: a one-body filter (GS Poses, creatures): 0 anyone, 1 women, 2 men
+	inline bool WhoAllowed(int a_who, int a_sex) { return a_who < 1 || a_who > 2 || a_sex == 2 || a_sex == (a_who == 1 ? 1 : 0); }
 }

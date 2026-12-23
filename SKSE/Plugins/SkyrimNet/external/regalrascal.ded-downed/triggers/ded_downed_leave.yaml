@@ -8,9 +8,6 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    The winner is done with the beaten person at their feet and is walking away,
-    leaving them lying in the dirt. Voice the winner's parting words, in character, in
-    a line: no more harm, just the leaving.
     {{ event_data }}
 
 audience: "nearby_npcs"

@@ -8,10 +8,6 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    A beaten enemy has just got back to their feet. They are hurt and cannot fight for
-    the moment; nobody attacks them either. They are not a friend and nothing is
-    forgiven. Voice their reaction in character, in a line: wary, bitter, shaken or
-    grudging, as fits them.
     {{ event_data }}
 
 audience: "nearby_npcs"

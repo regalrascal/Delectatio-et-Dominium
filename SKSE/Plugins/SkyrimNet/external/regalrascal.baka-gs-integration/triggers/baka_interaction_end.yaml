@@ -7,14 +7,7 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} has just finished with {{ target }} -- the animation ended and they
-    step back. The first thing out of {{ originator }} in that step-back carries the
-    whole tone of what just happened: warmth or longing after a tender hug; cold
-    satisfaction, dismissal, or quiet threat after a forced act; a smirk or a
-    laugh after a playful spank.
-
-    The beat is short, concise, and emotionally precise -- entirely {{ originator }}'s.
-    {{ target }}'s answer comes later, in its own moment.
+    {{ originator }} has just finished with {{ target }} and steps back.
 
 audience: "nearby_npcs"
 

@@ -66,11 +66,13 @@ namespace DeD
 		std::string GetDownKind(std::uint32_t a_actor) const;
 		void SetEncounterRole(std::uint32_t a_actor, const std::string& a_role);
 		std::string GetEncounterRole(std::uint32_t a_actor) const;
+		bool InUse(std::uint32_t a_actor) const;   // S547: down, recovering, tied, in a held scene or in a party defeat
 		void ClearRoster();
 		bool EncounterHolds(std::uint32_t a_actor) const;   // role "party" (AA1)
 		// S451: DeD Defeat's who with whom (DeDDowned's settings); True whenever DeDDowned is absent or switched off
 		bool PairAllowed(const std::string& a_lane, RE::Actor* a_doer, RE::Actor* a_receiver) const;
 		bool LaneOpen(RE::Actor* a_doer, const std::string& a_lane) const;
+		int  PersonSex(RE::Actor* a_actor) const;   // S544: 0 man, 1 woman, 2 either, -1 no answer
 		void ScenePacifyBegin(std::uint32_t a_actor);
 		void ScenePacifyEnd(std::uint32_t a_actor);
 		void SetRestrained(std::uint32_t a_actor, bool a_on, const std::string& a_source, float a_gameHours = 0.0f);

@@ -75,9 +75,49 @@ Function OnModuleArm(Bool abLoad)
         RegisterForModEvent("DnB_CleanActorDirt",     "OnDnBCleanActorDirt")
     EndIf
     SNBaka_CumDetectionModule.ArmStateLayer(Self)
+    If Game.IsPluginInstalled("CumshotSL.esp")   ; S521c: Cumshot registers itself again at every load
+        RegisterForModEvent("HookAnimationStart", "OnSLAnimationStartCum")
+    EndIf
+    If DeD3DCumFX.Ready()   ; S510: the 3D CumFX bridge
+        RegisterForModEvent("DeD_CumFX_Shot",    "OnCumFXShot")
+        RegisterForModEvent("DeD_CumFX_Landed",  "OnCumFXLanded")
+        RegisterForModEvent("DeD_CumFX_Cleared", "OnCumFXCleared")
+        RegisterForModEvent("DeD_CumFX_Mouth",   "OnCumFXMouth")   ; S521 (3D CumFX 0.6.0)
+        RegisterForModEvent("DeD_CumFX_Shown",     "OnCumFXShown")       ; S537
+        RegisterForModEvent("DeD_CumFX_Swallowed", "OnCumFXSwallowedCum") ; S537 (Fill Her Up's host listens too)
+    EndIf
+    SNBaka_CumDetectionModule.CumFXArm(Self, abLoad)
     Debug.Trace("[DeD_Cum] host armed (load " + abLoad + "): detection " + bCumDetectionEnabled + ", SL proxy " + bSLProxyEnabled \
         + ", OCum " + SNBaka_CumDetectionModule.Installed() + " -- S457")
 EndFunction
+
+Event OnSLAnimationStartCum(Int aiThreadID, Bool abHasPlayer)   ; S521c
+    SNBaka_CumDetectionModule.CumshotReapply()
+EndEvent
+
+Event OnCumFXShot(String eventName, String strArg, Float numArg, Form sender)   ; S510
+    SNBaka_CumDetectionModule.HandleCumFXShot(Self, sender)
+EndEvent
+
+Event OnCumFXLanded(String eventName, String strArg, Float numArg, Form sender)   ; S510
+    SNBaka_CumDetectionModule.HandleCumFXLanded(Self, sender, strArg, numArg)
+EndEvent
+
+Event OnCumFXCleared(String eventName, String strArg, Float numArg, Form sender)   ; S510
+    SNBaka_CumDetectionModule.HandleCumFXCleared(Self, sender)
+EndEvent
+
+Event OnCumFXMouth(String eventName, String strArg, Float numArg, Form sender)   ; S521
+    SNBaka_CumDetectionModule.HandleCumFXMouth(Self, sender, strArg, numArg)
+EndEvent
+
+Event OnCumFXShown(String eventName, String strArg, Float numArg, Form sender)   ; S537
+    SNBaka_CumDetectionModule.HandleCumFXMouthMoment(Self, sender, strArg, "show")
+EndEvent
+
+Event OnCumFXSwallowedCum(String eventName, String strArg, Float numArg, Form sender)   ; S537
+    SNBaka_CumDetectionModule.HandleCumFXMouthMoment(Self, sender, strArg, "swallow")
+EndEvent
 
 Function RunSelfTest()
     DeD_CumSelfTest.Run(Self)
@@ -85,6 +125,9 @@ EndFunction
 
 Function OnSettingsChanged(String asKey)   ; the old MCM path called RearmAmbientRule after a cum setting changed
     SNBaka_CumDetectionModule.RearmAmbientRule()
+    If asKey == "climaxfx"   ; S521: Climax Visuals
+        SNBaka_CumDetectionModule.CumFXArm(Self, False)
+    EndIf
     Debug.Trace("[DeD_Cum] settings changed (" + asKey + "): ambient rule re-armed -- S457")
 EndFunction
 

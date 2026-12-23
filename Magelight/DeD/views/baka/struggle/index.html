@@ -80,6 +80,9 @@
 #hud.reduced #tremor,#hud.reduced #recoil,#hud.reduced #auraCanvas{animation:none!important;transform:none!important}
 @media(prefers-reduced-motion:reduce){#hud #tremor,#hud #recoil,#hud #auraCanvas{animation:none!important;transform:none!important}}
 /* 1.1: localized foreground milestone flashes. No screen-wide overlay. */
+/* DeD S530 Lazy Escape: one button under the chain, the end plates blank. */
+#one{display:none;transition:opacity .15s}.lazy #one{display:block;opacity:.4}.lazy #one.active{opacity:1}.lazy.terminal #one{display:none}
+.lazy #left text,.lazy #right text{display:none}.lazy #left .litRim,.lazy #right .litRim{opacity:0!important}
 #milestoneFlare{pointer-events:none} .reduced #milestoneFlare{display:none!important}
 @media(prefers-reduced-motion:reduce){#milestoneFlare{display:none!important}}
 </style></head><body><div id="hud" role="presentation"><canvas id="auraCanvas" width="1080" height="360" aria-hidden="true"></canvas><svg id="art" viewBox="0 0 720 160" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -122,6 +125,12 @@
  <ellipse id="milestoneWhite" cx="360" cy="80" rx="34" ry="19" fill="url(#milestoneCore)"/>
  <ellipse id="milestoneLeft" cx="360" cy="80" rx="38" ry="15" fill="url(#milestoneCore)" opacity="0"/>
  <ellipse id="milestoneRight" cx="360" cy="80" rx="38" ry="15" fill="url(#milestoneCore)" opacity="0"/>
+</g>
+<g id="one" class="plate" transform="translate(360 166)">
+    <path d="M-53 0 -38 -27 38 -27 53 0 38 27 -38 27Z" fill="#0b0b0b" stroke="#080808" stroke-width="9"/>
+    <path d="M-53 0 -38 -27 38 -27 53 0 38 27 -38 27Z" fill="url(#plate)" stroke="url(#rim)" stroke-width="3.8"/>
+    <path d="M-53 0 -38 -27 38 -27 53 0 38 27 -38 27Z" class="litRim" fill="none" stroke="#ffbf50" stroke-width="3.8" filter="url(#glow)"/>
+    <text id="oneKey" class="trigger" y="9" text-anchor="middle">A</text>
 </g>
 <g id="timeThread"><path d="M260 132 H460" stroke="#3e3529" stroke-width="1.5"/><path id="timeFill" d="M260 132 H460" stroke="#c4aa7c" stroke-width="1.5" pathLength="100" stroke-dasharray="100 100"/></g>
 </svg></div>
@@ -319,6 +328,19 @@ window.labUpdate=function(s,progress,next,remaining,accepted,difficulty,staminaR
  state=s;p=np;n=nn;r=nr;stamina=staminaEnabled?clamp(Number(staminaRatio)||0,0,1):1;
  original.apply(window,arguments);
  if(s==='running'&&!frame)frame=requestAnimationFrame(tick);
+};
+})();
+</script>
+<script>
+(function(){'use strict';
+// DeD S530 Lazy Escape: the last argument 1 = one button. next 0 = press now, 1 = wait; the difficulty text = the key's name.
+var original=window.labUpdate,hud=document.getElementById('hud'),one=document.getElementById('one'),key=document.getElementById('oneKey');
+window.labUpdate=function(s,progress,next,remaining,accepted,label,staminaRatio,staminaEnabled,lazy){
+ original.apply(window,arguments);
+ var on=!!Number(lazy)&&s!=='idle';
+ hud.classList.toggle('lazy',on);
+ if(on){var t=String(label||'A');key.textContent=t;key.style.fontSize=t.length>2?'15px':'25px';}
+ one.classList.toggle('active',on&&s==='running'&&Number(next)===0);
 };
 })();
 </script>

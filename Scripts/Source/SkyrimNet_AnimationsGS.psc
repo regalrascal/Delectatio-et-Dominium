@@ -41,7 +41,7 @@ EndFunction
 
 ; ── REV-85 Phase B: gender policy (posing-gender.md §2a/§2b, rulings A/B) ───
 ; One StorageUtil int on None, the proven GSAnim.Muse/Overdrive pattern:
-;   GSAnim.GenderPolicy  0 = female-only (shipped default, no behavior change)
+;   (until S544) GSAnim.GenderPolicy  0 = female-only (shipped default, no behavior change)
 ;                         1 = curated    (the _VibeMaleOK 11-vibe male-safe set)
 ;                         2 = all-poses  (no gender gate anywhere)
 ; Save-persisted, MCM-owned (SNBaka_MCM "GS Poses" page). Every gender gate in
@@ -49,43 +49,69 @@ EndFunction
 ; validation, _PoseVibe, _DaemonScan, muse fire veto, muse context sex field).
 ; Unknown/clamped values read as 0: never a silent behavior change on an
 ; unread value (the 6a discipline).
+; S544 (user: "Curated poses can be the default, but all poses should remain as an option"): two settings in place of the one.
+;   GSAnim.Who       who may be posed: 0 anyone, 1 women (the shipped value), 2 men - the global gender filter writes this one
+;   GSAnim.MenPoses  poses for men: 0 curated (the _VibeMaleOK set), 1 all poses - never written by the global filter
+; They limit what the AI and the two modes choose. What the player picks (menu, ring, a direction) is never refused for sex.
+; Whose sex counts: DeDService.PersonSex (SexLab's own setting for a character wins). GSAnim.GenderPolicy is read once, below.
+Int Function _Who()
+    Int w = StorageUtil.GetIntValue(None, "GSAnim.Who", 1)
+    If w < 0 || w > 2
+        Return 1
+    EndIf
+    Return w
+EndFunction
+
+Bool Function _MenAllPoses()
+    Return StorageUtil.GetIntValue(None, "GSAnim.MenPoses", 0) == 1
+EndFunction
+
+; The two settings as the old three modes (the prompts' posePolicy word and the traces): 0 women only, 1 curated, 2 all poses.
 Int Function _GenderPolicy()
-    Int iMode = StorageUtil.GetIntValue(None, "GSAnim.GenderPolicy", 0)
-    If iMode < 0 || iMode > 2
+    If _Who() == 1
         Return 0
+    ElseIf _MenAllPoses()
+        Return 2
     EndIf
-    Return iMode
+    Return 1
 EndFunction
 
-; REV-85 Phase B: the central admission question — "may THIS actor pose on a
-; vibe from the library at all, gender-wise?" Mode 0: females only (shipped
-; behavior; males refused, unknown-sex stays blocked — the 6a leveled edge).
-; Mode 1: males admitted only for curated (_VibeMaleOK) vibes. Mode 2: no
-; gender gate (sex is never a refusal reason). Replaces the per-site female
-; tests; the sole authority for every site so the modes can never disagree.
+; May this person be posed at all (the pool scans).
+Bool Function _WhoAdmits(Actor ak)
+    If DeDService.PersonSex(ak) < 0   ; no answer: only with nothing limited, as before
+        Return _Who() == 0 && _MenAllPoses()
+    EndIf
+    Return DeDService.WhoAllowed(_Who(), ak)
+EndFunction
+
+; REV-85 Phase B: the central admission question - may THIS person be posed from this category. Every site of the AI and the
+; modes asks here, so they can never disagree.
 Bool Function _GenderAdmits(Actor ak, String vibe)
-    Int iMode = _GenderPolicy()
-    If iMode == 2
-        Return True
+    If !_WhoAdmits(ak)
+        Return False
     EndIf
-    Int iSex = _SexOf(ak)
-    If iSex == 1
-        Return True
-    EndIf
-    If iMode == 1 && iSex == 0 && _VibeMaleOK(vibe)
-        Return True
-    EndIf
-    Return False
+    Return DeDService.PersonSex(ak) != 0 || _MenAllPoses() || _VibeMaleOK(vibe)
 EndFunction
 
-; REV-85 Phase B: per-mode refusal strings (§7 ruling B). Mode 0 keeps the
-; shipped string verbatim; mode 1 carries the approved curated line; mode 2
-; has no gender refusal by construction (callers skip the leg entirely).
-String Function _GenderRefusal(Actor ak, Int iMode)
-    If iMode == 1
-        Return ak.GetDisplayName() + " isn't the type for that pose."
+; S544: the version of this module's gender settings in the save; a save below it runs the missing steps once, in order. A later
+; step carries over what has a menu row and resets only what has none.
+Function _GenderVersion(String asWhy)
+    If StorageUtil.GetIntValue(None, "GSAnim.GenderVer", 0) >= 1
+        Return
     EndIf
-    Return ak.GetDisplayName() + " can't pose: female poses only."
+    Int was = StorageUtil.GetIntValue(None, "GSAnim.GenderPolicy", 0)
+    Int who = 1
+    Int men = 0
+    If was == 1 || was == 2
+        who = 0
+    EndIf
+    If was == 2
+        men = 1
+    EndIf
+    StorageUtil.SetIntValue(None, "GSAnim.Who", who)
+    StorageUtil.SetIntValue(None, "GSAnim.MenPoses", men)
+    StorageUtil.SetIntValue(None, "GSAnim.GenderVer", 1)
+    Debug.Trace("[SNAnimGS] gender settings 0 -> 1 (" + asWhy + "): Pose Gender Policy " + was + " is now who may be posed " + who + ", poses for men " + men + " -- S544")
 EndFunction
 
 ; ── Phase 4: muse daemon + performance mode (overdrive) state ──────────────
@@ -405,7 +431,7 @@ Bool Function _IdleFirePath(Actor ak, String sCat)
         Debug.Trace("[SNAnimGS] idle-svc recheck FAIL: pose already active (" + ak.GetDisplayName() + ") -- skip")
         Return False
     EndIf
-    If !_GenderAdmits(ak, sCat)
+    If ak != _PlayerPick && !_GenderAdmits(ak, sCat)   ; S544: the player's own pick is never refused for sex
         _ReleaseIdleHold(ak)
         Debug.Trace("[SNAnimGS] idle-svc recheck FAIL: gender policy veto (cat '" + sCat + "', mode " + _GenderPolicy() + ", " + ak.GetDisplayName() + ") -- skip")
         Return False
@@ -461,11 +487,13 @@ Function _PkgHoldActorAI(Actor ak, Bool bHold)
             EndIf
             Return
         EndIf
+        DeDService.HoldFromSmallTalk(ak, True, "a pose")   ; S547
         ActorUtil.AddPackageOverride(ak, pkgDoNothing, 100, 1)
         ak.EvaluatePackage()
         StorageUtil.SetIntValue(ak, "GSAnim.PkgHold", 2)
         Debug.Trace("[SNAnimGS] idle-svc package hold ENGAGED (GS hold package, S457 L7): " + ak.GetDisplayName() + " (REV-137c 3.1)")
     Else
+        DeDService.HoldFromSmallTalk(ak, False, "a pose")   ; S547
         Int held = StorageUtil.GetIntValue(ak, "GSAnim.PkgHold", 0)
         If held == 0
             Return
@@ -512,6 +540,7 @@ EndEvent
 
 ; S457 L7: GS Poses in DeDService's module registry (cleared before every load; the load alias calls this again).
 Function RegisterWithFramework(String asWhy)
+    _GenderVersion(asWhy)   ; S544
     Bool ok = DeDService.RegisterModule("gs-poses", Self, "idle.gs,pose.gs")
     RegisterForModEvent("DeD_DT_ApproachMethod",     "OnDTApproachMethod")   ; S485 (DT-6b): Dirty Talk's approach methods
     RegisterForModEvent("DeD_DT_ApproachMethodsAsk", "OnDTApproachMethodsAsk")
@@ -655,6 +684,7 @@ EndFunction
 ; S438: the pose ring's pick (SNAnimGS_UI.dll, view "ring"). akTarget = the actor picked on step 1 (None =
 ; the player); asPose = the grid's pick string "GS<n>|desc|category". Captures the target the way
 ; OpenSelector / PanelSession do, then runs the grid's own pick path (every check and cue unchanged).
+Actor _PlayerPick = None      ; S544: whom the player is posing right now (the menu / the ring), set only around that pick's idle check
 Bool _DTPlayerFire = False   ; S493f: set only around Dirty Talk's approach pose call for the player
 
 Function RingPick(Actor akTarget, String asPose)
@@ -853,12 +883,10 @@ _StopActorPose(akStop, "player-stop")
         ; empty vibe, so curated mode refused EVERY male pick here regardless of pose
         ; (the "curated no better than female-only" dogfood finding; grid cats are
         ; the _VibeMaleOK vibe names).
-        If _GenderPolicy() != 2 && !_GenderAdmits(akTarget, sCat)
-            Debug.Notification(_GenderRefusal(akTarget, _GenderPolicy()))
-            ; REV-90 rider sentinel (REV-89 registration, §94 3.1; unconditional per §5).
-            Debug.Trace("[SNAnimGS] crosshair refuse: " + akTarget.GetDisplayName() \
-                + " gender policy veto (cat '" + sCat + "', mode " + _GenderPolicy() + ")")
-            Return
+        ; S544 (user: "Yes, make the player choice override change for GS poses"): that check is gone. All poses are open to
+        ; the player's own pick, whatever Who may be posed and Poses for men say.
+        If !_GenderAdmits(akTarget, sCat)
+            Debug.Trace("[SNAnimGS] player pick: " + akTarget.GetDisplayName() + " (cat '" + sCat + "') is outside the AI's and the modes' settings - the player's choice stands -- S544")
         EndIf
         If _IsBusyElsewhere(akTarget)   ; mid-scene/combat -- reason stays vague on purpose
             Debug.Notification(akTarget.GetDisplayName() + " can't pose right now.")
@@ -871,7 +899,10 @@ _StopActorPose(akStop, "player-stop")
         ; marker-held) now EXIT -> RECHECK (incl. the gender-policy admit,
         ; re-checked live here per the fire-time contract) -> fire, instead of
         ; being hard-refused by the formerly class-blind sit leg.
-        If !_IdleFirePath(akTarget, sCat)
+        _PlayerPick = akTarget
+        Bool bIdleOk = _IdleFirePath(akTarget, sCat)
+        _PlayerPick = None
+        If !bIdleOk
             Debug.Notification(akTarget.GetDisplayName() + " can't pose right now.")
             Debug.Trace("[SNAnimGS] crosshair refuse: idle interrupt refused at pick time (" + akTarget.GetDisplayName() + ", class-aware)")
             Return
@@ -3387,6 +3418,8 @@ Bool Function _PoseVibe(Actor ak, String vibe, String label, String sForceEvent 
     ; mode 1 is the same table as the crosshair admission; mode 2 drops the gate).
     If _DTPlayerFire && ak == PlayerRef
         Debug.Trace("[SNAnimGS] pose fire: the player poses in a Dirty Talk approach, the gender policy does not apply -- S494")
+    ElseIf DeDService.DirectorDirected(ak)
+        Debug.Trace("[SNAnimGS] pose fire: directed by the player, who may be posed does not apply (" + ak.GetDisplayName() + ") -- S544")
     ElseIf !_GenderAdmits(ak, vibe)
         ; REV-137d 3.2 full-chain receipt: the gender-policy refusal is named (was a
         ; silent False on the muse/T3 lanes; the crosshair path has its notification).
@@ -4030,7 +4063,7 @@ Int Function _DaemonScan(Bool bAllowMales = False)
     While i < akAll.Length && n < _DaemonPool.Length
         Actor ak = akAll[i]
         If ak && ak != PlayerRef && !ak.IsDead() \
-           && (_SexOf(ak) == 1 || _GenderPolicy() >= 1) \
+           && _WhoAdmits(ak) \
            && ak.GetDistance(PlayerRef) <= fDaemonRadius \
            && StorageUtil.GetStringValue(ak, "GSAnim.Pose", "") == "" \
            && !ak.IsInCombat() \

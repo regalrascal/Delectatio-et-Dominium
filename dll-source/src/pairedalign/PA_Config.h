@@ -34,6 +34,7 @@ namespace PA::Config
 
     // Data/SKSE/Plugins/SNBaka_PairedAlign/{settings,bodies,calib}.json (S507: own folder); missing files keep the defaults.
     void Load();
+    void LoadSettings();  // S524: settings.json alone, again on every game load
 
     const Plugin&     Get();
     const S::Settings& Solver();

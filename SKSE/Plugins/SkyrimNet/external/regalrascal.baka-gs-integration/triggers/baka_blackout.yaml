@@ -1,0 +1,18 @@
+name: "baka_blackout"
+description: "A woman has drunk herself into a stupor and passed out for a short while. She is the originator and cannot act; the moment belongs to whoever is near her (S528; she used to be named as the one holding the moment)."
+
+eventCriteria:
+  eventType: "baka_blackout"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ originator }} has passed out drunk, slumped where they were, unaware of anything around them.
+    They will not stir for a little while, and could not stop anyone who came close.
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 8

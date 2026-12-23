@@ -97,7 +97,7 @@
 
     ## The moment
     Place: {{ location }} (tavern: {{ tavern }}). Hour: {{ timeOfDay }}.
-    Target-sex policy this scene: {{ targetSexLevel }}.
+    Who may start something with whom, by sex: {{ whoWithWhom }}.
     Player-target policy: {{ playerTargetPolicy }}.
 {% if targetSteer %}Target-steering note: {{ targetSteer }}.{% endif %}
 

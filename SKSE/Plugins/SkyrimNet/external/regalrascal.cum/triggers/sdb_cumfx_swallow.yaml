@@ -1,0 +1,19 @@
+name: "sdb_cumfx_swallow"
+description: "3D CumFX: someone swallows the cum they held in their mouth (DRAFT - S537, register 199)"
+
+# S537: emitted by SNBaka_CumDetectionModule.HandleCumFXMouthMoment from the 3D CumFX bridge's
+# DeD_CumFX_Shown / DeD_CumFX_Swallowed. The narration below is a DRAFT for the user to pen in testing.
+
+eventCriteria:
+  eventType: "sdb_cumfx_swallow"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ originator }} has just swallowed the mouthful of cum they were holding.
+
+audience: "nearby_npcs"
+enabled: true
+probability: 1
+cooldownSeconds: 20
+priority: 7

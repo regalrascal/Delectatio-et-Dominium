@@ -69,9 +69,11 @@ Function OnModuleArm(Bool abLoad)
     RegisterForModEvent("DeD_FHUJob",            "OnFHUJob")          ; S523: what FHU's started jobs are (instant expels)
     RegisterForModEvent("DeD_FHUAbsorbJob",      "OnFHUAbsorbJob")
     RegisterForModEvent("DeD_FHULeak",           "OnFHULeak")         ; S523: FHU gave someone a leak item
+    RegisterForModEvent("DeD_BellyNoNative",     "OnBellyNoNative")   ; S545
     SNBaka_FHUInflationModule.ArmExpelWatch(Self)
     RegisterForModEvent("HookAnimationStart",    "OnSLAnimationStart")
     RegisterForModEvent("HookAnimationEnd",      "OnSLAnimationEnd")
+    RegisterForModEvent("SexlabOrgasmSeparate",  "OnSLClimaxFHU")     ; FHU-RECV: P+'s per-person climax (used only while held)
     If Game.IsPluginInstalled("OStim.esp")
         RegisterForModEvent("ostim_actor_orgasm", "OnOStimActorOrgasm")
         RegisterForModEvent("ostim_thread_start", "OnOStimThreadStartFHU")
@@ -79,15 +81,27 @@ Function OnModuleArm(Bool abLoad)
         RegisterForModEvent("ostim_thread_scenechanged", "OnOStimSceneChangedFHU")   ; S468: the last sex scene
         RegisterForModEvent("SNBaka_FHUCueLater", "OnFHUCueLater")   ; S408: the fill cue after OStimNet's climax line
     EndIf
+    ; S521: 3D CumFX 0.6.0's mouthful and swallow (sent by the Cum module's bridge DLL; nothing arrives without it)
+    RegisterForModEvent("DeD_CumFX_Mouth",     "OnCumFXMouthFHU")
+    RegisterForModEvent("DeD_CumFX_Swallowed", "OnCumFXSwallowedFHU")
     SNBaka_FHUInflationModule.ArmDecorators(Self)
     _SetupPoll(False)
+    SNBaka_FHUInflationModule.ReceiversApply(Self, "module armed (load " + abLoad + ")")    ; FHU-RECV
+    SNBaka_FHUInflationModule.EvacReset()    ; FHU-EVAC: no expel queued before this load survives it
     Debug.Trace("[DeD_FHU] host armed (load " + abLoad + "): awareness " + bFHUInflationEnabled + ", FHU " \
         + SNBaka_FHUInflationModule.Installed() + " -- S457")
 EndFunction
 
+; S545: SkyrimNet took no native get_ded_belly
+Event OnBellyNoNative(String asEvent, String asArg, Float afArg, Form akSender)
+    UnregisterForModEvent("DeD_BellyNoNative")    ; once per load
+    SNBaka_FHUInflationModule.BellyNoNative()
+EndEvent
+
 ; The level poll (was Baka's _FHUStartPoll / _FHUStopPoll + its OnUpdate leg). Name kept: the panel setter calls h.Setup().
 Function Setup()
     _SetupPoll(True)    ; S499 (B6): a settings change keeps the FHU clock (the arm / load pass rebases it)
+    SNBaka_FHUInflationModule.ReceiversApply(Self, "settings changed")    ; FHU-RECV: hold, or release when off
 EndFunction
 
 Function _SetupPoll(Bool abKeepClock)
@@ -107,8 +121,32 @@ Event OnUpdate()
     EndIf
     SNBaka_FHUInflationModule.PollLevels(Self)
     _PublishFacts()
-    RegisterForSingleUpdate(PollInterval)
+    RegisterForSingleUpdate(SNBaka_FHUInflationModule.NextPoll(PollInterval))    ; S545: every 3 s while something comes out
+    SNBaka_FHUInflationModule.RunEvacWaiting()    ; FHU-EVAC: expels that waited for a scene's end
 EndEvent
+
+; ---- FHU-EVAC leg 2: the SkyrimNet actions of the FHU pack (actions/LetItOut.yaml, actions/PressBelly.yaml) ----
+Bool Function LetItOut_IsEligible(Actor akActor)
+    Return bEnabled && bFHUInflationEnabled && SNBaka_FHUInflationModule.LetItOutEligible(akActor)
+EndFunction
+
+Function LetItOut_Execute(Actor akSpeaker, String asWhere, String asMuch)
+    If !bEnabled || !bFHUInflationEnabled
+        Return
+    EndIf
+    SNBaka_FHUInflationModule.LetItOutRun(akSpeaker, asWhere, asMuch)
+EndFunction
+
+Bool Function PressBelly_IsEligible(Actor akActor)
+    Return bEnabled && bFHUInflationEnabled && SNBaka_FHUInflationModule.PressBellyEligible(akActor)
+EndFunction
+
+Function PressBelly_Execute(Actor akSpeaker, Actor akTarget, String asHow)
+    If !bEnabled || !bFHUInflationEnabled
+        Return
+    EndIf
+    SNBaka_FHUInflationModule.PressBellyRun(akSpeaker, akTarget, asHow)
+EndFunction
 
 ; S457: other modules read an actor's inflation facts from StorageUtil "DeD.FHU.Facts" (string, on the actor), not by
 ; calling this module (Baka's daemon context did). Refreshed every poll for FHU's tracked actors.
@@ -207,6 +245,10 @@ Event OnSLAnimationStart(Int aiThreadID, Bool abHasPlayer)
     SNBaka_FHUInflationModule.HandleSceneStartSL(Self, aiThreadID)
 EndEvent
 
+Event OnSLClimaxFHU(Form akActor, Int aiThread)    ; FHU-RECV
+    SNBaka_FHUInflationModule.HandleSLClimax(Self, akActor, aiThread)
+EndEvent
+
 Event OnSLAnimationEnd(Int aiThreadID, Bool abHasPlayer)
     SNBaka_FHUInflationModule.HandleSceneEndSL(Self, aiThreadID)
 EndEvent
@@ -229,6 +271,14 @@ EndEvent
 
 Event OnOStimThreadEndFHU(String eventName, String asJson, Float afThreadID, Form akSender)
     SNBaka_FHUInflationModule.HandleOStimThreadEnd(Self, afThreadID as Int)
+EndEvent
+
+Event OnCumFXMouthFHU(String eventName, String strArg, Float numArg, Form sender)   ; S521
+    SNBaka_FHUInflationModule.HandleCumFXMouth(Self, sender)
+EndEvent
+
+Event OnCumFXSwallowedFHU(String eventName, String strArg, Float numArg, Form sender)   ; S521
+    SNBaka_FHUInflationModule.HandleCumFXSwallowed(Self, sender, strArg)
 EndEvent
 
 Event OnDeDFHUPlayerInflated(Form akActor, Float afVag, Float afAn, Float afOr)

@@ -6,6 +6,37 @@
   "retiredPowers": ["0xD63"],
   "panel": {
     "tagline": "have them strike a pose",
+    "home": [
+      { "tab": "seduce", "icon": "wink", "text": "Looks and poses to tempt." },
+      { "tab": "selftouch", "icon": "hand", "text": "Alone with their own hands." },
+      { "tab": "present", "icon": "bend", "text": "Bent over or showing themselves." },
+      { "tab": "dance", "icon": "dance", "text": "Dances for any tavern." },
+      { "tab": "dance_sexy", "icon": "pole", "text": "Dances for a private room." },
+      { "tab": "explicit", "icon": "lips", "text": "No room for doubt." },
+      { "tab": "ground_sexy", "icon": "lounge", "text": "Teasing on the floor." },
+      { "tab": "ground_idle", "icon": "moon", "text": "Resting or worn out." },
+      { "tab": "workout", "icon": "weight", "text": "Exercise and cardio." },
+      { "tab": "stretch", "icon": "stretch", "text": "Stretches and yoga." },
+      { "tab": "submission", "icon": "cuffs", "text": "On their knees or in bonds." },
+      { "tab": "plead", "icon": "kneel", "text": "Praying, pleading, begging." },
+      { "tab": "idle", "icon": "hourglass", "text": "Passing the time." },
+      { "tab": "situational", "icon": "chair", "text": "Needs a prop close by." }
+    ],
+    "gender": {"rows": [{"key": "gs.who", "default": 1, "map": [0, 1, 2, 0, 0, 1, 2, 0, 0, 2, 1, 0, 0, 0, 0]}]},
+    "tour": {
+      "version": 1,
+      "tryTab": "__first",
+      "steps": [
+        {"tab": "__home", "title": "GS Poses", "text": "Poses and dances for one person: you, or whoever is named at the top."},
+        {"tab": "__home", "at": "page", "title": "The categories", "text": "Each card is a kind of pose. On a pose page, the Category list at the top switches between them."},
+        {"tab": "__first", "at": "first", "title": "Striking a pose", "text": "Pick one and they take the pose."},
+        {"tab": "__first", "at": "foot:STOP_POSE", "title": "Stop Pose", "text": "Ends the pose of the person named at the top."},
+        {"tab": "__first", "at": "foot:MUSE_SWITCH,OVERDRIVE_SWITCH", "title": "Sanguine and Sheogorath Mode", "text": "For an hour, people nearby pose by themselves. Sanguine picks poses that suit them. Sheogorath is silly, with several at once."},
+        {"tab": "__settings", "at": "set:gs.who", "title": "Who may be posed", "text": "Women only at first. Allow men and they get a set of neutral poses; the row below gives them all poses."},
+        {"tab": "__settings", "at": "set:gs.playertgt", "title": "Player can be targeted", "text": "Off at first: the two modes leave you alone."},
+        {"tab": "__settings", "at": "set:gs.narrem", "title": "Emergent Pose Reactions", "text": "Whether people nearby react when someone poses on their own."}
+      ]
+    },
     "order": 20,
     "rules": [
       {

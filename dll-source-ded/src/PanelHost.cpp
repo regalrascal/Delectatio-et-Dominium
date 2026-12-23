@@ -4,6 +4,7 @@
 #include "PanelHost.h"
 #include "ModuleBridge.h"   // S457 L4
 #include "Director.h"       // S457 Director Mode
+#include "Downed.h"         // S544: the settings store (gender.*)
 
 #include <atomic>   // S363 F10
 #include <chrono>
@@ -140,7 +141,11 @@ namespace DeD
 
 		json ModuleJson(const ModuleSpec& a_m)
 		{
-			return json{ { "id", a_m.id }, { "name", a_m.name }, { "tagline", a_m.tagline }, { "order", a_m.order } };
+			json out{ { "id", a_m.id }, { "name", a_m.name }, { "tagline", a_m.tagline }, { "order", a_m.order } };
+			if (!a_m.home.empty()) out["home"] = json::parse(a_m.home, nullptr, false);   // S536: the start page
+			if (!a_m.tour.empty()) out["tour"] = json::parse(a_m.tour, nullptr, false);         // S544: its guided tour
+			if (!a_m.gender.empty()) out["gender"] = json::parse(a_m.gender, nullptr, false);   // S544: its gender settings
+			return out;
 		}
 
 		// Parse a page payload; a non-object or unparsable payload becomes {} (logged by the caller).
@@ -383,6 +388,15 @@ namespace DeD
 		ctx["modules"] = installed;
 		ctx["absent"]  = absent;
 		ctx["director"] = Director::CtxBlock();   // S457: {"on"} = the Director button shows
+		{   // S544: the gender filter's choice (-1 = never used) and the installed modules it has not reached yet (added later)
+			auto& store = Downed::GetSingleton();
+			json fresh = json::array();
+			const int choice = static_cast<int>(std::lround(store.GetSetting("gender.choice", -1.0f)));
+			if (choice >= 0)
+				for (const auto& m : mods)
+					if (m.hasPanel && !m.gender.empty() && store.GetSetting("gender.seen." + m.id, 0.0f) < 0.5f) fresh.push_back(m.id);
+			ctx["gender"] = { { "choice", choice }, { "fresh", fresh } };
+		}
 
 		bool wasOpen = false;   // S514
 		{
@@ -628,6 +642,18 @@ namespace DeD
 			const auto key = p.value("key", std::string{});
 			if (MySettings::HandleRow(module, key)) {
 				SettingResult(module.c_str(), utf8safe::Dump(json{ { "key", key }, { "value", p.contains("value") ? p["value"] : json{} }, { "ok", true } }).c_str());
+				return;
+			}
+			// S544: the modules the gender filter has reached (the page sends their ids after a change); not one of "my settings"
+			if (module == "framework" && key == "fw.genderseen") {
+				std::string ids;
+				if (p.contains("value") && p["value"].is_array())
+					for (const auto& id : p["value"])
+						if (id.is_string() && ModuleRegistry::GetSingleton().IsInstalled(id.get<std::string>())) {
+							Downed::GetSingleton().SetSetting("gender.seen." + id.get<std::string>(), 1.0f);
+							ids += (ids.empty() ? "" : ", ") + id.get<std::string>();
+						}
+				SKSE::log::info("[DeD] gender: the choice for every module has reached {} -- S544", ids.empty() ? std::string("no module") : ids);
 				return;
 			}
 			MySettings::Record(module, key, p.contains("value") ? utf8safe::Dump(p["value"]) : std::string{});

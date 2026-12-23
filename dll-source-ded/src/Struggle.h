@@ -16,6 +16,7 @@ namespace RE
 
 namespace DeD::Struggle
 {
+	// S530: a_basePresses below 0 = Lazy Escape: one button, one press for each break in the chain.
 	// Papyrus. A token > 0 = queued (the game starts on the next frame); <= 0 = not started: -1 the HUD is not there
 	// (no Magelight, Baka's module or its page missing), -2 a game is already running, -3 not in a game.
 	std::int32_t Start(std::int32_t a_basePresses, float a_seconds, std::int32_t a_levelDelta, float a_strength);

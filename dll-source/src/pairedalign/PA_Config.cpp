@@ -60,7 +60,7 @@ namespace PA::Config
         }
     }
 
-    void Load()
+    void LoadSettings()
     {
         if (auto j = Read("settings.json")) {
             g_plugin.enabled = j->value("enabled", g_plugin.enabled);
@@ -88,7 +88,24 @@ namespace PA::Config
             s.maxPull = j->value("maxPull", s.maxPull);
             s.maxPullBackHug = j->value("maxPullBackHug", s.maxPullBackHug);
             s.holdContactDist = j->value("holdContactDist", s.holdContactDist);
+            s.poseSlide = j->value("poseSlide", s.poseSlide);
+            s.poseKnees = j->value("poseKnees", s.poseKnees);
+            s.poseTiptoe = j->value("poseTiptoe", s.poseTiptoe);
+            s.poseHead = j->value("poseHead", s.poseHead);
+            s.poseArms = j->value("poseArms", s.poseArms);
+            s.poseKneeShare = std::clamp(j->value("poseKneeShare", s.poseKneeShare), 0.0f, 1.0f);
+            s.poseTiptoeShare = std::clamp(j->value("poseTiptoeShare", s.poseTiptoeShare), 0.0f, 1.0f);
+            s.poseTiptoeMax = std::clamp(j->value("poseTiptoeMax", s.poseTiptoeMax), 0.0f, 6.0f);
+            s.poseHeadMax = std::clamp(j->value("poseHeadMax", s.poseHeadMax), 0.0f, 45.0f);
+            s.poseContactDist = std::clamp(j->value("poseContactDist", s.poseContactDist), 2.0f, 20.0f);
         }
+        logs::info("[PA] S524 pose switches: slide {} knees {} tiptoe {} head {} arms {} (settings.json, read again on every game load)",
+            g_solver.poseSlide, g_solver.poseKnees, g_solver.poseTiptoe, g_solver.poseHead, g_solver.poseArms);
+    }
+
+    void Load()
+    {
+        LoadSettings();
         if (auto j = Read("bodies.json")) {
             if (j->contains("male"))
                 ReadBody((*j)["male"], g_bodies.male, g_bodies.mouthMale);

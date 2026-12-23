@@ -1,0 +1,18 @@
+name: "baka_defeat_player"
+description: "The player has put someone down in a Baka struggle. What happens next is the player's own choice (the downed menu), so the AI is asked for reactions only, never for the decision (S528)."
+
+eventCriteria:
+  eventType: "baka_defeat_player"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ target }} is down and helpless, and {{ originator }} stands over them. What becomes of them is
+    {{ originator }}'s alone to decide.
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 10

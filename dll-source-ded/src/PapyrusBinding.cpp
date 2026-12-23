@@ -1,6 +1,7 @@
 #include "PCH.h"
 #include "Skeleton.h"   // S458
 #include "Downed.h"
+#include "DeDPairing.h"   // S544
 #include "ServiceState.h"
 #include "Scheduler.h"
 #include "EventPump.h"
@@ -18,6 +19,8 @@
 #include "Dominance.h"      // S478
 #include "Choice.h"         // S491
 #include "ModuleSignals.h"  // S523
+#include "SmallTalk.h"      // S538
+#include "BodyChart.h"      // S520 body charts
 
 #include "RE/T/TESForm.h"
 
@@ -420,6 +423,36 @@ namespace DeD
 	{
 		return DeD::Downed::GetSingleton().LaneOpen(doer, lane.c_str() ? lane.c_str() : "");
 	}
+	// ---- S544: the gender filter, one check for every module (a pairing number: DeDPairing.h) ----
+	static std::int32_t DeD_PersonSex(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().PersonSex(a); }
+	static bool DeD_PairAllowed(RE::StaticFunctionTag*, std::int32_t n, RE::Actor* doer, RE::Actor* receiver)
+	{
+		if (!doer || !receiver) return true;
+		const int ds = DeD::Downed::GetSingleton().PersonSex(doer), rs = DeD::Downed::GetSingleton().PersonSex(receiver);
+		return ds < 0 || rs < 0 || DeDPairing::Allowed(n, ds, rs);
+	}
+	static bool DeD_PairOpen(RE::StaticFunctionTag*, std::int32_t n, RE::Actor* doer)
+	{
+		const int ds = DeD::Downed::GetSingleton().PersonSex(doer);
+		return ds < 0 || DeDPairing::AnyReceiver(n, ds);
+	}
+	static bool DeD_WhoAllowed(RE::StaticFunctionTag*, std::int32_t who, RE::Actor* a)
+	{
+		const int s = DeD::Downed::GetSingleton().PersonSex(a);
+		return s < 0 || DeDPairing::WhoAllowed(who, s);
+	}
+	static RE::BSFixedString DeD_PairName(RE::StaticFunctionTag*, std::int32_t n) { return DeDPairing::Name(n); }
+	static RE::BSFixedString DeD_PairWords(RE::StaticFunctionTag*, std::int32_t n) { return DeDPairing::Words(n).c_str(); }
+	static std::int32_t DeD_GenderGet(RE::StaticFunctionTag*, RE::BSFixedString key, std::int32_t def)
+	{
+		return static_cast<std::int32_t>(std::lround(DeD::Downed::GetSingleton().GetSetting(std::string("gender.") + (key.c_str() ? key.c_str() : ""), static_cast<float>(def))));
+	}
+	static void DeD_GenderSet(RE::StaticFunctionTag*, RE::BSFixedString key, std::int32_t v)
+	{
+		const std::string k = std::string("gender.") + (key.c_str() ? key.c_str() : "");
+		SKSE::log::info("[DeDService][GENDER] {} {} -> {} -- S544", k, DeD::Downed::GetSingleton().GetSetting(k, -1.0f), v);
+		DeD::Downed::GetSingleton().SetSetting(k, static_cast<float>(v));
+	}
 	static bool DeD_PanicRelease(RE::StaticFunctionTag*, RE::Actor* a) { return DeD::Downed::GetSingleton().PanicRelease(Id(a)); }   // S369 Y5
 	static void DeD_ScenePacifyBegin(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyBegin(Id(a)); }
 	static void DeD_ScenePacifyEnd(RE::StaticFunctionTag*, RE::Actor* a) { if (a) DeD::Downed::GetSingleton().ScenePacifyEnd(Id(a)); }
@@ -450,6 +483,29 @@ namespace DeD
 	// S413: the play clock's source, and the hold on a timed effect. HoldEffect pushes the end of every running effect of
 	// a_spell on the actor out to a_remain seconds from now and returns how many it held. It never casts: OCum removes the
 	// decals when its effect ENDS, and a second cast ends the first one.
+	// S538 (the user: followers kept in "ongoing scenes" while they just stand there, so Fill Her Up refuses their animations):
+	// may DeD stop the scene this companion is held in? Only the ambient small talk the Story Manager starts between NPCs
+	// (event ADIA / AHEL, quest type None, priority 40 or less), never one the player is in, never a main, guild, DLC or
+	// civil war quest (by EditorID). 0 = no playing scene, 1 = may stop it, 2 = keep it. Logs SCENE-FREE / SCENE-KEEP.
+	static std::int32_t DeD_AmbientSceneVerdict(RE::StaticFunctionTag*, RE::Actor* a, RE::BSFixedString a_why)
+	{
+		RE::BGSScene* sc = nullptr;
+		const std::string why = DeD::SmallTalk::Verdict(a, &sc);   // S538: one rule for DeD
+		if (why == "none" || !sc) return 0;
+		auto* q = sc->parentQuest;
+		const char* qid = q && q->GetFormEditorID() ? q->GetFormEditorID() : "";
+		const bool ok = why.empty();
+		SKSE::log::info("[DeDService] {} {} ({:08X}) for {}: scene {:08X} of quest '{}' {:08X}, phase {}{}{} -- S538", ok ? "SCENE-FREE" : "SCENE-KEEP",
+			a->GetDisplayFullName(), a->GetFormID(), a_why.c_str(), sc->GetFormID(), qid, q ? q->GetFormID() : 0, static_cast<std::int32_t>(sc->currentPhaseIndex),
+			ok ? "" : " - kept: ", why);
+		return ok ? 1 : 2;
+	}
+	// S547: the wider rule, and the stop itself (0 no scene, 1 small talk stopped, 2 left alone)
+	static std::int32_t DeD_FreeFromSmallTalk(RE::StaticFunctionTag*, RE::Actor* a, RE::BSFixedString a_why) { return a ? DeD::SmallTalk::Free(a, a_why.c_str(), true) : 0; }
+	static void DeD_HoldFromSmallTalk(RE::StaticFunctionTag*, RE::Actor* a, bool a_on, RE::BSFixedString a_who)
+	{
+		if (a && !a->IsPlayerRef()) DeD::SmallTalk::Hold(a->GetFormID(), a_on, a_who.c_str());
+	}
 	static float DeD_GetPlaySeconds(RE::StaticFunctionTag*) { return static_cast<float>(Scheduler::GetSingleton().PlaySeconds()); }
 	static std::int32_t DeD_HoldEffect(RE::StaticFunctionTag*, RE::Actor* a, RE::SpellItem* a_spell, float a_remain)
 	{
@@ -660,6 +716,7 @@ namespace DeD
 		a_vm->RegisterFunction("AskAnswer", kScriptName, DeD_AskAnswer);                 // S467b
 		RegisterModuleSignalNatives(a_vm);   // S523: item watch + alias jobs (ModuleSignals.cpp)
 		RegisterSlaveTatsNatives(a_vm);   // S457 L4: the SlaveTats module natives (SlaveTatsNative.cpp)
+		RegisterBodyChartNatives(a_vm);   // S520: the body charts ledger + chart JSON (BodyChart.cpp)
 		a_vm->RegisterFunction("PanelPush", kScriptName, DeD_PanelPush);
 		a_vm->RegisterFunction("PanelSettingResult", kScriptName, DeD_PanelSettingResult);
 		a_vm->RegisterFunction("PanelSetFlag", kScriptName, DeD_PanelSetFlag);
@@ -687,6 +744,14 @@ namespace DeD
 		a_vm->RegisterFunction("IsPairDecoratorNative", kScriptName, DeD_IsPairDecoratorNative); // S451
 		a_vm->RegisterFunction("DefeatPairAllowed", kScriptName, DeD_DefeatPairAllowed);         // S451
 		a_vm->RegisterFunction("DefeatLaneOpen", kScriptName, DeD_DefeatLaneOpen);               // S451
+		a_vm->RegisterFunction("PersonSex", kScriptName, DeD_PersonSex);                         // S544
+		a_vm->RegisterFunction("PairAllowed", kScriptName, DeD_PairAllowed);
+		a_vm->RegisterFunction("PairOpen", kScriptName, DeD_PairOpen);
+		a_vm->RegisterFunction("WhoAllowed", kScriptName, DeD_WhoAllowed);
+		a_vm->RegisterFunction("PairName", kScriptName, DeD_PairName);
+		a_vm->RegisterFunction("PairWords", kScriptName, DeD_PairWords);
+		a_vm->RegisterFunction("GenderGet", kScriptName, DeD_GenderGet);
+		a_vm->RegisterFunction("GenderSet", kScriptName, DeD_GenderSet);
 		a_vm->RegisterFunction("ScenePacifyBegin", kScriptName, DeD_ScenePacifyBegin);
 		a_vm->RegisterFunction("ScenePacifyEnd", kScriptName, DeD_ScenePacifyEnd);
 		a_vm->RegisterFunction("SetRestrained", kScriptName, DeD_SetRestrained);
@@ -708,6 +773,9 @@ namespace DeD
 		a_vm->RegisterFunction("AllowDownedTalk", kScriptName, DeD_AllowDownedTalk);
 		a_vm->RegisterFunction("RestrainFor", kScriptName, DeD_RestrainFor);
 		a_vm->RegisterFunction("ResetDowned", kScriptName, DeD_ResetDowned);
+		a_vm->RegisterFunction("AmbientSceneVerdict", kScriptName, DeD_AmbientSceneVerdict);   // S538
+		a_vm->RegisterFunction("FreeFromSmallTalk", kScriptName, DeD_FreeFromSmallTalk);        // S547
+		a_vm->RegisterFunction("HoldFromSmallTalk", kScriptName, DeD_HoldFromSmallTalk, true);   // S547: a locked set, no frame wait
 		a_vm->RegisterFunction("GetPlaySeconds", kScriptName, DeD_GetPlaySeconds, true);   // S413; S499: an atomic read, no frame wait
 		a_vm->RegisterFunction("HoldEffect", kScriptName, DeD_HoldEffect);           // S413
 		a_vm->RegisterFunction("DomSetting", kScriptName, DeD_DomSetting, true);   // S478

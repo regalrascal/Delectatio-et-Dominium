@@ -5,6 +5,32 @@
   "requiresDll": "DeDDirtyTalk.dll",
   "panel": {
     "tagline": "say it out loud",
+    "home": [
+      { "tab": "card", "icon": "card", "text": "What they are told during a scene." },
+      { "tab": "kinks", "icon": "cuffs", "text": "What excites them." },
+      { "tab": "behav", "icon": "mask", "text": "How they act in bed." },
+      { "tab": "rels", "icon": "people", "text": "What they are to each other." },
+      { "tab": "cues", "icon": "lips", "text": "Their lines as a scene goes on." },
+      { "tab": "custom", "icon": "pencil", "text": "Write your own kinks and lines." },
+      { "tab": "appr", "icon": "walk", "text": "Have them come to you, or go to them." }
+    ],
+    "gender": {"rows": [{"key": "appr.pairing", "default": 0}], "also": [{"key": "appr.from.men", "default": true}, {"key": "appr.from.women", "default": true}, {"key": "appr.to.men", "default": true}, {"key": "appr.to.women", "default": true}]},
+    "tour": {
+      "version": 1,
+      "tryTab": "appr",
+      "steps": [
+        {"tab": "__home", "title": "Dirty Talk", "text": "Gives people better things to say during a scene: what they like, how they act, what they are to each other."},
+        {"tab": "card", "at": "page", "title": "The cue card", "text": "What this person is told during a scene. Open it to see what the AI sees."},
+        {"tab": "kinks", "at": "page", "title": "Kinks", "text": "What excites them. Add or remove any."},
+        {"tab": "behav", "at": "page", "title": "Sexual behavior", "text": "How they act in bed, and whom they are drawn to."},
+        {"tab": "rels", "at": "page", "title": "Relationships", "text": "What people are to each other. Set it by hand, or let DeD read it from the game."},
+        {"tab": "cues", "at": "page", "title": "Reactions", "text": "The lines given as a scene goes on. The Custom page beside it is for writing your own."},
+        {"tab": "appr", "at": "page", "title": "Approaches", "text": "Someone may walk up to another and make a pass. Start one here, whatever the settings say."},
+        {"tab": "__settings", "at": "set:appr.on", "title": "Approaches", "text": "Off at first. Turn it on to let people do this by themselves."},
+        {"tab": "__settings", "at": "set:appr.pc", "title": "NPCs may approach you", "text": "Off, ask first, or on."},
+        {"tab": "__settings", "at": "set:kink.random", "title": "Random kinks", "text": "Gives people you talk with kinks of their own, once."}
+      ]
+    },
     "order": 70,
     "rules": []
   },

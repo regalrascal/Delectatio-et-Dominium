@@ -8,6 +8,29 @@
   ],
   "panel": {
     "tagline": "touch, force, take",
+    "home": [
+      { "tab": "down", "icon": "down", "text": "What to do with someone beaten." },
+      { "tab": "affection", "icon": "heart", "text": "Hugs, kisses and flirting." },
+      { "tab": "forced", "icon": "fist", "text": "Grab, struggle and choke." },
+      { "tab": "sexual", "icon": "hand", "text": "Touch, examine and play." }
+    ],
+    "gender": {"rows": [{"key": "bi.pair", "default": 1}], "creatures": {"key": "cr.victims", "default": 0}},
+    "tour": {
+      "version": 1,
+      "tryTab": "affection",
+      "steps": [
+        {"tab": "__home", "title": "Baka Interactions", "text": "Hugs, kisses, grabs and struggles between two people, each with its own animation. You start them here; people nearby start them on their own."},
+        {"tab": "__home", "at": "page", "title": "The pages", "text": "Affection is gentle. Forced is not, and they may fight back. Sexual is intimate."},
+        {"tab": "affection", "at": "first", "title": "Starting something", "text": "Pick an entry. The menu closes and the animation plays with the person named above."},
+        {"tab": "forced", "at": "first", "title": "Struggles", "text": "QTE marks a struggle: press the keys you are shown to win it. If someone grabs you, the same game lets you break free."},
+        {"tab": "down", "at": "page", "title": "Someone beaten", "text": "Open the menu on someone who is down and a Down page comes first: help them up, tie them up, or decide their fate.", "missing": "say"},
+        {"tab": "affection", "at": "foot:900,901", "title": "Mephala and Molag Bal Mode", "text": "For an hour, people nearby act on each other by themselves. Mephala is sly, Molag Bal is brutal. Best in a crowd."},
+        {"tab": "__settings", "at": "set:bi.playertarget", "title": "NPCs May Target You", "text": "Off at first: nobody starts anything with you. Ask first shows you a box each time."},
+        {"tab": "__settings", "at": "set:bi.pair", "title": "Who with whom", "text": "Who may start something, and with whom, by sex, when people act on their own. Your own choices are never limited."},
+        {"tab": "__settings", "at": "set:es.resistdiff", "title": "Escape Difficulty", "text": "How easily you break free. Higher is easier."},
+        {"tab": "__settings", "at": "set:cr.enable", "title": "Enable Creature Escalation", "text": "Creatures may force themselves on someone who is beaten, if you have animations for it. Turn it off here if you want none of that."}
+      ]
+    },
     "order": 10,
     "rules": [
       {

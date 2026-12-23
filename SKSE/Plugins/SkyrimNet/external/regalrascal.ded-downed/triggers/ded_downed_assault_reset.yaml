@@ -7,9 +7,6 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    It is over, and {{ target }} is left lying where they were taken: beaten back down,
-    whatever strength they had gathered gone again. Narrate the moment after: their state,
-    and the reaction of whoever is near.
     {{ event_data }}
 
 audience: "nearby_npcs"

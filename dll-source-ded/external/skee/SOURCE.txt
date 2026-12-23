@@ -1,0 +1,3 @@
+IPluginInterface.h: RaceMenu / SKEE public plugin interface, unchanged copy of
+https://github.com/expired6978/SKSE64Plugins/blob/master/skee64/IPluginInterface.h (fetched 2026-12-17, S520,
+user-approved). Used by src/BodyChart.cpp to read body morphs (GetBodyMorphs). Included inside namespace SKEE.

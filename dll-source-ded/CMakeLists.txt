@@ -30,7 +30,10 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/SlaveTatsNative.cpp
         src/TattooVision.cpp
         src/Choice.cpp
+        src/SmallTalk.cpp
+        src/Belly.cpp
         src/ModuleSignals.cpp
+        src/BodyChart.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)

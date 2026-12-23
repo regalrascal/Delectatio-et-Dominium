@@ -64,6 +64,9 @@ namespace DT
 			"<holder> is <target>'s husband.",
 			"<holder> is <target>'s wife.",
 			"<holder> was once forced into sex by <target>.",                       // VictimOf ("Rape victim", S481)
+			"<holder> is <target>'s ex-husband.",                                    // S540
+			"<holder> is <target>'s ex-wife.",
+			"<holder> and <target> used to be lovers.",
 		};
 		static_assert(std::size(kDefault) == static_cast<std::size_t>(Role::Count));
 
@@ -95,10 +98,14 @@ namespace DT
 		{
 			if (!Adult(a_actor)) return {};
 			Lines out;
-			for (const auto& t : Store::Get().Held(a_actor)) {
+			const auto held = Store::Get().Held(a_actor);
+			for (const auto& t : held) {
 				if (!Adult(t.target)) continue;
+				// S540: an automatic romance tag gives way to the player's own for the pair, as on the card
+				if (t.source == Source::Auto && CategoryOf(t.role) == Category::Romance &&
+					std::any_of(held.begin(), held.end(), [&](const Tag& x) { return x.target == t.target && x.source == Source::Manual && CategoryOf(x.role) == Category::Romance; })) continue;
 				auto line = BioLine(t.holder, t.target, t.role);
-				if (!line.empty()) out.push_back({ t.target, std::move(line), CategoryOf(t.role) == Category::Romance });
+				if (!line.empty()) out.push_back({ t.target, std::move(line), CategoryOf(t.role) == Category::Romance && t.source != Source::Manual });   // S540: a tag the player set always shows
 			}
 			return out;
 		}

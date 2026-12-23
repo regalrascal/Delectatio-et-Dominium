@@ -43,6 +43,15 @@ namespace DT
 		std::vector<std::uint32_t> positions;    // OStim: position -> actor
 		std::set<std::uint32_t>    victims, subs;
 		bool                       nonConsent = false;
+		// S534: OStimNet 2.11's thread type ("sexual", "care", "dance", "" = none). A hug or a dance stays in Scenes() (its
+		// people are busy), but has no cards, no turns, no tags and no MARAS
+		std::string                type;
+		bool                       typeKnown = false;    // the type was read, or there is nothing to ask
+		bool                       sex = true;           // false = care / dance, or the type is not known yet
+		std::string                typeLogged;
+		bool                       intentKnown = false;  // OStimNet answered the intent once
+		bool                       dedRecord = true;     // DeD's stored scene number (SNBaka.SceneTid) may name the victim here
+		bool                       recordLogged = false;
 		int                        stageHint = -1;   // S494k: SexLab P+ stage: 0 the first, 1 a middle one, 2 a climax or the last (-1 = unknown)
 
 		bool Has(std::uint32_t a_actor) const;
@@ -67,6 +76,7 @@ namespace DT
 	struct MarasTie { std::uint32_t other = 0; std::string status; bool open = false; };
 	std::vector<MarasTie> MarasTiesOf(std::uint32_t a_actor);   // any thread; partners and exes from the cache (a stale one is read again)
 	bool MarasHasPair(std::uint32_t a_one, std::uint32_t a_two);   // any thread: MARAS has a record for the pair
+	bool MarasRead(std::uint32_t a_actor);   // S540: MARAS's records of this actor have arrived (or MARAS is not read)
 	int  MarasCheating(std::uint32_t a_one, std::uint32_t a_two);  // MARAS's IsRelationshipCheating, cached: -1 unknown
 	bool MarasPartnerIn(std::uint32_t a_watcher, const std::vector<std::uint32_t>& a_actors);   // a closed MARAS partner is among them
 	struct MarasCatchInfo { std::uint64_t seq = 0; double at = 0.0; bool open = false; std::uint32_t cheater = 0, partner = 0, victim = 0; };
@@ -83,6 +93,9 @@ namespace DT
 	// own won struggle) does not count, so a running approach is stopped by a defeat but not by its own struggle.
 	std::string DeDStateWhy(std::uint32_t a_actor);
 	std::string DeDDefeatWhy(std::uint32_t a_actor);
+	int  PersonSex(RE::Actor* a);   // S544: 0 a man, 1 a woman, 2 either - for who with whom, not for bodies or pronouns
+	int  SmallTalk(RE::Actor* a, const char* a_why, bool a_act);   // S547: 0 no scene, 1 small talk (stopped when a_act), 2 another scene
+	bool DeDDownedNow(std::uint32_t a_actor);   // S534: on the ground now (phase Downed)
 
 	// Arousal column (D-DT8 edges, D-DT55 orgasm floor): 0 low, 1 slightly, 2 fully. a_value = the number used.
 	double OrgasmAt(std::uint32_t a_actor);   // ProbeNow() of the actor's last orgasm in the running scene, 0 = none

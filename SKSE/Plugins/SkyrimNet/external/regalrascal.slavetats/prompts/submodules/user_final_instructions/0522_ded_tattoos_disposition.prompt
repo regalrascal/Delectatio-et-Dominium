@@ -35,9 +35,11 @@
     (psc side): get_ded_marks_any always returns well-formed JSON.
     Suggestion block = REGISTER DRAFT (the user's pen; release's last
     text additions); first enabled render IS the probe (clean = LIVE;
-    error box = escalate). #}{% set dedany = get_ded_marks_any(npc.UUID) %}
+    error box = escalate).
+    S535c: the bystander only. get_ded_marks_any never answers with the
+    observer themself any more, and the text names who wears the marks. #}{% set dedany = get_ded_marks_any(npc.UUID) %}
 {% if dedany and dedany.any %}
-Your own arousal is a fact in this scene (it rides your character facts). When reacting to the visible tattoos, pick the register that fits YOU as read in this moment — any of these may read true, and only you know which:
+Your own arousal is a fact in this scene (it rides your character facts). When reacting to the visible tattoos on {{ default(dedany.nearest, "the marked person") }}, pick the register that fits YOU as read in this moment — any of these may read true, and only you know which:
 - Run hot: open admiration and appetite; the marks on their skin hold your gaze and you make no effort to hide it.
 - Intrigued: curiosity and appraising interest, reading the marks and what they say about the one wearing them.
 - Taken aback: scandal, disapproval, or quiet contempt for what is written on their skin.

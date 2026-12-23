@@ -42,6 +42,32 @@ namespace DeD::MySettings
 			return s.substr(b, e - b + 1);
 		}
 
+		// S544: settings that were replaced. An old key is turned into its new one, unless the new one is there already; the old line
+		// is dropped (the next write of the file leaves it out). Later updates add rows here.
+		struct Moved { const char* module; const char* from; const char* to; std::vector<int> map; };
+		void MoveOldKeys()
+		{
+			static const std::vector<Moved> moved{
+				{ "baka", "bi.targetsex", "bi.pair", { 1, 3, 0 } },             // only women / male aggressors / anything goes
+				{ "gs-poses", "gs.gender", "gs.who", { 1, 0, 0 } },             // female only / curated / all poses
+				{ "gs-poses", "gs.gender", "gs.menposes", { 0, 0, 1 } },
+				{ "dirtytalk", "appr.pair", "appr.pairing", { 0, 7, 8, 1, 3 } },
+			};
+			const std::vector<Entry> old = g_entries;
+			for (const auto& e : old)
+				for (const auto& m : moved) {
+					if (e.module != m.module || e.key != m.from) continue;
+					const std::string digits = e.value.front() == '"' ? e.value.substr(1) : e.value;
+					const int v = std::atoi(digits.c_str());
+					if (v < 0 || v >= static_cast<int>(m.map.size())) continue;
+					if (std::any_of(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.module == m.module && x.key == m.to; })) continue;
+					g_entries.push_back({ m.module, m.to, std::to_string(m.map[v]) });
+					SKSE::log::info("{} {}.{} = {} is now {} = {} -- S544", kTag, m.module, m.from, e.value, m.to, m.map[v]);
+				}
+			std::erase_if(g_entries, [&](const Entry& x) {
+				return std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return x.module == m.module && x.key == m.from; }); });
+		}
+
 		// Reads the file into g_entries (lock held). A missing file = none.
 		void ReadFile()
 		{
@@ -63,6 +89,7 @@ namespace DeD::MySettings
 				std::erase_if(g_entries, [&](const Entry& x) { return x.module == e.module && x.key == e.key; });
 				g_entries.push_back(std::move(e));
 			}
+			MoveOldKeys();
 		}
 
 		// Writes g_entries (lock held): sections in the order first met, the rows in the order set.

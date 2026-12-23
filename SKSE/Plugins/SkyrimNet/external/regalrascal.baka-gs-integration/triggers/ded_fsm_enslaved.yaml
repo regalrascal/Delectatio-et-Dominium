@@ -8,7 +8,7 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ target }} is now {% if originator %}{{ originator }}'s{% else %}someone's{% endif %} slave. Whoever is near reacts to it, in character.
+    {{ target }} is now {% if originator %}{{ originator }}'s{% else %}someone's{% endif %} slave.
 
 audience: "nearby_npcs"
 

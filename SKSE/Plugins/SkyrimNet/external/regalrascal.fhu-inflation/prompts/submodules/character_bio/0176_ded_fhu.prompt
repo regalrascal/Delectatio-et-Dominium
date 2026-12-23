@@ -15,14 +15,47 @@
    state; freshness_s is always an Int >= 0; prompt_show is always 0 or
    1; band is always "noticeable" or "heavy"; the band floors default to
    the MCM sliders (30%/60%) with safe fallbacks when the host is absent.
-   The self/other split: the SELF branch renders the subject's own
+   S535 (user request): the subject's OWN body is no longer windowed and no
+   longer the self branch: inf.own (psc _OwnBodyJson) renders in every
+   prompt of theirs -- how full, where, whether a creature left it, and
+   whether it is about to come out (FHU's own hold time). The window below
+   is for the sight of SOMEONE ELSE only.
+   The self/other split before that: the SELF branch rendered the subject's own
    swelling; the OTHER branch renders the nearest in-band inflated actor
    in the subject's cell. Branch texts below are STRATEGIST DRAFT
    (register entry 36) — the user's ruling gates INSTALL; first enabled
    render IS the probe (clean = LIVE; error box = escalate). #}
 {% if actorUUID and actorUUID != 0 %}
 {% set inf = get_ded_inflation(actorUUID) %}
-{% if inf and inf.present %}
+{# S545: DeDService holds the present state (native, never one answer behind): the same lines, finished. "none" = they carry
+   nothing; empty = not known there, so the script's own facts below are used. #}
+{% set dedBelly = get_ded_belly(actorUUID) %}
+{% if dedBelly != "" and dedBelly != "none" %}
+{{ dedBelly }}
+{% endif %}
+{% if dedBelly == "" and inf and existsIn(inf, "own") %}
+{% set own = inf.own %}
+## Your Body
+{% if own.level == 4 %}
+Your own belly is stretched past what it can hold, round, taut and aching with the cum inside you.
+{% else if own.level == 3 %}
+Your own belly is hugely swollen, heavy and taut with the cum inside you (about {{ own.pct }}% of all you can hold). Nobody could miss it.
+{% else if own.level == 2 %}
+Your own belly is visibly swollen with the cum inside you (about {{ own.pct }}% of all you can hold). It shows, and you feel its weight when you move.
+{% else %}
+You can feel cum inside you, though not enough to show.
+{% endif %}
+{% for o in own.organs %}
+{% set where = "womb" %}
+{% if o.id == "colon" %}{% set where = "bowels" %}{% else if o.id == "stomach" %}{% set where = "stomach" %}{% endif %}
+- Your {{ where }}: {% if o.size == 4 %}overfull{% else if o.size == 3 %}nearly full{% else if o.size == 2 %}heavy, about half full{% else %}a little{% endif %}{% if o.from.names != "" %}, {% if o.from.mixed == 1 %}some of it {% endif %}left by a creature ({{ o.from.names }}){% endif %}.{% if o.hold == 2 %} It is coming out of you right now and you cannot stop it.{% else if o.hold == 1 %} You cannot hold it much longer: it wants out soon.{% else if o.hold == 3 %} It wants out, but your plug keeps it in.{% endif %}
+
+{% endfor %}
+{% if own.level > 1 %}
+This is your body, felt from the inside. When the swollen belly comes up, it is yours: say "my belly", and never remark on it as if you were looking at someone else.
+{% endif %}
+{% endif %}
+{% if inf and inf.present and not inf.self %}
 {% set show = default(inf.prompt_show, 1) %}
 {% if not isNumber(show) %}
 {% set show = 1 %}
@@ -32,25 +65,8 @@
 {% set fr = 0 %}
 {% endif %}
 {% if show == 1 %}
-{% if inf.self %}
-## Your Body
-{% if inf.band == "heavy" %}
-{% if fr < 600 %}
-Your belly is hugely distended and still swelling — the heavy, taut roundness of it strains with every breath.
-{% else %}
-Your belly remains hugely distended — the heavy swell has settled in and refuses to go down.
-{% endif %}
-{% else %}
-{% if fr < 600 %}
-Your belly is noticeably swollen and still filling — a warm, weighted fullness you can feel with every step.
-{% else %}
-Your belly stays noticeably swollen — the lingering fullness has not gone down.
-{% endif %}
-{% endif %}
-{% else %}
 ## Who Is Nearby
 {{ default(inf.name, "The swollen person") }} {% if inf.band == "heavy" %}is hugely distended, belly heavy and taut with the swelling{% else %}has a noticeably swollen belly{% endif %}{% if fr < 600 %}, and it is still filling{% else %}, the swelling long since settled in{% endif %}.
-{% endif %}
 {% endif %}
 {% endif %}
 {% endif %}

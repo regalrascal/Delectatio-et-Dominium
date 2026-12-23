@@ -14,7 +14,7 @@ namespace PA::S
         "NPC Head [Head]", "NPC L UpperArm [LUar]", "NPC L Forearm [LLar]", "NPC L Hand [LHnd]", "NPC L Finger20 [LF20]",
         "NPC R UpperArm [RUar]", "NPC R Forearm [RLar]", "NPC R Hand [RHnd]", "NPC R Finger20 [RF20]",
         "NPC L Thigh [LThg]", "NPC L Calf [LClf]", "NPC L Foot [Lft ]", "NPC R Thigh [RThg]", "NPC R Calf [RClf]",
-        "NPC R Foot [Rft ]"
+        "NPC R Foot [Rft ]", "NPC L Toe0 [LToe]", "NPC R Toe0 [RToe]"
     };
     // Skyrim: Spine -> Spine1 -> Spine2 -> {Neck -> Head, Clavicles -> UpperArms ...}; Pelvis -> Thighs. Spine is not
     // under Pelvis (both hang off COM), so rotating Spine never moves the legs and the other way round.
@@ -22,7 +22,7 @@ namespace PA::S
         -1, -1, Spine, Spine1, Spine2, Neck,
         Spine2, LUpper, LFore, LHand,
         Spine2, RUpper, RFore, RHand,
-        Pelvis, LThigh, LCalf, Pelvis, RThigh, RCalf
+        Pelvis, LThigh, LCalf, Pelvis, RThigh, RCalf, LFoot, RFoot
     };
 
     namespace
@@ -550,6 +550,335 @@ namespace PA::S
             a_x.res->notes.emplace_back(b);
         }
 
+        // ---- S524: kind "shared" ----
+        // Most Baka pairs are authored with both actors on ONE spot (read from the clips 2026-12-18): the clip itself
+        // holds the spacing, and the hand-to-body contacts are exact when both play at the same place and height. So
+        // the wanted contact is never guessed: every frame both animated poses are put back into the authored frame at
+        // height 1.0, the touching points are read there, and the real bodies (their real heights, wherever they ended
+        // up) are posed until the same points touch again.
+        struct Shared
+        {
+            Pose a, b;  // the authored frame: a at the origin facing +y, both at height 1.0
+        };
+
+        V3 ToLocal(const Pose& p, const V3& v)
+        {
+            const V3 d = (v - p.root - V3{ 0, 0, p.lift }) * (1.0f / std::max(0.05f, p.scale));
+            return { d.Dot(RightOf(p.fwd)), d.Dot(p.fwd), d.z };
+        }
+
+        Pose ToAuthored(const Pose& p, const V3& a_at, float a_rotDeg)
+        {
+            Pose        o = p;
+            const float th = Deg(a_rotDeg);
+            const V3    f{ std::sin(th), std::cos(th), 0.0f };
+            const V3    r = RightOf(f);
+            const auto  put = [&](const V3& v) {
+                const V3 l = ToLocal(p, v);
+                return a_at + r * l.x + f * l.y + V3{ 0, 0, l.z };
+            };
+            for (int j = 0; j < kJoints; ++j)
+                if (p.has[j])
+                    o.p[j] = put(p.p[j]);
+            if (p.hasMouth)
+                o.mouth = put(p.mouth);
+            o.root = a_at;
+            o.fwd = f;
+            o.scale = 1.0f;
+            return o;
+        }
+
+        // The partner pieces a hand can rest on. kind 0 torso (radius by level), 1 arm, 2 thigh, 3 calf, 4 hand, 5 head.
+        struct TSeg
+        {
+            int   j0, j1, kind;
+            float lvl0;
+        };
+        const TSeg kTouch[] = {
+            { Pelvis, Spine, 0, 0.0f }, { Spine, Spine1, 0, 1.0f }, { Spine1, Spine2, 0, 2.0f }, { Spine2, Neck, 0, 3.0f },
+            { Neck, Head, 5, 0 }, { Head, Head, 5, 1 },
+            { LUpper, LFore, 1, 1 }, { LFore, LHand, 1, 2 }, { LHand, LFinger, 4, 0 },
+            { RUpper, RFore, 1, 1 }, { RFore, RHand, 1, 2 }, { RHand, RFinger, 4, 0 },
+            { LThigh, LCalf, 2, 0 }, { LCalf, LFoot, 3, 0 }, { RThigh, RCalf, 2, 0 }, { RCalf, RFoot, 3, 0 }
+        };
+
+        struct Touch
+        {
+            int   seg{ -1 };
+            float t{}, surf{ 1e9f }, w{};
+            V3    off{};  // authored: touched point -> palm, in the partner's frame at height 1.0 (right, ahead, up)
+            float z{};    // authored height of the palm
+        };
+
+        Touch FindTouch(const Pose& a_x, int a_side, const Pose& a_y, const Body& a_by, float a_dist)
+        {
+            Touch    best;
+            const int ha = a_side ? RHand : LHand;
+            if (!a_x.has[ha])
+                return best;
+            const V3 palm = PalmOf(a_x, a_side);
+            const V3 right = RightOf(a_y.fwd);
+            for (int i = 0; i < static_cast<int>(std::size(kTouch)); ++i) {
+                const TSeg& s = kTouch[i];
+                if (!a_y.has[s.j0] || !a_y.has[s.j1])
+                    continue;
+                const V3    p0 = a_y.p[s.j0], ax = a_y.p[s.j1] - p0;
+                const float L2 = ax.Dot(ax);
+                const float t = L2 < 1e-4f ? 0.0f : std::clamp((palm - p0).Dot(ax) / L2, 0.0f, 1.0f);
+                const V3    d = palm - (p0 + ax * t);
+                float       r = 0.0f;
+                switch (s.kind) {
+                case 0: {
+                    const V3 h = d.Flat();
+                    r = TorsoR(a_by, s.lvl0 + t, h.Dot(a_y.fwd), h.Dot(right), 0.0f);
+                    break;
+                }
+                case 1: r = s.lvl0 == 1 ? a_by.upperArmR : a_by.foreArmR; break;
+                case 2: r = a_by.thighR; break;
+                case 3: r = a_by.calfR; break;
+                case 4: r = 1.5f; break;
+                default: r = s.lvl0 == 1 ? a_by.headR + 3.0f : a_by.neckR; break;
+                }
+                const float surf = d.Len() - r;
+                if (surf < best.surf)
+                    best = { i, t, surf, 0.0f, { d.Dot(right), d.Dot(a_y.fwd), d.z }, palm.z };
+            }
+            if (best.seg < 0 || best.surf >= a_dist)
+                best.w = 0.0f;
+            else
+                best.w = best.surf < 0.6f * a_dist ? 1.0f : std::clamp((a_dist - best.surf) / (0.4f * a_dist), 0.0f, 1.0f);
+            return best;
+        }
+
+        // Where the palm belongs on the partner as posed right now.
+        V3 TouchPoint(const Touch& a_t, const W& a_y)
+        {
+            const TSeg& s = kTouch[a_t.seg];
+            const Pose& Y = a_y.pose;
+            const V3    q = Y.p[s.j0] + (Y.p[s.j1] - Y.p[s.j0]) * a_t.t;
+            const V3    o = RightOf(Y.fwd) * a_t.off.x + Y.fwd * a_t.off.y + V3{ 0, 0, a_t.off.z };
+            return q + a_y.c[s.j0] * (o * Y.scale);
+        }
+
+        bool Standing(const Pose& a_ref) { return a_ref.has[Pelvis] && a_ref.p[Pelvis].z > 58.0f; }
+        bool Planted(const Pose& a_ref, int a_foot) { return a_ref.has[a_foot] && a_ref.p[a_foot].z < 9.0f; }
+
+        // His kiss knee bend, for any standing scene: the body sinks, the feet keep their animated place.
+        float BendKnees(W& a_w, float a_down)
+        {
+            if (a_down < 0.2f)
+                return 0.0f;
+            const V3 fl = a_w.pose.p[LFoot], fr = a_w.pose.p[RFoot];
+            Shift(a_w, { 0, 0, -a_down });
+            TwoBone(a_w, LThigh, LCalf, LFoot, fl, a_w.pose.fwd, true);
+            TwoBone(a_w, RThigh, RCalf, RFoot, fr, a_w.pose.fwd, true);
+            return a_down;
+        }
+
+        // Tiptoe: the body rises, each foot pitches about its toes, which stay flat on the ground where they were.
+        float Tiptoe(W& a_w, float a_up)
+        {
+            auto& P = a_w.pose.p;
+            if (a_up < 0.2f || !a_w.pose.has[LToe] || !a_w.pose.has[RToe])
+                return 0.0f;
+            struct F
+            {
+                int th, ca, fo, to;
+                V3  ankle;
+                M3  pitch;
+                V3  toe;
+            };
+            F f[2] = { { LThigh, LCalf, LFoot, LToe, {}, {}, {} }, { RThigh, RCalf, RFoot, RToe, {}, {}, {} } };
+            for (auto& k : f) {
+                const V3    v = P[k.fo] - P[k.to];
+                const V3    u = v.Flat().Norm();
+                const float R = v.Len();
+                if (R < 1.0f || u.Len() < 0.5f)
+                    return 0.0f;
+                const float a0 = std::asin(std::clamp(v.z / R, -1.0f, 1.0f));
+                const float a1 = std::asin(std::clamp((v.z + a_up) / R, -1.0f, 0.95f));
+                k.pitch = AxisAngle(u.Cross({ 0, 0, 1 }), std::max(0.0f, a1 - a0));
+                k.toe = P[k.to];
+                k.ankle = k.toe + k.pitch * v;
+            }
+            Shift(a_w, { 0, 0, a_up });
+            for (auto& k : f) {
+                TwoBone(a_w, k.th, k.ca, k.fo, k.ankle, a_w.pose.fwd, true);
+                Rotate(a_w, k.fo, k.pitch);
+                Rotate(a_w, k.to, a_w.c[k.to].T());  // the toes stay flat
+            }
+            return a_up;
+        }
+
+        // If the clip has this actor looking at the partner, keep the eyes on the partner's real face.
+        float AimHead(W& a_x, const Pose& a_rx, const W& a_y, const Pose& a_ry, float a_maxDeg)
+        {
+            if (!a_rx.has[Head] || !a_ry.has[Head] || !a_rx.hasMouth)
+                return 0.0f;
+            const V3 look = (a_rx.mouth - a_rx.p[Head]).Norm();
+            const V3 to = (a_ry.p[Head] - a_rx.p[Head]).Norm();
+            if (look.Dot(to) < 0.5f)
+                return 0.0f;  // not looking at the partner's face: leave the head as animated
+            const float lx = to.Dot(RightOf(a_rx.fwd)), ly = to.Dot(a_rx.fwd);
+            const V3    was = RightOf(a_x.pose.fwd) * lx + a_x.pose.fwd * ly + V3{ 0, 0, to.z };
+            const V3    now = (a_y.pose.p[Head] - a_x.pose.p[Head]).Norm();
+            M3          d = Arc(was, now);
+            float       ang = Angle(d);
+            if (ang < Deg(1.5f))
+                return 0.0f;
+            if (ang > Deg(a_maxDeg)) {
+                d = Scaled(d, Deg(a_maxDeg) / ang);
+                ang = Deg(a_maxDeg);
+            }
+            if (a_x.pose.has[Neck]) {
+                Rotate(a_x, Neck, Scaled(d, 0.4f));
+                Rotate(a_x, Head, Scaled(d, 0.6f));
+            } else {
+                Rotate(a_x, Head, d);
+            }
+            return ang * 180.0f / kPi;
+        }
+
+        struct HandDone
+        {
+            float before{ -1.0f }, after{ -1.0f }, share{}, lean{};
+            bool  capped{};
+        };
+
+        void PlaceHand(W& a_x, const Pose& a_rx, int a_side, const Touch& a_t, W& a_y, const Pose& a_ry, const Settings& a_set, bool a_last, HandDone& a_out)
+        {
+            if (a_t.w <= 0.0f)
+                return;
+            const int up = a_side ? RUpper : LUpper, fo = a_side ? RFore : LFore, ha = a_side ? RHand : LHand;
+            auto&     P = a_x.pose.p;
+            if (!a_x.pose.has[up] || !a_x.pose.has[fo] || !a_x.pose.has[ha])
+                return;
+            const V3 goal = TouchPoint(a_t, a_y);
+            V3       miss = goal - PalmOf(a_x.pose, a_side);
+            if (a_out.before < 0.0f)
+                a_out.before = miss.Len();
+            if (miss.Len() > a_set.maxHandMove * a_x.pose.scale) {
+                a_out.capped = true;
+                a_out.after = miss.Len();
+                return;
+            }
+            const V3 want = PalmOf(a_x.pose, a_side) + miss * a_t.w;
+            a_out.lean = std::max(a_out.lean, HandReach(a_x, a_side, want));
+            const V3    move = want - PalmOf(a_x.pose, a_side);
+            const float armR = a_x.body->upperArmR * a_x.pose.scale;
+            // the arm may lie against the partner as deep as the animation itself has it, never deeper
+            const float ref = ArmPen(a_rx.p[up], a_rx.p[fo], a_rx.p[ha], a_x.body->upperArmR, a_ry, *a_y.body) * a_y.pose.scale;
+            const float pen0 = ArmPen(P[up], P[fo], P[ha], armR, a_y.pose, *a_y.body);
+            const float tol = std::max({ pen0, ref, 1.5f * a_x.pose.scale }) * 1.25f + 2.0f;  // the contact is authored: be lenient
+            float       share = 0.0f;
+            for (float s : { 1.0f, 0.8f, 0.6f, 0.4f, 0.2f }) {
+                V3 el, wr;
+                IkPreview(P[up], P[fo], P[ha], P[ha] + move * s, el, wr);
+                if (ArmPen(P[up], el, wr, armR, a_y.pose, *a_y.body) <= tol) {
+                    share = s;
+                    break;
+                }
+            }
+            if (share > 0.0f)
+                TwoBone(a_x, up, fo, ha, P[ha] + move * share, a_x.pose.fwd * -1.0f, true);
+            a_out.share = share;
+            if (a_last)
+                a_out.after = (TouchPoint(a_t, a_y) - PalmOf(a_x.pose, a_side)).Len();
+        }
+
+        void SolveShared(W& wa, W& wb, const ContactGate& a_gate, const Settings& a_set, Result& r)
+        {
+            char        buf[420];
+            if (wa.pose.size > 0.05f)
+                wa.pose.scale = wa.pose.size;
+            if (wb.pose.size > 0.05f)
+                wb.pose.scale = wb.pose.size;
+            const Pose  refA = ToAuthored(wa.pose, {}, 0.0f);
+            const Pose  refB = ToAuthored(wb.pose, a_gate.rel, a_gate.relRot);
+            const float avgS = 0.5f * (wa.pose.scale + wb.pose.scale);
+
+            // 1) place: where b should stand for this clip pair, from a's real place and facing
+            const V3    ra = RightOf(wa.pose.fwd);
+            const V3    at = wa.pose.root + (ra * a_gate.rel.x + wa.pose.fwd * a_gate.rel.y) * avgS;
+            const V3    err = (at - wb.pose.root).Flat();
+            const float th = Deg(a_gate.relRot);
+            const V3    wantF = wa.pose.fwd * std::cos(th) + ra * std::sin(th);
+            const float turn = std::acos(std::clamp(wantF.Dot(wb.pose.fwd), -1.0f, 1.0f)) * 180.0f / kPi;
+            if (err.Len() > a_gate.maxErr * avgS || turn > 35.0f) {
+                std::snprintf(buf, sizeof(buf), "not aligned: S524 placement off by %.1f units, %.0f deg", err.Len(), turn);
+                r.summary = buf;
+                return;
+            }
+            const char* who = "off";
+            if (a_set.poseSlide) {
+                who = "nobody";
+                if (wb.pose.canMove) {
+                    Shift(wb, err);
+                    who = "B";
+                } else if (wa.pose.canMove) {
+                    Shift(wa, err * -1.0f);
+                    who = "A";
+                }
+            }
+
+            // 2) the authored touches, and the height they happen at
+            Touch tA[2], tB[2];
+            float zs = 0.0f, zw = 0.0f;
+            for (int s = 0; s < 2; ++s) {
+                tA[s] = FindTouch(refA, s, refB, *wb.body, a_set.poseContactDist);
+                tB[s] = FindTouch(refB, s, refA, *wa.body, a_set.poseContactDist);
+                zs += tA[s].z * tA[s].w + tB[s].z * tB[s].w;
+                zw += tA[s].w + tB[s].w;
+            }
+            const float zc = zw > 0.1f ? zs / zw : 100.0f;
+
+            // 3) legs: at that height the taller body (or the one in heels) is this much too high; knees and toes each take
+            // a share. No touch in the clip right now = nothing to reach, the legs stay as animated.
+            const float touch = std::min(1.0f, zw);
+            const float gap = ((wa.pose.scale - wb.pose.scale) * zc + wa.pose.lift - wb.pose.lift) * touch;
+            W&          T = gap > 0.0f ? wa : wb;
+            W&          L = gap > 0.0f ? wb : wa;
+            const Pose& rT = gap > 0.0f ? refA : refB;
+            const Pose& rL = gap > 0.0f ? refB : refA;
+            const float g = std::fabs(gap);
+            float       knee = 0.0f, toe = 0.0f;
+            if (a_set.poseKnees && Standing(rT) && T.pose.has[LFoot] && T.pose.has[RFoot])
+                knee = BendKnees(T, std::min(a_set.poseKneeShare * g, a_set.kneeMax * T.pose.scale));
+            if (a_set.poseTiptoe && Standing(rL) && Planted(rL, LFoot) && Planted(rL, RFoot))
+                toe = Tiptoe(L, std::min(a_set.poseTiptoeShare * g, a_set.poseTiptoeMax * L.pose.scale));
+
+            // 4) heads, 5) arms (two passes: a hand can rest on an arm that moves too)
+            float hA = 0.0f, hB = 0.0f;
+            if (a_set.poseHead) {
+                hA = AimHead(wa, refA, wb, refB, a_set.poseHeadMax);
+                hB = AimHead(wb, refB, wa, refA, a_set.poseHeadMax);
+            }
+            HandDone dA[2], dB[2];
+            if (a_set.poseArms) {
+                for (int pass = 0; pass < 2; ++pass) {
+                    for (int s = 0; s < 2; ++s) PlaceHand(wb, refB, s, tB[s], wa, refA, a_set, pass == 1, dB[s]);
+                    for (int s = 0; s < 2; ++s) PlaceHand(wa, refA, s, tA[s], wb, refB, a_set, pass == 1, dA[s]);
+                }
+            }
+
+            std::snprintf(buf, sizeof(buf),
+                "S524 shared: place off %.1f (slide %s), %.0f deg; heights %.3f / %.3f, heels %.1f / %.1f, touch %.2f, gap %.1f at z %.0f: knees %s %.1f, tiptoe %s %.1f; head A %.0f B %.0f deg",
+                err.Len(), who, turn, wa.pose.scale, wb.pose.scale, wa.pose.lift, wb.pose.lift, touch, g, zc, gap > 0.0f ? "A" : "B", knee, gap > 0.0f ? "B" : "A", toe, hA, hB);
+            r.summary = buf;
+            const auto note = [&](W& w, const char* tag, int s, const Touch& t, const HandDone& d) {
+                if (t.seg < 0)
+                    return;
+                const char* j0 = kNodeNames[kTouch[t.seg].j0] + 4;
+                std::snprintf(buf, sizeof(buf), "S524 %s %c palm on %s (authored gap %.1f, w %.2f): off %.1f -> %.1f, share %.1f, lean %.0f%s", tag,
+                    s ? 'R' : 'L', j0, t.surf, t.w, d.before, d.after, d.share, d.lean, d.capped ? ", too far, left as animated" : "");
+                w.res->notes.emplace_back(buf);
+            };
+            for (int s = 0; s < 2; ++s) {
+                note(wa, "A", s, tA[s], dA[s]);
+                note(wb, "B", s, tB[s], dB[s]);
+            }
+        }
+
         void Emit(W& a_w)
         {
             std::vector<int> js;
@@ -614,6 +943,7 @@ namespace PA::S
         if (a_s == "backhug") return Kind::BackHug;
         if (a_s == "hold") return Kind::Hold;
         if (a_s == "contact") return Kind::Contact;
+        if (a_s == "shared") return Kind::Shared;
         return Kind::None;
     }
 
@@ -693,6 +1023,12 @@ namespace PA::S
         wa.res = &r.a, wb.res = &r.b;
         if (a_kind == Kind::None)
             return r;
+        if (a_kind == Kind::Shared) {  // S524: its own gate, its own pieces
+            SolveShared(wa, wb, gate, a_set, r);
+            Emit(wa);
+            Emit(wb);
+            return r;
+        }
         char        buf[256];
         const float avgS = 0.5f * (a_a.scale + a_b.scale);
         Settings    set = a_set;

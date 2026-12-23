@@ -50,6 +50,9 @@ namespace DT
 			{ Role::Husband, "husband", "Husband", Category::Romance },
 			{ Role::Wife, "wife", "Wife", Category::Romance },
 			{ Role::VictimOf, "victimof", "Rape victim", Category::Violation },   // S481 (the user): a listed tag, Rapist's counterpart
+			{ Role::ExHusband, "exhusband", "Ex-husband", Category::Romance },   // S540 (the user)
+			{ Role::ExWife, "exwife", "Ex-wife", Category::Romance },
+			{ Role::ExLover, "exlover", "Ex-lover", Category::Romance },
 		};
 		static_assert(std::size(kRoles) == static_cast<std::size_t>(Role::Count));
 
@@ -109,10 +112,11 @@ namespace DT
 	{
 		switch (a_role) {
 		case Role::Friend: case Role::Ally: case Role::Lover: case Role::Enemy: case Role::Nemesis: case Role::ArchNemesis:
-		case Role::Cousin:
+		case Role::Cousin: case Role::ExLover:
 			return a_role;
 		case Role::Brother: case Role::Sister: return a_f ? Role::Sister : Role::Brother;
 		case Role::Husband: case Role::Wife: return a_f ? Role::Wife : Role::Husband;
+		case Role::ExHusband: case Role::ExWife: return a_f ? Role::ExWife : Role::ExHusband;   // S540
 		case Role::Father: case Role::Mother: return a_f ? Role::Daughter : Role::Son;
 		case Role::Son: case Role::Daughter: return a_f ? Role::Mother : Role::Father;
 		case Role::Uncle: case Role::Aunt: return a_f ? Role::Niece : Role::Nephew;

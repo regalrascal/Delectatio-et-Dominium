@@ -32,6 +32,9 @@ namespace DeD
 			a_m.hasPanel = true;
 			a_m.tagline  = p.value("tagline", std::string{});
 			a_m.settingsVia = p.value("settingsVia", std::string{});
+			if (const auto h = p.find("home"); h != p.end() && h->is_array()) a_m.home = h->dump();   // S536
+			if (const auto h = p.find("tour"); h != p.end() && h->is_object()) a_m.tour = h->dump();       // S544
+			if (const auto h = p.find("gender"); h != p.end() && h->is_object()) a_m.gender = h->dump();
 			a_m.order    = p.value("order", 100);
 			for (const auto& r : p.value("rules", nlohmann::json::array())) {
 				if (!r.is_object()) continue;

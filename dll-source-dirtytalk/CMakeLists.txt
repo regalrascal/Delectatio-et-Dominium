@@ -13,6 +13,8 @@ add_commonlibsse_plugin(${PROJECT_NAME}
         src/Bio.cpp
         src/Dynamic.cpp
         src/Maras.cpp
+        src/Checks.cpp
+        src/Cues.cpp
         src/Sources.cpp
         src/Kinks.cpp
         src/Custom.cpp

@@ -8,7 +8,7 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ target }} has been sold to a new master{% if originator %}, {{ originator }}{% endif %}. Whoever is near reacts to it, in character.
+    {{ target }} has been sold to a new master{% if originator %}, {{ originator }}{% endif %}.
 
 audience: "nearby_npcs"
 

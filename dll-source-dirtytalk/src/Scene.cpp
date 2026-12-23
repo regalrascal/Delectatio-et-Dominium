@@ -24,6 +24,7 @@ namespace DT
 		RE::TESQuest*   g_slQuest = nullptr;
 		bool g_pplus = false, g_ostimNet = false, g_fhu = false, g_cum = false, g_baka = false, g_tats = false, g_service = false;
 		float g_fhuMax = 0.0f;
+		int   g_typeFn = 0;   // S534: OStimNet.GetThreadType (2.11): 0 not asked this load, 1 there, -1 missing (not asked again)
 		const DeDDowned::Api1* g_downed = nullptr;
 
 		std::vector<SceneInfo> g_scenes;
@@ -161,8 +162,25 @@ namespace DT
 					auto* sc = Find(false, tid);
 					if (!sc) return;
 					sc->intent = Low(r.text);
+					sc->intentKnown = true;   // S534
 					sc->nonConsent = sc->intent == "aggressive";
 				}, std::int32_t(tid));
+				if (g_typeFn >= 0) {   // S534: a hug or a dance is no sex scene. 2.10.3 has no such function: every scene counts as sexual
+					const auto missing = [] {
+						if (g_typeFn != 0) return;
+						g_typeFn = -1;
+						SKSE::log::info("{} OStimNet has no GetThreadType (older than 2.11): every OStim scene counts as sexual -- S534", kTag);
+					};
+					if (!VmCall("OStimNet", "GetThreadType", [tid, missing](const Answer& r) {
+							if (!r.isText) return missing();
+							g_typeFn = 1;
+							auto* sc = Find(false, tid);
+							if (!sc) return;
+							sc->type = Low(r.text);
+							sc->typeKnown = true;
+						}, std::int32_t(tid)))
+						missing();
+				}
 				VmCall("OStimNet", "GetSecondaryActors", [tid](const Answer& r) {   // victims / submissives by OStimNet's roles
 					auto* sc = Find(false, tid);
 					if (!sc) return;
@@ -423,6 +441,21 @@ namespace DT
 		return k == "party" || k == "enemy" ? std::string("beaten in a fight (DeD Defeat)") : std::string();
 	}
 
+	// S544: one answer for every module (SexLab's own setting for a character, the futa row, the game's sex): 0 a man, 1 a
+	// woman, 2 either. For who with whom only; bodies and pronouns stay with IsFemale.
+	int PersonSex(RE::Actor* a)
+	{
+		const int s = a && g_downed ? g_downed->PersonSex(a->GetFormID()) : -1;
+		return s >= 0 ? s : IsFemale(a) ? 1 : 0;
+	}
+
+	int SmallTalk(RE::Actor* a, const char* a_why, bool a_act)   // S547: DeDService's one rule for every module
+	{
+		return a && g_downed ? g_downed->FreeFromSmallTalk(a->GetFormID(), a_why, a_act) : 2;
+	}
+
+	bool DeDDownedNow(std::uint32_t a_actor) { return g_downed && g_downed->GetPhase(a_actor) == DeDDowned::Phase::Downed; }   // S534
+
 	const ActorFacts& FactsOf(std::uint32_t a_actor)
 	{
 		static const ActorFacts none;
@@ -475,6 +508,7 @@ namespace DT
 		g_slQuest = data ? data->LookupForm<RE::TESQuest>(0xD62, "SexLab.esm") : nullptr;
 		g_pplus = false;
 		g_ostimNet = HasPlugin("TT_OStimNet.esp");
+		g_typeFn = 0;   // S534: asked again once per load
 		g_downed = DeDDowned::RequestApi1();
 		const auto* ui = DeDUI::RequestApi2();
 		const auto has = [&](const char* m) { return ui && ui->IsModuleInstalled && ui->IsModuleInstalled(m); };
@@ -569,11 +603,30 @@ namespace DT
 		for (auto& s : g_scenes) {
 			std::erase_if(s.victims, [&](std::uint32_t v) { return !s.Has(v); });
 			std::erase_if(s.subs, [&](std::uint32_t v) { return !s.Has(v); });
-			// DeD started this OStim scene with a victim and OStimNet does not say otherwise
-			if (!s.sexlab && s.intent != "romantic" && s.intent != "lustful" && s.intent != "dom" && s.intent != "transactional") {
+			if (!s.sexlab) {   // S534: the thread's type. No answer within 3 s = sexual, as before 2.11
+				if (!s.typeKnown && (!g_ostimNet || g_typeFn < 0 || a_now - s.start >= 3.0)) s.typeKnown = true;
+				const bool soft = s.type == "care" || s.type == "dance";
+				s.sex = s.typeKnown && !soft;
+				const std::string shown = s.type.empty() ? std::string("none") : s.type;
+				if (s.typeKnown && s.typeLogged != shown) {
+					if (s.sex && (s.typeLogged == "care" || s.typeLogged == "dance")) s.start = a_now;   // the sex begins here, not with the hug
+					SKSE::log::info("{} scene OStim {}: type '{}', cards {} -- S534", kTag, s.tid, shown, soft ? "off" : "on");
+					s.typeLogged = shown;
+				}
+			}
+			// DeD started this OStim scene with a victim and OStimNet does not say otherwise. S534: the stored number can be an
+			// old scene's (OStim uses its numbers again), so with OStimNet only after its first answer and only when that is
+			// "aggressive" or empty. Without OStimNet as before
+			s.dedRecord = s.sexlab || !g_ostimNet || (s.intentKnown && (s.intent.empty() || s.intent == "aggressive"));
+			if (!s.sexlab && s.sex && s.dedRecord) {
 				for (const auto id : s.actors) {
 					const auto& f = FactsOf(id);
-					if (f.dedBackend == 2 && f.dedTid == s.tid) s.victims.insert(id);
+					if (f.dedBackend != 2 || f.dedTid != s.tid) continue;
+					s.victims.insert(id);
+					if (!s.recordLogged) {
+						s.recordLogged = true;
+						SKSE::log::info("{} scene OStim {}: victim {} from DeD's record (intent '{}') -- S534", kTag, s.tid, NameOf(id), s.intent);
+					}
 				}
 			}
 			const std::string key = std::format("{}{}", s.sexlab ? "s" : "o", s.tid);

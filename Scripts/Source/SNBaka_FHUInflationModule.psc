@@ -171,6 +171,7 @@ Function HandleSceneStartSL(DeD_FHUHost akHost, Int aiThreadID) Global
         akHost._Log("[SNBaka] FHU entry-capture: no controller for thread " + aiThreadID + " -- no capture")
         Return
     EndIf
+    ReceiversApply(akHost, "SexLab scene " + aiThreadID + " starts")    ; FHU-RECV: FHU registered again at this load
     Actor victim = SkyrimNet_BakaSL.AggressiveVictim(aiThreadID)
     Int i = 0
     While i < acts.Length
@@ -188,6 +189,7 @@ Function HandleSceneStartSL(DeD_FHUHost akHost, Int aiThreadID) Global
             StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryTier." + a.GetFormID(), tier)
             StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryContext." + a.GetFormID(), ctx)
             StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), 0.0)
+            StorageUtil.SetIntValue(a, "SNBaka.FHU.InSL", 1)    ; S521: FHU fills SexLab scenes itself at the end
             akHost._Log("[SNBaka] FHU entry-capture: " + a.GetDisplayName() + " arousal tier " + tier + " context " + sCtx + " (thread " + aiThreadID + ")")
         EndIf
         i += 1
@@ -210,6 +212,7 @@ Function HandleSceneEndSL(DeD_FHUHost akHost, Int aiThreadID) Global
         If a
             ; S365 leg 3: kept 60 s after the end (_EntryValid) -- the inflate cue lands up to a poll later.
             StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + a.GetFormID(), _FHUNow())
+            StorageUtil.UnsetIntValue(a, "SNBaka.FHU.InSL")    ; S521
             akHost._Log("[SNBaka] FHU entry-capture cleared at scene end: " + a.GetDisplayName() + " (thread " + aiThreadID + ")")
         EndIf
         i += 1
@@ -263,6 +266,9 @@ Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False, Bool abKeepCloc
     ; S499: per-pass constants (were re-read per actor: max inflation 3x, the floors through the host, the clock)
     Float maxInfl = _FHUMaxInflation()
     StorageUtil.SetFloatValue(None, "DeD.FHU.MaxInfl", maxInfl)
+    StorageUtil.SetFloatValue(None, "DeD.FHU.OralMax", _FHUOralMax())    ; S535: for the bio's own-body facts
+    StorageUtil.SetFloatValue(None, "DeD.FHU.HoldHours", SNBaka_FHUBridge.HoldHours())
+    StorageUtil.SetIntValue(None, "DeD.FHU.OralDigest", digestOn as Int)
     Float fNotice = maxInfl * (StorageUtil.GetIntValue(None, "DeD.FHU.NoticeBand", 30) as Float) / 100.0
     Float fHeavy = maxInfl * (StorageUtil.GetIntValue(None, "DeD.FHU.HeavyBand", 60) as Float) / 100.0
     If fHeavy < fNotice
@@ -280,6 +286,7 @@ Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False, Bool abKeepCloc
     If purge
         StorageUtil.SetIntValue(None, "SNBaka.FHU.S365Clock", 1)
     EndIf
+    player.SendModEvent("DeD_BellyPass", "begin")    ; S545: DeDService keeps what everyone carries (get_ded_belly)
     Int i = 0
     While i < n
         Actor a = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
@@ -311,18 +318,51 @@ Function PollLevels(DeD_FHUHost akHost, Bool abSeedPass = False, Bool abKeepCloc
             ElseIf Math.Abs(curV - lastV) > 0.001 || Math.Abs(curA - lastA) > 0.001 || Math.Abs(curO - lastO) > 0.001 || Math.Abs(cur - last) > 0.001
                 _FireChange(akHost, a, last, cur, lastV, curV, lastA, curA, lastO, curO, digestOn, absorbWin)
             EndIf
+            If lastV >= 0.0 || last < 0.0
+                _ChartTrack(a, lastV, curV, lastA, curA, lastO, curO)    ; S520: the body chart ledger
+            EndIf
             ; F1: all four caches, every pass
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast." + sId, cur)
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast.V." + sId, curV)
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast.A." + sId, curA)
             StorageUtil.SetFloatValue(None, "SNBaka.FHULast.O." + sId, curO)
+            BellyPush(a)    ; S545: after the ledger, before any cue about them below
             _CheckCreatureAmbient(akHost, a, cur, curV, curA, curO)
             _CheckAmbientExposeP(akHost, a, cur, sId, fNotice, fHeavy, now, player)   ; REV-154; S499: constants passed in
             _CheckPluggedP(a, cur, curV, curA, sId, fNotice, kPlugV, kPlugA)    ; S365 leg 3 (F12); S499
         EndIf
         i += 1
     EndWhile
+    player.SendModEvent("DeD_BellyPass", "end")    ; S545: whoever this pass did not name carries nothing
     StorageUtil.UnsetFloatValue(None, "SNBaka.FHU.PollBusyRT")
+EndFunction
+
+; S545 ([S538b] run: 41 s after her stomach was empty Sigrid was told the old numbers and said so): SkyrimNet answers a
+; Papyrus decorator with the value it last got. So each person's state goes to DeDService when it changes, and the
+; prompt reads it there (native decorator get_ded_belly, always the present state).
+Function BellyPush(Actor akActor) Global
+    If akActor
+        akActor.SendModEvent("DeD_BellyFacts", _OwnBodyJson(akActor, _Fullness(akActor), _AmbNoticeFloor()))
+    EndIf
+EndFunction
+
+; S545: FHU writes the new amounts when an expel ENDS and sends nothing then: look every 3 s for the minute after a start.
+Float Function NextPoll(Float afNormal) Global
+    Float since = _FHUNow() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.ExpelAnyRT", -9999.0)
+    If since >= 0.0 && since < 60.0 && afNormal > 3.0
+        Return 3.0
+    EndIf
+    Return afNormal
+EndFunction
+
+; S545: SkyrimNet without native decorators: 0176_ded_fhu.prompt still calls get_ded_belly; empty = use the script's facts.
+String Function BellyUnknown(Actor akActor) Global
+    Return ""
+EndFunction
+
+Function BellyNoNative() Global
+    Int rc = SkyrimNetApi.RegisterDecorator("get_ded_belly", "SNBaka_FHUInflationModule", "BellyUnknown")
+    Debug.Trace("[SNBaka][FHU] S545 get_ded_belly is not native here: an empty one registered, rc=" + rc)
 EndFunction
 
 ; S365 leg 1 (F2): the load DeD reasons about = FHU's amount (vaginal + anal) + oral, the same sum FHU's belly
@@ -475,17 +515,47 @@ EndFunction
 
 ; The expel cue of one orifice (1 vaginal, 2 anal, 3 oral): the REV-149 events and texts, one place (S523).
 Function _ExpelCue(Actor akActor, Int orificeD) Global
+    ; FHU-EVAC: a request of DeD's left a note (why, by whom) for this organ: read once, 60 s.
+    String why = ""
+    Actor by = None
+    If _FHUNow() - StorageUtil.GetFloatValue(akActor, "SNBaka.FHU.ExpelWhyRT." + orificeD, -9999.0) < 60.0
+        why = StorageUtil.GetStringValue(akActor, "SNBaka.FHU.ExpelWhy." + orificeD, "")
+        by = StorageUtil.GetFormValue(akActor, "SNBaka.FHU.ExpelBy." + orificeD, None) as Actor
+    EndIf
+    _ExpelNoteClear(akActor, orificeD)
+    If orificeD == 3
+        ; S545: the stomach has its own words, whoever set it off, and they tell it while it happens (the cue fires at the start)
+        String oral = akActor.GetDisplayName() + " doubles over, retching, and heaves up a stomachful of cum in thick mouthfuls. It is still coming."
+        If why == "own"
+            oral = akActor.GetDisplayName() + " stops holding it down. " + oral
+        ElseIf why == "pressed" && by
+            oral = by.GetDisplayName() + " presses on " + akActor.GetDisplayName() + "'s swollen belly. " + oral
+        EndIf
+        Debug.Trace("[SNBaka][FHU] S545 ORAL-CUE: " + akActor.GetDisplayName() + " (why '" + why + "') -> sdb_fhu_deflate_oral")
+        If why == "pressed" && by
+            _Emit("sdb_fhu_deflate_oral", oral, akActor, by)
+        Else
+            _Emit("sdb_fhu_deflate_oral", oral, akActor, None)
+        EndIf
+        Return
+    EndIf
+    If why == "own"
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC cue: " + akActor.GetDisplayName() + " let it out themselves (orifice " + orificeD + ") -> sdb_fhu_expel_own")
+        _Emit("sdb_fhu_expel_own", akActor.GetDisplayName() + " stops holding it in and pushes: the cum inside them runs out, and their belly goes down.", akActor, None)
+        Return
+    ElseIf why == "pressed" && by
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC cue: " + by.GetDisplayName() + " pressed " + akActor.GetDisplayName() + "'s belly (orifice " + orificeD + ") -> sdb_fhu_expel_pressed")
+        _Emit("sdb_fhu_expel_pressed", by.GetDisplayName() + " presses on " + akActor.GetDisplayName() + "'s swollen belly until the cum runs out of them.", akActor, by)
+        Return
+    EndIf
     String evType
     String desc
     If orificeD == 1
         evType = "sdb_fhu_deflate_vaginal"
         desc = akActor.GetDisplayName() + " is suddenly hit by an undeniable need to evacuate -- with legs squeezed together, the pressure pours out of them, leaving their womb lighter."
-    ElseIf orificeD == 2
+    Else
         evType = "sdb_fhu_deflate_anal"
         desc = akActor.GetDisplayName() + " can no longer hold it in -- they clench and helplessly let it out of their backside, relief and embarrassment mingling."
-    Else
-        evType = "sdb_fhu_deflate_oral"
-        desc = akActor.GetDisplayName() + " doubles over and brings up what was forced down their throat, eyes watering."
     EndIf
     _Emit(evType, desc, akActor, None)
 EndFunction
@@ -580,6 +650,9 @@ Function ExpelNow(DeD_FHUHost akHost, Actor akActor, Int aiOrifice, String asFro
         Return    ; the same expel's second signal, or the key pushed again at once
     EndIf
     StorageUtil.SetFloatValue(None, "SNBaka.FHU.ExpelRT." + sId, now)
+    StorageUtil.SetFloatValue(None, "SNBaka.FHU.ExpelAnyRT", now)
+    BellyPush(akActor)    ; S545: "it is coming out now" is known before anyone speaks of it
+    akHost.RegisterForSingleUpdate(3.0)    ; S545: FHU writes the new amount only when the expel ends (see NextPoll)
     Debug.Trace("[SNBaka][FHU] expel starts (" + asFrom + "): " + akActor.GetDisplayName() + " orifice " + aiOrifice + " -> the cue now, not at the next poll -- S523")
     _ExpelCue(akActor, aiOrifice)
 EndFunction
@@ -932,7 +1005,7 @@ Function HandleOStimOrgasm(DeD_FHUHost akHost, String asEventName, String asScen
         Return
     EndIf
     Bool bCreature = SNBaka_FHUBridge.IsCreature(cummer)
-    Bool bSchlong = bCreature || _HasSchlong(cummer)
+    Bool bSchlong = bCreature || _HasPenis(cummer, True)    ; FHU-RECV: the penis test (TNG first; OStim's reading last)
     If !bSchlong && !SNBaka_FHUBridge.FFCumAllowed()
         Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " has no schlong and FHU's female-female cum is off -- no fill (S365 leg 3)")
         Return
@@ -952,51 +1025,375 @@ Function HandleOStimOrgasm(DeD_FHUHost akHost, String asEventName, String asScen
         Debug.Trace("[SNBaka] OStim climax: " + cummer.GetDisplayName() + " -- no penetration / oral action in " + asSceneID + ", no fill")
         Return
     EndIf
-    Int iPool = res / 1000
-    Int iCummedIndex = res % 1000
-    Actor cummed = actors[iCummedIndex]
-    If !cummed || cummed == cummer
-        Return
+    ; FHU-RECV: one receiver per organ (a futa in one partner while another sucks her fills each in their own organ).
+    ; The organs of one receiver go in one call: FHU runs one job per person.
+    Int[] idx = new Int[3]
+    idx[0] = (res % 32) - 1
+    idx[1] = ((res / 32) % 32) - 1
+    idx[2] = (res / 1024) - 1
+    Bool aggr = OMetadata.HasSceneTag(asSceneID, "aggressive")
+    Int k = 0
+    While k < 3
+        Int ri = idx[k]
+        If ri >= 0 && ri < actors.Length && actors[ri] && actors[ri] != cummer
+            Int iPool = 0
+            Int j = 0
+            While j < 3
+                If idx[j] == ri
+                    iPool += Math.LeftShift(1, j)
+                    If j > k
+                        idx[j] = -1
+                    EndIf
+                EndIf
+                j += 1
+            EndWhile
+            Debug.Trace("[SNBaka] FHU-RECV climax: " + cummer.GetDisplayName() + " thread " + tid + ", " + asSceneID + ": " + actors[ri].GetDisplayName() + " receives " + _OrganName(iPool) + " (by OStim action)")
+            _DriveFill(akHost, cummer, actors[ri], iPool, "OStim", aggr)
+        EndIf
+        k += 1
+    EndWhile
+EndFunction
+
+; ---- FHU-RECV: the fill both lanes share (OStim and the SexLab P+ receivers lane) ----
+; FHU's receiver switch (a plain man follows "Male Inflation", everyone else "Female Inflation"), the amount (FHU's own;
+; FHU's human formula for a giver it counts as 0), the consent mark, the player's cum effects, then FHU's job once FHU is
+; free with them (a second fill within FHU's running job would be dropped without a word). The slot, -1 = no fill.
+Int Function _DriveFill(DeD_FHUHost akHost, Actor akGiver, Actor akRecv, Int aiPool, String asLane, Bool abAggressive) Global
+    String head = "[SNBaka] FHU-RECV climax: " + akGiver.GetDisplayName() + ": " + akRecv.GetDisplayName()
+    If SNBaka_FHUBridge.IsCreature(akRecv)
+        Debug.Trace(head + " is a creature - no fill (" + asLane + ")")
+        Return -1
     EndIf
-    ; receiver gate (FHU's female / male enabled settings; schlong via faction or HasSchlong, never AppearsFemale)
-    Bool rSchlong = _HasSchlong(cummed)
-    Int iGender = SkyrimNet_BakaSL.Gender(cummed)
-    If !SNBaka_FHUBridge.ReceiverEnabled(!rSchlong || iGender == 1)
-        Debug.Trace("[SNBaka] OStim climax: receiver " + cummed.GetDisplayName() + " fails the gender/config gate (schlong=" + rSchlong + ", gender=" + iGender + ") -- skip")
-        Return
+    Bool man = _PlainMan(akRecv)
+    If !SNBaka_FHUBridge.ReceiverEnabled(!man)
+        Debug.Trace(head + " fails FHU's receiver switch (plain man " + (man as Int) + ") - no fill (" + asLane + ")")
+        Return -1
     EndIf
-    Float amt = SNBaka_FHUBridge.CumAmount(cummed, cummer)
-    If amt <= 0.0 && bSchlong && !bCreature
-        ; a futa SexLab counts as female: FHU's formula skips her source unless FF cum is on -- use FHU's own human
-        ; formula (race cum amount x cum multiplier, sr_inflateQuest.GetCumAmountForActor L870).
-        amt = StorageUtil.GetFloatValue(cummer.GetLeveledActorBase().GetRace(), "sr.inflater.race.cum.amount", 0.75) * SNBaka_FHUBridge.CumMult()
-        Debug.Trace("[SNBaka] OStim climax: futa source " + cummer.GetDisplayName() + " -- FHU human formula amount " + amt + " (S365 leg 3)")
+    Float amt = SNBaka_FHUBridge.CumAmount(akRecv, akGiver)
+    If amt <= 0.0 && !SNBaka_FHUBridge.IsCreature(akGiver) && _HasPenis(akGiver, False)
+        ; a futa SexLab counts as female: FHU's formula skips her unless FF cum is on -- FHU's own human formula
+        amt = SNBaka_FHUBridge.HumanAmount(akGiver)
+        Debug.Trace("[SNBaka] FHU-RECV climax: futa source " + akGiver.GetDisplayName() + " - FHU human formula amount " + amt + " (" + asLane + ")")
     EndIf
     If amt <= 0.0
-        Debug.Trace("[SNBaka] OStim climax: amount 0 for " + cummed.GetDisplayName() + " -- skip")
-        Return
+        Debug.Trace(head + " - amount 0, no fill (" + asLane + ")")
+        Return -1
     EndIf
-    ; consent (F7): an aggressive scene at the climax marks the receiver non-consensual
-    If OMetadata.HasSceneTag(asSceneID, "aggressive")
-        StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryContext." + cummed.GetFormID(), 2)
-        StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + cummed.GetFormID(), 0.0)
+    If abAggressive
+        StorageUtil.SetIntValue(None, "SNBaka.FHU.EntryContext." + akRecv.GetFormID(), 2)
+        StorageUtil.SetFloatValue(None, "SNBaka.FHU.EntryEndRT." + akRecv.GetFormID(), 0.0)
+    EndIf
+    If !_WaitFHUFree(akRecv, 30.0)
+        Debug.Trace(head + " - fill given up: FHU still busy with them after 30 s (" + asLane + ")")
+        Return -1
     EndIf
     ; F5: the player's FHU cum effects (FHU's SexLab path: modMod(30) + the fhu.playerInflated callback)
     String cb = ""
-    If cummed == Game.GetPlayer() && SNBaka_FHUBridge.BeginPlayerEffects()
-        StorageUtil.SetFormValue(None, "SNBaka.FHU.PendCummer", cummer)
-        StorageUtil.SetIntValue(None, "SNBaka.FHU.PendPool", iPool)
+    If akRecv == Game.GetPlayer() && SNBaka_FHUBridge.BeginPlayerEffects()
+        StorageUtil.SetFormValue(None, "SNBaka.FHU.PendCummer", akGiver)
+        StorageUtil.SetIntValue(None, "SNBaka.FHU.PendPool", aiPool)
         cb = "DeD_FHUPlayerInflated"
     EndIf
-    Debug.Trace("[SNBaka] OStim climax: lane engaged for " + cummed.GetDisplayName() + " by " + cummer.GetDisplayName() + " (scene " + asSceneID + ", pool " + iPool + ", amount " + amt + ")")
-    Int iThread = SNBaka_FHUBridge.QueueFill(cummed, iPool, amt, cb)
-    If iThread < 0
-        Debug.Trace("[SNBaka] OStim climax: inflation slots full, skipping " + cummed.GetDisplayName())
-    Else
-        _RecordInjector(cummed, cummer, iPool)    ; F4
+    Int iThread = SNBaka_FHUBridge.QueueFill(akRecv, aiPool, amt, cb)
+    Debug.Trace(head + " - FHU fill " + _OrganName(aiPool) + " amount " + amt + ", slot " + iThread + " (" + asLane + ")")
+    If iThread >= 0
+        _RecordInjector(akRecv, akGiver, aiPool)    ; F4
     EndIf
     SNBaka_FHUBridge.RunQueue()
-    akHost.RegisterForSingleUpdate(2.0)    ; S499: FHU writes the amount when Inflate() ends - one coalesced poll, not an immediate one
+    akHost.RegisterForSingleUpdate(2.0)    ; S499: FHU writes the amount when Inflate() ends - one coalesced poll
+    Return iThread
+EndFunction
+
+String Function _OrganName(Int aiPool) Global
+    String s = ""
+    If Math.LogicalAnd(aiPool, 1) != 0
+        s = "vaginal"
+    EndIf
+    If Math.LogicalAnd(aiPool, 2) != 0
+        If s != ""
+            s += "+"
+        EndIf
+        s += "anal"
+    EndIf
+    If Math.LogicalAnd(aiPool, 4) != 0
+        If s != ""
+            s += "+"
+        EndIf
+        s += "oral"
+    EndIf
+    Return s
+EndFunction
+
+; FHU-RECV 4.4: a plain man - a male body that SexLab holds neither as female nor as futa. Only he follows FHU's
+; "Male Inflation", and only his "vaginal" becomes anal (FHU's own rule). A female body is never changed.
+Bool Function _PlainMan(Actor a) Global
+    If !a || a.GetLeveledActorBase().GetSex() != 0
+        Return False
+    EndIf
+    Int g = SkyrimNet_BakaSL.Gender(a)
+    Return g != 1 && g != 2
+EndFunction
+
+; FHU-RECV 4.3: who has a penis - one test, in this order. Decides only whether a climax can fill; never who receives.
+; 1 a creature or a male body; 2 SkyrimNet-SexLab's gender pick (male / intersex yes, female no); 3 a TNG add-on: yes
+; only with TNG's own keyword TNG_SkinWithPenis (the rest is pubic hair); 4 no add-on: SexLab P+ says male / futa, or
+; OStim says so; 5 no. A strap-on never counts.
+Bool Function _HasPenis(Actor a, Bool abLog) Global
+    If !a
+        Return False
+    EndIf
+    Bool yes = False
+    String by = "none"
+    Int pick = StorageUtil.GetIntValue(a, "SkyrimNet_SexLab_ChosenSex", -1)
+    If SNBaka_FHUBridge.IsCreature(a)
+        yes = True
+        by = "creature"
+    ElseIf a.GetLeveledActorBase().GetSex() == 0
+        yes = True
+        by = "male body"
+    ElseIf pick == 0 || pick == 2
+        yes = True
+        by = "gender pick"
+    ElseIf pick == 1
+        by = "gender pick"
+    Else
+        Armor add = None
+        If Game.IsPluginInstalled("TheNewGentleman.esp")
+            add = SNBaka_TNGBridge.Addon(a)
+        EndIf
+        If add
+            Keyword kw = Game.GetFormFromFile(0x000FF7, "TheNewGentleman.esp") as Keyword
+            yes = kw && add.HasKeyword(kw)
+            by = "TNG add-on " + add.GetName()
+        Else
+            Int sx = -1
+            If SkyrimNet_BakaSL.Installed() && SkyrimNet_BakaSL._PplusDetected() == 1
+                sx = SNBaka_SLPlusBridge.Sex(a)
+            EndIf
+            If sx == 0 || sx == 2
+                yes = True
+                by = "SexLab"
+            ElseIf Game.IsPluginInstalled("OStim.esp") && _HasSchlong(a)
+                yes = True
+                by = "OStim"
+            EndIf
+        EndIf
+    EndIf
+    If abLog
+        Debug.Trace("[SNBaka] FHU-RECV body: " + a.GetDisplayName() + " penis " + (yes as Int) + " by " + by + ", SexLab rank " + SkyrimNet_BakaSL.Gender(a))
+    EndIf
+    Return yes
+EndFunction
+
+; ---- FHU-RECV: the SexLab P+ receivers lane ----
+; With "Fill Only Receivers" on and SexLab P+ present, DeD holds FHU's own SexLab climax events (FHU fills everyone in
+; the scene but the one who climaxes) and fills only those who take the load: P+'s contact data first, then the
+; stage's position tags, then the slots. Held again at each SexLab scene start (FHU registers at every load).
+Function ReceiversApply(DeD_FHUHost akHost, String asWhy) Global
+    Bool want = akHost && akHost.bEnabled && akHost.bFHUInflationEnabled && Installed() && SNBaka_FHUBridge.Ready() \
+        && StorageUtil.GetIntValue(None, "SNBaka.FHU.OnlyReceivers", 1) == 1 \
+        && SkyrimNet_BakaSL.Installed() && SkyrimNet_BakaSL._PplusDetected() == 1
+    If want
+        If SNBaka_FHUBridge.HoldSLClimax(True)
+            StorageUtil.SetIntValue(None, "DeD.FHU.RecvHeld", 1)
+            Debug.Trace("[SNBaka] FHU-RECV lane: FHU's SexLab climax events held by DeD (P+ " + SkyrimNet_BakaSL.SexLabVersion() + ") - " + asWhy)
+        EndIf
+    ElseIf StorageUtil.GetIntValue(None, "DeD.FHU.RecvHeld", 0) == 1
+        StorageUtil.UnsetIntValue(None, "DeD.FHU.RecvHeld")
+        SNBaka_FHUBridge.HoldSLClimax(False)
+        Debug.Trace("[SNBaka] FHU-RECV lane: FHU's SexLab climax events released (" + asWhy + "; FHU enabled " + (SNBaka_FHUBridge.FHUEnabled() as Int) + ")")
+    EndIf
+EndFunction
+
+; A stage tag that says the load lands outside: nobody is filled.
+String Function _SLOutside(String asScene, String asStage) Global
+    String[] tags = new String[6]
+    tags[0] = "Facial"
+    tags[1] = "Bukkake"
+    tags[2] = "CumOnBody"
+    tags[3] = "CumOutside"
+    tags[4] = "PullOut"
+    tags[5] = "Outside"
+    Int i = 0
+    While i < tags.Length
+        If SNBaka_SLPlusBridge.StageTag(asScene, asStage, tags[i])
+            Return tags[i]
+        EndIf
+        i += 1
+    EndWhile
+    Return ""
+EndFunction
+
+; P+'s per-person climax (sslActorAlias L919 "SexlabOrgasmSeparate", sent in all its climax modes). Only while held.
+Function HandleSLClimax(DeD_FHUHost akHost, Form akSender, Int aiTid) Global
+    Actor giver = akSender as Actor
+    If !giver || !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()) || !SNBaka_FHUBridge.Ready()
+        Return
+    EndIf
+    If StorageUtil.GetIntValue(None, "DeD.FHU.RecvHeld", 0) != 1
+        Return    ; not held: FHU decides, as before
+    EndIf
+    Actor[] acts = SkyrimNet_BakaSL.SLThreadPositions(aiTid)
+    If !acts
+        Return
+    EndIf
+    Int gi = acts.Find(giver)
+    If gi < 0
+        Return
+    EndIf
+    String sc = SNBaka_SLPlusBridge.Scene(aiTid)
+    String st = SNBaka_SLPlusBridge.Stage(aiTid)
+    String head = "[SNBaka] FHU-RECV climax: " + giver.GetDisplayName()
+    Bool gCreature = SNBaka_FHUBridge.IsCreature(giver)
+    If !_HasPenis(giver, True) && !SNBaka_FHUBridge.FFCumAllowed()
+        Debug.Trace(head + " finished outside or no receiver - no fill (no penis; thread " + aiTid + ", " + sc + ")")
+        Return
+    EndIf
+    String outTag = _SLOutside(sc, st)
+    If outTag != ""
+        Debug.Trace(head + " finished outside or no receiver - no fill (stage tag " + outTag + "; thread " + aiTid + ", " + sc + " / " + st + ")")
+        Return
+    EndIf
+    Int n = acts.Length
+    Int[] pool = Utility.CreateIntArray(n, 0)
+    String how = "contact"
+    ; pOral also means licking: from a man or a creature it is a mouth on a penis; from a futa only with a blowjob tag.
+    Bool oralOK = gCreature || giver.GetLeveledActorBase().GetSex() == 0 || SNBaka_SLPlusBridge.StageTag(sc, st, "Blowjob") \
+        || SNBaka_SLPlusBridge.SceneTag(sc, "Blowjob")
+    ; 1 contact data for each pair (who); the receiver's stage tag names the organ when it has one
+    Bool seen = False
+    Int i = 0
+    While i < n
+        If i != gi && acts[i]
+            Int m = SNBaka_SLPlusBridge.ContactMask(aiTid, giver, acts[i])
+            If m >= 0
+                seen = True
+                Int rt = SNBaka_SLPlusBridge.PositionTags(sc, st, i)
+                Int p = Math.LogicalAnd(m, 3)
+                If Math.LogicalAnd(m, 4) != 0 || (Math.LogicalAnd(m, 8) != 0 && (oralOK || Math.LogicalAnd(rt, 4) != 0))
+                    p = Math.LogicalOr(p, 4)
+                EndIf
+                If p != 0 && Math.LogicalAnd(rt, 7) != 0
+                    p = Math.LogicalAnd(rt, 7)
+                EndIf
+                pool[i] = p
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    ; 2 no contact data: the stage's position tags (the giver's names the organ, the receiver's must match it; in a
+    ; scene of two a giver without a tag takes the other's)
+    If !seen
+        how = "stage tag"
+        Int gt = SNBaka_SLPlusBridge.PositionTags(sc, st, gi)
+        Int gives = 0
+        If Math.LogicalAnd(gt, 16) != 0
+            gives += 1
+        EndIf
+        If Math.LogicalAnd(gt, 32) != 0
+            gives += 2
+        EndIf
+        If Math.LogicalAnd(gt, 64) != 0
+            gives += 4
+        EndIf
+        If gives == 0 && n == 2
+            gives = 7
+        EndIf
+        seen = gt != 0
+        i = 0
+        While i < n
+            If i != gi && acts[i]
+                Int rt2 = SNBaka_SLPlusBridge.PositionTags(sc, st, i)
+                If rt2 != 0
+                    seen = True
+                EndIf
+                pool[i] = Math.LogicalAnd(Math.LogicalAnd(rt2, 7), gives)
+            EndIf
+            i += 1
+        EndWhile
+    EndIf
+    ; 3 no data at all: the slots (never the sex of who stands in them); the organ from the scene tags
+    If !seen
+        how = "slot"
+        Int organ = 0
+        If SNBaka_SLPlusBridge.SceneTag(sc, "Vaginal")
+            organ = 1
+        ElseIf SNBaka_SLPlusBridge.SceneTag(sc, "Anal")
+            organ = 2
+        ElseIf SNBaka_SLPlusBridge.SceneTag(sc, "Oral") || SNBaka_SLPlusBridge.SceneTag(sc, "Blowjob")
+            organ = 4
+        EndIf
+        Int gs = SNBaka_SLPlusBridge.SlotSex(sc, gi)
+        Int recv = -1
+        If organ == 0
+            recv = -1
+        ElseIf gs == 0 || gs == 4
+            how = "position 0"
+            If gi != 0
+                recv = 0
+            EndIf
+        ElseIf Math.LogicalAnd(gs, 18) == 0
+            ; the giver stands in a giver's slot (a man's or a male creature's, no woman's): the first woman's slot receives,
+            ; position 0 first when it is one
+            i = 0
+            While i < n && recv < 0
+                If i != gi && Math.LogicalAnd(SNBaka_SLPlusBridge.SlotSex(sc, i), 18) != 0
+                    recv = i
+                EndIf
+                i += 1
+            EndWhile
+            If recv < 0 && gi != 0
+                how = "position 0"
+                recv = 0
+            EndIf
+        EndIf
+        If recv >= 0
+            pool[recv] = organ
+        EndIf
+    EndIf
+    Bool aggr = SkyrimNet_BakaSL.AggressiveVictim(aiTid) != None
+    Int filled = 0
+    i = 0
+    While i < n
+        If i != gi && acts[i]
+            If pool[i] != 0
+                Debug.Trace(head + " thread " + aiTid + ", " + sc + ": " + acts[i].GetDisplayName() + " receives " + _OrganName(pool[i]) + " (by " + how + ")")
+                If _DriveFill(akHost, giver, acts[i], pool[i], "SexLab", aggr && acts[i] == SkyrimNet_BakaSL.AggressiveVictim(aiTid)) >= 0
+                    filled += 1
+                EndIf
+            Else
+                Debug.Trace(head + ": " + acts[i].GetDisplayName() + " does not receive - no fill (" + how + ")")
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+    If filled == 0
+        Debug.Trace(head + " finished outside or no receiver - no fill (thread " + aiTid + ", " + sc + " / " + st + ", by " + how + ")")
+    EndIf
+EndFunction
+
+; S520 (body charts leg 1b): each pool that rose is marked in DeDService's chart ledger with its newest injector
+; (FHU's lists, DeD's oral list); a pool that emptied is cleared. Zones: womb = vaginal, colon = anal, stomach = oral.
+Function _ChartTrack(Actor a, Float lastV, Float curV, Float lastA, Float curA, Float lastO, Float curO) Global
+    _ChartPool(a, "womb", "sr.inflater.injector", lastV, curV)
+    _ChartPool(a, "colon", "sr.inflater.analinjector", lastA, curA)
+    _ChartPool(a, "stomach", "SNBaka.FHU.OralInjector", lastO, curO)
+EndFunction
+
+Function _ChartPool(Actor a, String asZone, String asKey, Float afLast, Float afCur) Global
+    If afLast < 0.0
+        afLast = 0.0
+    EndIf
+    If afCur > afLast + 0.001
+        Actor src = None
+        Int n = StorageUtil.FormListCount(a, asKey)
+        If n > 0
+            src = StorageUtil.FormListGet(a, asKey, n - 1) as Actor
+        EndIf
+        DeDService.ChartMark(a, "fhu", asZone, src, afCur - afLast, DeDService.GetPlaySeconds())
+    ElseIf afCur <= 0.001 && afLast > 0.001
+        DeDService.ChartClear(a, "fhu", asZone)
+    EndIf
 EndFunction
 
 ; F4: who filled whom (FHU's FHUSexlabEnd writes these for SexLab scenes only). Vaginal -> sr.inflater.injector,
@@ -1010,7 +1407,81 @@ Function _RecordInjector(Actor akCummed, Actor akCummer, Int aiPool) Global
     EndIf
     If Math.LogicalAnd(aiPool, 4)
         _PushInjector(akCummed, "SNBaka.FHU.OralInjector", akCummer)
+        StorageUtil.SetFloatValue(akCummed, "SNBaka.FHU.OralFillRT", Utility.GetCurrentRealTime())    ; S521
     EndIf
+EndFunction
+
+; ---- S521: 3D CumFX 0.6.0's mouthful and swallow (the Cum module's bridge DLL sends both) ----
+; Her mouth took his spurts: remember her oral level now, so the swallow can tell whether a scene lane already filled
+; her stomach from this load.
+Function HandleCumFXMouth(DeD_FHUHost akHost, Form akSender) Global
+    Actor a = akSender as Actor
+    If !a
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(a, "SNBaka.FHU.MouthO0", StorageUtil.GetFloatValue(a, "sr.inflater.cum.oral", 0.0))
+    StorageUtil.SetFloatValue(a, "SNBaka.FHU.MouthRT", Utility.GetCurrentRealTime())
+EndFunction
+
+; She swallowed it: FHU's oral pool, once per load. Not when a scene lane fills it (DeD's OStim drive filled her mouth
+; in the last 90 s, her oral level rose since the mouthful, or she is in a SexLab scene - FHU fills those at the end).
+Function HandleCumFXSwallowed(DeD_FHUHost akHost, Form akSender, String asGiver) Global
+    Actor a = akSender as Actor
+    If !a || !(akHost.bEnabled && akHost.bFHUInflationEnabled && Installed()) || !SNBaka_FHUBridge.Ready()
+        Return
+    EndIf
+    Actor giver = None
+    If asGiver != "" && asGiver != "0"
+        giver = Game.GetFormEx(asGiver as Int) as Actor
+    EndIf
+    If !giver || giver == a
+        Debug.Trace("[SNBaka] 3D CumFX swallow: " + a.GetDisplayName() + " - no giver known, no fill -- S521")
+        Return
+    EndIf
+    Utility.Wait(4.0)   ; a scene lane's fill lands first
+    Float now = Utility.GetCurrentRealTime()
+    Float curO = StorageUtil.GetFloatValue(a, "sr.inflater.cum.oral", 0.0)
+    Float o0 = curO
+    If now - StorageUtil.GetFloatValue(a, "SNBaka.FHU.MouthRT", -1000.0) < 180.0
+        o0 = StorageUtil.GetFloatValue(a, "SNBaka.FHU.MouthO0", curO)
+    EndIf
+    String why = ""
+    If now - StorageUtil.GetFloatValue(a, "SNBaka.FHU.OralFillRT", -1000.0) < 90.0
+        why = "DeD's OStim drive filled her mouth"
+    ElseIf curO > o0 + 0.001
+        why = "her oral level rose since the mouthful (" + o0 + " -> " + curO + ")"
+    ElseIf StorageUtil.GetIntValue(a, "SNBaka.FHU.InSL", 0) == 1
+        why = "she is in a SexLab scene (FHU fills it at the end)"
+    EndIf
+    If why != ""
+        Debug.Trace("[SNBaka] 3D CumFX swallow: " + a.GetDisplayName() + " from " + giver.GetDisplayName() + " - no fill: " + why + " -- S521")
+        Return
+    EndIf
+    If !SNBaka_FHUBridge.ReceiverEnabled(!_PlainMan(a))    ; FHU-RECV 4.4: only a plain man follows "Male Inflation"
+        Debug.Trace("[SNBaka] 3D CumFX swallow: " + a.GetDisplayName() + " fails FHU's receiver gate -- S521")
+        Return
+    EndIf
+    If !_WaitFHUFree(a, 60.0)    ; S521b
+        Debug.Trace("[SNBaka] 3D CumFX swallow: " + a.GetDisplayName() + " - no fill: FHU still busy with them after 60 s -- S521b")
+        Return
+    EndIf
+    Float amt = SNBaka_FHUBridge.CumAmount(a, giver)
+    If amt <= 0.0
+        amt = StorageUtil.GetFloatValue(giver.GetLeveledActorBase().GetRace(), "sr.inflater.race.cum.amount", 0.75) * SNBaka_FHUBridge.CumMult()
+    EndIf
+    String cb = ""
+    If a == Game.GetPlayer() && SNBaka_FHUBridge.BeginPlayerEffects()
+        StorageUtil.SetFormValue(None, "SNBaka.FHU.PendCummer", giver)
+        StorageUtil.SetIntValue(None, "SNBaka.FHU.PendPool", 4)
+        cb = "DeD_FHUPlayerInflated"
+    EndIf
+    Int iThread = SNBaka_FHUBridge.QueueFill(a, 4, amt, cb)
+    Debug.Trace("[SNBaka] 3D CumFX swallow: " + a.GetDisplayName() + " swallowed " + giver.GetDisplayName() + "'s load - FHU oral fill " + amt + " (slot " + iThread + ") -- S521")
+    If iThread >= 0
+        _RecordInjector(a, giver, 4)
+    EndIf
+    SNBaka_FHUBridge.RunQueue()
+    akHost.RegisterForSingleUpdate(2.0)
 EndFunction
 
 Function _PushInjector(Actor akCummed, String asKey, Actor akCummer) Global
@@ -1427,8 +1898,9 @@ String Function GetDedInflation(Actor akActor) Global
     EndIf
     Float fNotice = _AmbNoticeFloor()
     Float amt = _Fullness(akActor)
+    String own = _OwnBodyJson(akActor, amt, fNotice)    ; S535: what they carry themselves, always (no window)
     If amt >= fNotice
-        Return _InflationFactsJson(akActor, True, amt, _HeavyAtLeast(fNotice), _FHUClock())
+        Return _WithOwn(_InflationFactsJson(akActor, True, amt, _HeavyAtLeast(fNotice), _FHUClock()), own)
     EndIf
     Cell here = None
     Bool hereRead = False
@@ -1444,7 +1916,7 @@ String Function GetDedInflation(Actor akActor) Global
                 here = akActor.GetParentCell()
             EndIf
             If !here
-                Return "{\"present\": false}"
+                Return _WithOwn("{\"present\": false}", own)
             EndIf
             If a.GetParentCell() == here && !a.IsDead()
                 Float d = a.GetDistance(akActor)
@@ -1457,9 +1929,124 @@ String Function GetDedInflation(Actor akActor) Global
         i += 1
     EndWhile
     If best
-        Return _InflationFactsJson(best, False, _Fullness(best), _HeavyAtLeast(fNotice), _FHUClock())
+        Return _WithOwn(_InflationFactsJson(best, False, _Fullness(best), _HeavyAtLeast(fNotice), _FHUClock()), own)
     EndIf
-    Return "{\"present\": false}"
+    Return _WithOwn("{\"present\": false}", own)
+EndFunction
+
+; S535 (user request): the subject's own body for 0176_ded_fhu.prompt, in every prompt of theirs (the old text showed one
+; minute in ten). asBase is a closed JSON object; asOwn goes in as its "own" field.
+String Function _WithOwn(String asBase, String asOwn) Global
+    If asOwn == ""
+        Return asBase
+    EndIf
+    Return StringUtil.Substring(asBase, 0, StringUtil.GetLength(asBase) - 1) + ", \"own\": " + asOwn + "}"
+EndFunction
+
+; {"level": 1-4, "pct": n, "organs": [...], "sealed": 0/1}: level 1 = felt but not showing, 2 = the noticeable band,
+; 3 = heavy, 4 = past FHU's max. "" when they carry less than 5% anywhere.
+String Function _OwnBodyJson(Actor akActor, Float afAmt, Float afNotice) Global
+    If afAmt <= 0.001
+        Return ""
+    EndIf
+    Float maxI = _MaxInflCached()
+    Float maxO = StorageUtil.GetFloatValue(None, "DeD.FHU.OralMax", 2.0)
+    If maxI <= 0.0 || maxO <= 0.0
+        Return ""
+    EndIf
+    String organs = _OwnOrgan(akActor, "womb", 1, "vaginal", "sr.inflater.injector", maxI)
+    String more = _OwnOrgan(akActor, "colon", 2, "anal", "sr.inflater.analinjector", maxI)
+    If organs != "" && more != ""
+        organs += ", "
+    EndIf
+    organs += more
+    more = _OwnOrgan(akActor, "stomach", 3, "oral", "SNBaka.FHU.OralInjector", maxO)
+    If organs != "" && more != ""
+        organs += ", "
+    EndIf
+    organs += more
+    If organs == ""
+        Return ""
+    EndIf
+    Int level = 1
+    If afAmt > maxI
+        level = 4
+    ElseIf afAmt >= _HeavyAtLeast(afNotice)
+        level = 3
+    ElseIf afAmt >= afNotice
+        level = 2
+    EndIf
+    String own = "{\"level\": " + level + ", \"pct\": " + ((afAmt / maxI * 100.0) as Int) + ", \"organs\": [" + organs + "]}"
+    If StorageUtil.GetStringValue(akActor, "DeD.FHU.OwnLast", "") != own    ; one line per change, not per prompt
+        StorageUtil.SetStringValue(akActor, "DeD.FHU.OwnLast", own)
+        Debug.Trace("[SNBaka] S535 OWN-BODY " + akActor.GetDisplayName() + " is told: " + own)
+    EndIf
+    Return own
+EndFunction
+
+; One organ: size 1 a little / 2 half full / 3 nearly full / 4 overfull; from = the creatures that left some; hold =
+; 0 quiet, 1 the urge is coming, 2 it is coming out now, 3 the urge is there but a plug keeps it in.
+String Function _OwnOrgan(Actor akActor, String asZone, Int aiOrifice, String asPool, String asInjKey, Float afMax) Global
+    Float pct = StorageUtil.GetFloatValue(akActor, "sr.inflater.cum." + asPool, 0.0) / afMax * 100.0
+    If pct < 5.0
+        Return ""
+    EndIf
+    Int size = 1
+    If pct > 100.0
+        size = 4
+    ElseIf pct >= 75.0
+        size = 3
+    ElseIf pct >= 30.0
+        size = 2
+    EndIf
+    String from = DeDService.ChartSources(akActor, "fhu", asZone)
+    If from == ""    ; filled before the ledger existed: FHU's newest injector
+        from = "{\"names\": \"\", \"mixed\": 0}"
+        Int n = StorageUtil.FormListCount(akActor, asInjKey)
+        If n > 0
+            Actor inj = StorageUtil.FormListGet(akActor, asInjKey, n - 1) as Actor
+            If inj && SNBaka_FHUBridge.IsCreature(inj)
+                from = "{\"names\": \"" + inj.GetRace().GetName() + "\", \"mixed\": 0}"
+            EndIf
+        EndIf
+    EndIf
+    Return "{\"id\": \"" + asZone + "\", \"size\": " + size + ", \"from\": " + from + ", \"hold\": " + _HoldState(akActor, aiOrifice, asPool) + "}"
+EndFunction
+
+; FHU's own rule (sr_inflateQuest, the hourly OnUpdateGameTime): a pool held for config.minInflationTime game hours since
+; its last fill is rolled every hour, 33% + the fill% (90% at most). So the urge starts one hour before the first roll.
+Int Function _HoldState(Actor akActor, Int aiOrifice, String asPool) Global
+    ; S545: from the expel's start until the poll finds its drop (was: 20 s flat, longer or shorter than the expel itself)
+    Float since = _FHUNow() - StorageUtil.GetFloatValue(None, "SNBaka.FHU.ExpelPend." + aiOrifice + "." + akActor.GetFormID(), -9999.0)
+    If since >= 0.0 && since < 45.0
+        Return 2    ; S523's signal: this orifice is expelling
+    EndIf
+    Bool due = False
+    Float hold = StorageUtil.GetFloatValue(None, "DeD.FHU.HoldHours", -1.0)
+    Float last = StorageUtil.GetFloatValue(akActor, "sr.inflater.time." + asPool, 0.0)
+    If hold >= 0.0 && last > 0.0 && !(aiOrifice == 3 && StorageUtil.GetIntValue(None, "DeD.FHU.OralDigest", 0) == 1)
+        due = (Utility.GetCurrentGameTime() - last) * 24.0 >= hold - 1.0
+    EndIf
+    If !due    ; or the player queued it on the panel (bits 1 vaginal, 2 anal, 4 oral)
+        Int bit = aiOrifice
+        If aiOrifice == 3
+            bit = 4
+        EndIf
+        due = Math.LogicalAnd(StorageUtil.GetIntValue(akActor, "SNBaka.FHU.EvacQ", 0), bit) != 0
+    EndIf
+    If !due
+        Return 0
+    EndIf
+    Keyword plug = None
+    If aiOrifice == 1
+        plug = Keyword.GetKeyword("zad_DeviousPlugVaginal")
+    ElseIf aiOrifice == 2
+        plug = Keyword.GetKeyword("zad_DeviousPlugAnal")
+    EndIf
+    If plug && akActor.WornHasKeyword(plug)
+        Return 3
+    EndIf
+    Return 1
 EndFunction
 
 Float Function _HeavyAtLeast(Float afNotice) Global
@@ -1471,10 +2058,10 @@ Float Function _HeavyAtLeast(Float afNotice) Global
 EndFunction
 
 ; get_ded_inflation_any: the witness-eligibility read (the 132b minimal
-; class). Any in-band inflated actor in the observer's cell (or the
-; observer themself) -> {"any": true, "nearest": "<name>"}; else
-; {"any": false}. The speaker/target rule is compliant by construction
-; (the observer is always the actor in scope).
+; class). Any OTHER in-band inflated actor in the observer's cell ->
+; {"any": true, "nearest": "<name>"}; else {"any": false}.
+; S535: it used to answer with the observer themself, so a swollen actor got the
+; witness text about "the swollen belly" and talked of their own as someone else's.
 String Function GetDedInflationAny(Actor akObserver) Global
     Form fhq = _FHUQuest()    ; S499: as GetDedInflation
     If !fhq || !akObserver
@@ -1486,13 +2073,6 @@ String Function GetDedInflationAny(Actor akObserver) Global
         Return "{\"any\": false}"
     EndIf
     Float fNotice = _AmbNoticeFloor()
-    If _Fullness(akObserver) >= fNotice
-        String selfNm = akObserver.GetDisplayName()
-        If selfNm == ""
-            selfNm = "the swollen person"
-        EndIf
-        Return "{\"any\": true, \"nearest\": \"" + selfNm + "\"}"
-    EndIf
     Cell here = None
     Bool hereRead = False
     Int i = 0
@@ -1525,6 +2105,10 @@ String Function GetDedInflationAny(Actor akObserver) Global
     String nearest = best.GetDisplayName()
     If nearest == ""
         nearest = "the swollen person"
+    EndIf
+    If StorageUtil.GetStringValue(akObserver, "DeD.FHU.WitnessLast", "") != nearest
+        StorageUtil.SetStringValue(akObserver, "DeD.FHU.WitnessLast", nearest)
+        Debug.Trace("[SNBaka] S535 WITNESS " + akObserver.GetDisplayName() + " reacts to the belly of " + nearest)
     EndIf
     Return "{\"any\": true, \"nearest\": \"" + nearest + "\"}"
 EndFunction
@@ -1573,6 +2157,7 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
     Debug.Trace("[SNBaka][FHU][PANEL] " + asKind + " section=" + asSection + " pick=" + asPick + " key=" + asKey)
     If asKind == "closed"
         StorageUtil.UnsetFormValue(p, "SNBaka.FHU.P.Subject")
+        _RunEvacQueue()    ; S520: the queued evacuations run once the menu is closed
         Return
     EndIf
     If asKind == "set"
@@ -1585,6 +2170,26 @@ Function PanelMsg(String asKind, String asSection, String asTab, String asPick, 
     EndIf
     If asTab != ""
         StorageUtil.SetStringValue(p, "SNBaka.FHU.P.Tab", asTab)    ; S367: the Reactions tabs
+    EndIf
+    If asKind == "act" && StringUtil.Find(asPick, "evac:") == 0
+        _ToggleEvac(_ChartSubject(akTarget), StringUtil.Substring(asPick, 5))
+    EndIf
+    If asKind == "act" && asPick == "evshare"    ; FHU-EVAC: all of it -> half -> a little -> all of it
+        Float sh = StorageUtil.GetFloatValue(p, "SNBaka.FHU.P.Share", 1.0)
+        If sh > 0.9
+            sh = 0.5
+        ElseIf sh > 0.3
+            sh = 0.25
+        Else
+            sh = 1.0
+        EndIf
+        StorageUtil.SetFloatValue(p, "SNBaka.FHU.P.Share", sh)
+    ElseIf asKind == "act" && asPick == "evhow"
+        If StorageUtil.GetStringValue(p, "SNBaka.FHU.P.How", "") == "press"
+            StorageUtil.UnsetStringValue(p, "SNBaka.FHU.P.How")
+        Else
+            StorageUtil.SetStringValue(p, "SNBaka.FHU.P.How", "press")
+        EndIf
     EndIf
     If asKind == "act" && StringUtil.Find(asPick, "who:") == 0
         Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
@@ -1805,7 +2410,10 @@ String Function _PanelMainJson(Actor akTarget) Global
     EndIf
     ; S367: the Reactions tabs (Vaginal / Anal / Oral / Other lines) -- editable lines, saved by the Baka DLL bridge.
     String tab = StorageUtil.GetStringValue(p, "SNBaka.FHU.P.Tab", "status")
-    String tabs = "[{\"id\":\"status\",\"label\":\"Nearby\"},{\"id\":\"vag\",\"label\":\"Vaginal\"},{\"id\":\"anal\",\"label\":\"Anal\"},{\"id\":\"oral\",\"label\":\"Oral\"},{\"id\":\"other\",\"label\":\"Other\"}]"
+    String tabs = "[{\"id\":\"status\",\"label\":\"Nearby\"},{\"id\":\"vag\",\"label\":\"Vaginal\"},{\"id\":\"anal\",\"label\":\"Anal\"},{\"id\":\"oral\",\"label\":\"Oral\"},{\"id\":\"other\",\"label\":\"Other\"},{\"id\":\"expel\",\"label\":\"Expel\"}]"
+    If tab == "expel"
+        Return _ExpelPageJson(subj, name, chips, items, tabs, amt)    ; FHU-EVAC leg 1
+    EndIf
     If tab == "vag" || tab == "anal" || tab == "oral" || tab == "other"
         String rout = "{\"module\":\"fhu\",\"section\":\"main\",\"tab\":" + _PQ(tab) + ",\"layout\":\"list\",\"tabs\":" + tabs
         rout += ",\"header\":{\"eyebrow\":\"Fill Her Up - reactions\",\"name\":\"What they feel\",\"status\":\"Whole sentences. {name} becomes the character's name; a line of just - is left out.\"}"
@@ -1818,7 +2426,726 @@ String Function _PanelMainJson(Actor akTarget) Global
     If items == ""
         out += ",\"notice\":{\"title\":\"No one is inflated\",\"text\":\"Nobody nearby carries a load right now.\"}"
     EndIf
+    If amt > 0.0
+        String chart = _ChartJson(subj)
+        If chart != ""
+            out += ",\"chart\":" + chart
+        EndIf
+    EndIf
     Return out + "}"
+EndFunction
+
+; FHU-EVAC leg 1: the Expel page. Who (the Nearby list), what comes out (the chart's own pick ids evac:vag / anal / oral,
+; so one queue), how much and how (footer), Close and do it. Every organ that holds something is listed, under the line
+; too (Q1 recommended). Draft text: register entry 201.
+String Function _ExpelPageJson(Actor subj, String asName, String asChips, String asWho, String asTabs, Float afAmt) Global
+    Actor p = Game.GetPlayer()
+    Int queued = StorageUtil.GetIntValue(subj, "SNBaka.FHU.EvacQ", 0)
+    Bool inScene = _InSexSceneFHU(subj)
+    String rows = ""
+    Int b = 1
+    While b <= 4
+        If !(b == 1 && _PlainMan(subj)) && StorageUtil.GetFloatValue(subj, _EvacKey(b), 0.0) > 0.001
+            String pid = "evac:vag"
+            String lbl = "Womb"
+            Float mx = _FHUMaxInflation()
+            If b == 2
+                pid = "evac:anal"
+                lbl = "Bowels"
+            ElseIf b == 4
+                pid = "evac:oral"
+                lbl = "Stomach"
+                If SNBaka_FHUBridge.OralMax() > 0.0
+                    mx = SNBaka_FHUBridge.OralMax()
+                EndIf
+            EndIf
+            Int pct = 0
+            If mx > 0.0
+                pct = (StorageUtil.GetFloatValue(subj, _EvacKey(b), 0.0) / mx * 100.0) as Int
+            EndIf
+            lbl += " - " + pct + "%"
+            String block = _EvacBlock(subj, b)
+            If rows != ""
+                rows += ","
+            EndIf
+            rows += "{\"id\":\"" + pid + "\",\"label\":" + _PQ(lbl) + ",\"stay\":true"
+            If block != ""
+                rows += ",\"state\":\"dim\",\"reason\":" + _PQ(block)
+            ElseIf Math.LogicalAnd(queued, b) != 0
+                rows += ",\"state\":\"on\""
+                If inScene
+                    rows += ",\"reason\":\"After the scene\""
+                EndIf
+            ElseIf inScene
+                rows += ",\"reason\":\"After the scene\""
+            EndIf
+            rows += "}"
+        EndIf
+        b *= 2
+    EndWhile
+    String all = rows
+    If asWho != ""
+        If all != ""
+            all += ","
+        EndIf
+        all += asWho
+    EndIf
+    Float share = StorageUtil.GetFloatValue(p, "SNBaka.FHU.P.Share", 1.0)
+    String much = "How much: all of it"
+    If share < 0.3
+        much = "How much: a little"
+    ElseIf share < 0.9
+        much = "How much: half"
+    EndIf
+    String footer = "{\"id\":\"evshare\",\"kind\":\"button\",\"label\":" + _PQ(much) + ",\"stay\":true}"
+    If subj != p
+        String how = "How: by itself"
+        If StorageUtil.GetStringValue(p, "SNBaka.FHU.P.How", "") == "press"
+            how = "How: you press their belly"
+        EndIf
+        footer += ",{\"id\":\"evhow\",\"kind\":\"button\",\"label\":" + _PQ(how) + ",\"stay\":true}"
+    EndIf
+    footer += ",{\"id\":\"evgo\",\"kind\":\"button\",\"label\":\"Close and do it\"}"
+    String out = "{\"module\":\"fhu\",\"section\":\"main\",\"tab\":\"expel\",\"layout\":\"list\",\"tabs\":" + asTabs
+    out += ",\"header\":{\"eyebrow\":\"Fill Her Up - expel\",\"name\":" + _PQ(asName) + ",\"chips\":[" + asChips + "]}"
+    out += ",\"items\":[" + all + "]"
+    If all == ""
+        out += ",\"notice\":{\"title\":\"No one is filled\",\"text\":\"Nobody nearby holds anything.\"}"
+    Else
+        out += ",\"footer\":[" + footer + "]"
+    EndIf
+    If afAmt > 0.0
+        String chart = _ChartJson(subj)
+        If chart != ""
+            out += ",\"chart\":" + chart
+        EndIf
+    EndIf
+    Return out + "}"
+EndFunction
+
+; S520 (body charts leg 1b): the organs chart. Levels from FHU's pools (vaginal / anal on FHU's max inflation, oral
+; on its oral max); DeDService adds the creature colours, the givers' cards and the body shape. An organ past the
+; evacuate line offers Evacuate (queued, run on menu close). S537b: every organ that holds something offers it. Draft text (register entry S520). ASCII.
+String Function _ChartJson(Actor subj) Global
+    Float maxI = _FHUMaxInflation()
+    Float maxO = SNBaka_FHUBridge.OralMax()
+    If maxI <= 0.0
+        Return ""
+    EndIf
+    If maxO <= 0.0
+        maxO = maxI
+    EndIf
+    Bool male = subj.GetLeveledActorBase().GetSex() == 0
+    String body = "female"
+    If male
+        body = "male"
+    EndIf
+    Float line = StorageUtil.GetFloatValue(None, "SNBaka.FHU.EvacLine", 50.0) / 100.0
+    Int queued = StorageUtil.GetIntValue(subj, "SNBaka.FHU.EvacQ", 0)
+    Debug.Trace("[SNBaka][FHU] S537b CHART-EVAC: " + subj.GetDisplayName() + " - Evacuate under every organ that holds something")
+    String zones = _ChartZone("stomach", "Stomach", StorageUtil.GetFloatValue(subj, "sr.inflater.cum.oral", 0.0) / maxO, line, "oral", Math.LogicalAnd(queued, 4) != 0)
+    If !male
+        zones += "," + _ChartZone("womb", "Womb", StorageUtil.GetFloatValue(subj, "sr.inflater.cum.vaginal", 0.0) / maxI, line, "vag", Math.LogicalAnd(queued, 1) != 0)
+    EndIf
+    zones += "," + _ChartZone("colon", "Colon", StorageUtil.GetFloatValue(subj, "sr.inflater.cum.anal", 0.0) / maxI, line, "anal", Math.LogicalAnd(queued, 2) != 0)
+    Float swell = _Fullness(subj) / maxI
+    If swell > 1.0
+        swell = 1.0
+    EndIf
+    String spec = "{\"kind\":\"organs\",\"body\":\"" + body + "\",\"caption\":\"how full, and where it went\",\"swell\":" + swell
+    spec += ",\"now\":" + DeDService.GetPlaySeconds() + ",\"zones\":[" + zones + "]"
+    spec += ",\"note1\":\"{zones}, {m} min ago\",\"noteN\":\"{n} loads - {zones}, last {m} min ago\""
+    spec += ",\"palette\":{\"Dragon\":\"#ff7a1a\",\"Spider\":\"#3d8bff\",\"Troll\":\"#f2d22e\",\"Draugr\":\"#a46bff\",\"Chaurus\":\"#3fd65a\",\"Bear\":\"#e0453a\"}}"
+    Return DeDService.ChartJson(subj, "fhu", spec)
+EndFunction
+
+String Function _ChartZone(String asId, String asLabel, Float afLevel, Float afLine, String asPool, Bool abQueued) Global
+    If afLevel < 0.0
+        afLevel = 0.0
+    ElseIf afLevel > 1.0
+        afLevel = 1.0
+    EndIf
+    String z = "{\"id\":\"" + asId + "\",\"label\":\"" + asLabel + "\",\"level\":" + afLevel + ",\"line\":" + afLine
+    If abQueued
+        z += ",\"action\":{\"id\":\"evac:" + asPool + "\",\"label\":\"Evacuate\",\"on\":true,\"tip\":\"Queued: on closing the menu\"}"
+    ElseIf afLevel > 0.0    ; S537b (the user: a button under each fill tag): any organ that holds something, not only past the line
+        z += ",\"action\":{\"id\":\"evac:" + asPool + "\",\"label\":\"Evacuate\"}"
+    EndIf
+    Return z + "}"
+EndFunction
+
+Actor Function _ChartSubject(Actor akTarget) Global
+    Actor p = Game.GetPlayer()
+    Actor subj = StorageUtil.GetFormValue(p, "SNBaka.FHU.P.Subject", None) as Actor
+    If !subj
+        subj = akTarget
+    EndIf
+    If !subj
+        subj = p
+    EndIf
+    Return subj
+EndFunction
+
+Int Function _EvacBit(String asPool) Global
+    If asPool == "vag"
+        Return 1
+    ElseIf asPool == "anal"
+        Return 2
+    ElseIf asPool == "oral"
+        Return 4
+    EndIf
+    Return 0
+EndFunction
+
+; A second press takes the evacuation back off the queue. FHU-EVAC: the chart's button and the Expel page's rows are the
+; same pick ids, so one queue; an organ that cannot run is not queued (the reason is logged, the page shows it).
+Function _ToggleEvac(Actor subj, String asPool) Global
+    Int bit = _EvacBit(asPool)
+    If !subj || bit == 0
+        Return
+    EndIf
+    Int q = StorageUtil.GetIntValue(subj, "SNBaka.FHU.EvacQ", 0)
+    If Math.LogicalAnd(q, bit) != 0
+        q -= bit
+    Else
+        String block = _EvacBlock(subj, bit)
+        If block != ""
+            Debug.Trace("[SNBaka][FHU] FHU-EVAC request: " + subj.GetDisplayName() + " " + asPool + " not queued - " + block)
+            Return
+        EndIf
+        q += bit
+        StorageUtil.UnsetStringValue(subj, "SNBaka.FHU.EvacWhy")    ; the menu's: share and how come from the page when it runs
+    EndIf
+    If q == 0
+        StorageUtil.UnsetIntValue(subj, "SNBaka.FHU.EvacQ")
+        StorageUtil.FormListRemove(None, "SNBaka.FHU.EvacQ", subj, True)
+    Else
+        StorageUtil.SetIntValue(subj, "SNBaka.FHU.EvacQ", q)
+        StorageUtil.FormListAdd(None, "SNBaka.FHU.EvacQ", subj, False)
+    EndIf
+    Debug.Trace("[SNBaka][FHU] evacuate " + asPool + " for " + subj.GetDisplayName() + ": queue mask now " + q + " (S520)")
+EndFunction
+
+; S521b: True once FHU runs no job on the actor. FHU drops a job for someone it is animating, and S523 cues an expel
+; when its job starts - so a dropped one would be told as if it happened, and would silence the next real one.
+Bool Function _WaitFHUFree(Actor a, Float afMax) Global
+    Float waited = 0.0
+    While SNBaka_FHUBridge.IsAnimating(a)
+        If waited >= afMax
+            Return False
+        EndIf
+        Utility.Wait(1.0)
+        waited += 1.0
+    EndWhile
+    Return True
+EndFunction
+
+; ---- FHU-EVAC (evacuation legs 1 and 2, docs/specs/fhu-evacuation-design.md): one request for everything ----
+; The chart's Evacuate, the Expel page, LetItOut and PressBelly all queue here (SNBaka.FHU.EvacQ: the organ bits per
+; person; 1 womb, 2 bowels, 4 stomach). The queue runs when the menu closes, or at once for the actions. Someone in a sex
+; scene waits for its end (10 min at most; the poll looks every 20 s). Downed or bound: FHU's quiet way (no animation, no
+; hold, so nobody stands up). Each organ waits until FHU is free with them. FHU's call goes through QueueJob (the futa
+; wrap). asWhy only picks the cue: own (they let it out), pressed (akBy pressed their belly), menu (the page's "by itself"
+; for someone else). Draft texts: register entries 201 - 203.
+String Function _EvacKey(Int aiBit) Global
+    If aiBit == 1
+        Return "sr.inflater.cum.vaginal"
+    ElseIf aiBit == 2
+        Return "sr.inflater.cum.anal"
+    EndIf
+    Return "sr.inflater.cum.oral"
+EndFunction
+
+; "" = this organ may run now or after the scene; else why not (shown on the page, logged).
+String Function _EvacBlock(Actor a, Int aiBit) Global
+    If !a
+        Return "Empty"
+    EndIf
+    If aiBit == 1 && _PlainMan(a)
+        Return "Empty"    ; a plain man has no womb
+    EndIf
+    If StorageUtil.GetFloatValue(a, _EvacKey(aiBit), 0.0) <= 0.001
+        Return "Empty"
+    EndIf
+    If a.IsInCombat()
+        Return "Not in a fight"
+    EndIf
+    If aiBit == 4
+        If SNBaka_FHUBridge.GagState(a) == 2
+            Return "Gagged"
+        EndIf
+    Else
+        Int plug = SNBaka_FHUBridge.PlugState(a)
+        If plug == 3 || plug == aiBit
+            Return "Plugged"
+        EndIf
+    EndIf
+    Return ""
+EndFunction
+
+Bool Function _InSexSceneFHU(Actor a) Global
+    If !a
+        Return False
+    EndIf
+    Faction slFac = SkyrimNet_BakaSL.AnimFaction()
+    If slFac && a.GetFactionRank(slFac) >= 0
+        Return True
+    EndIf
+    If Game.GetModByName("OStim.esp") != 255
+        Faction osFac = Game.GetFormFromFile(0x000ECA, "OStim.esp") as Faction
+        If osFac && a.GetFactionRank(osFac) >= 0
+            Return True
+        EndIf
+    EndIf
+    Return False
+EndFunction
+
+Bool Function _EvacQuiet(Actor a) Global
+    Return a.IsBleedingOut() || DeDService.IsDowned(a) || DeDService.IsRestrained(a) || StorageUtil.GetIntValue(a, "SNBaka.OnGround", 0) == 1
+EndFunction
+
+; The one request. aiOrgans: bits 1 womb, 2 bowels, 4 stomach. afShare: 0.25 / 0.5 / 1.0 of what each organ holds when
+; it runs. "" = queued; else the reason nothing was queued.
+String Function RequestExpel(Actor akWho, Int aiOrgans, Float afShare, String asWhy, Actor akBy, Bool abRunNow) Global
+    If !akWho || !Installed() || !SNBaka_FHUBridge.Ready()
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC request refused: Fill Her Up not ready")
+        Return "Fill Her Up is not ready"
+    EndIf
+    Int ok = 0
+    String why = ""
+    Int b = 1
+    While b <= 4
+        If Math.LogicalAnd(aiOrgans, b) != 0
+            String r = _EvacBlock(akWho, b)
+            If r == ""
+                ok += b
+            Else
+                why = r
+            EndIf
+        EndIf
+        b *= 2
+    EndWhile
+    String sBy = "-"
+    If akBy
+        sBy = akBy.GetDisplayName()
+    EndIf
+    If ok == 0
+        If why == ""
+            why = "Empty"
+        EndIf
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC request refused: " + akWho.GetDisplayName() + " organs " + aiOrgans + " - " + why + " (why " + asWhy + ", by " + sBy + ")")
+        Return why
+    EndIf
+    StorageUtil.SetIntValue(akWho, "SNBaka.FHU.EvacQ", Math.LogicalOr(StorageUtil.GetIntValue(akWho, "SNBaka.FHU.EvacQ", 0), ok))
+    StorageUtil.FormListAdd(None, "SNBaka.FHU.EvacQ", akWho, False)
+    StorageUtil.SetFloatValue(akWho, "SNBaka.FHU.EvacShare", afShare)
+    StorageUtil.SetStringValue(akWho, "SNBaka.FHU.EvacWhy", asWhy)
+    StorageUtil.SetFormValue(akWho, "SNBaka.FHU.EvacBy", akBy)
+    Debug.Trace("[SNBaka][FHU] FHU-EVAC request: " + akWho.GetDisplayName() + " organs " + ok + " of " + aiOrgans + ", share " + afShare + ", why " + asWhy + ", by " + sBy + ", run now " + abRunNow)
+    If abRunNow
+        _RunEvacQueue()
+    EndIf
+    Return ""
+EndFunction
+
+; Runs once the panel closes (and at once for the actions).
+Function _RunEvacQueue() Global
+    Int n = StorageUtil.FormListCount(None, "SNBaka.FHU.EvacQ")
+    If n == 0
+        Return
+    EndIf
+    Form[] qs = StorageUtil.FormListToArray(None, "SNBaka.FHU.EvacQ")
+    StorageUtil.FormListClear(None, "SNBaka.FHU.EvacQ")
+    If !SNBaka_FHUBridge.Ready()
+        Debug.Trace("[SNBaka][FHU] evacuate: FHU not ready - " + n + " queued dropped (S520)")
+        Int k = 0
+        While k < qs.Length
+            If qs[k]
+                _EvacForget(qs[k] as Actor)
+            EndIf
+            k += 1
+        EndWhile
+        Return
+    EndIf
+    Int i = 0
+    While i < qs.Length
+        Actor a = qs[i] as Actor
+        If a
+            If a.IsDead() || StorageUtil.GetIntValue(a, "SNBaka.FHU.EvacQ", 0) == 0
+                _EvacForget(a)
+            ElseIf _InSexSceneFHU(a)
+                If StorageUtil.GetFloatValue(a, "SNBaka.FHU.EvacUntil", 0.0) <= 0.0
+                    StorageUtil.SetFloatValue(a, "SNBaka.FHU.EvacUntil", _FHUNow() + 600.0)
+                    If StorageUtil.GetStringValue(a, "SNBaka.FHU.EvacWhy", "") == ""
+                        Debug.Notification(a.GetDisplayName() + " has to wait: the scene comes first.")
+                    EndIf
+                EndIf
+                StorageUtil.FormListAdd(None, "SNBaka.FHU.EvacWait", a, False)
+                Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + " is in a sex scene - waits for its end (10 min at most)")
+            Else
+                _EvacRun(a)
+            EndIf
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+; The poll (every 20 s): whoever waited for a scene's end runs now; after 10 minutes the wait is given up.
+Function RunEvacWaiting() Global
+    Int n = StorageUtil.FormListCount(None, "SNBaka.FHU.EvacWait")
+    If n == 0
+        Return
+    EndIf
+    Form[] ws = StorageUtil.FormListToArray(None, "SNBaka.FHU.EvacWait")
+    Int i = 0
+    While i < ws.Length
+        Actor a = ws[i] as Actor
+        If !a || a.IsDead()
+            StorageUtil.FormListRemove(None, "SNBaka.FHU.EvacWait", ws[i], True)
+            _EvacForget(a)
+        ElseIf !_InSexSceneFHU(a)
+            StorageUtil.FormListRemove(None, "SNBaka.FHU.EvacWait", a, True)
+            Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + "'s scene is over - the expel runs now")
+            _EvacRun(a)
+        ElseIf _FHUNow() > StorageUtil.GetFloatValue(a, "SNBaka.FHU.EvacUntil", 0.0)
+            StorageUtil.FormListRemove(None, "SNBaka.FHU.EvacWait", a, True)
+            Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + " still in a scene after 10 min - the expel is given up")
+            _EvacForget(a)
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+; A new game or a load: nothing queued before survives (the design's "emptied on load").
+Function EvacReset() Global
+    Form[] qs = StorageUtil.FormListToArray(None, "SNBaka.FHU.EvacQ")
+    Int i = 0
+    While qs && i < qs.Length
+        _EvacForget(qs[i] as Actor)
+        i += 1
+    EndWhile
+    qs = StorageUtil.FormListToArray(None, "SNBaka.FHU.EvacWait")
+    i = 0
+    While qs && i < qs.Length
+        _EvacForget(qs[i] as Actor)
+        i += 1
+    EndWhile
+    StorageUtil.FormListClear(None, "SNBaka.FHU.EvacQ")
+    StorageUtil.FormListClear(None, "SNBaka.FHU.EvacWait")
+EndFunction
+
+Function _EvacForget(Actor a) Global
+    If !a
+        Return
+    EndIf
+    StorageUtil.UnsetIntValue(a, "SNBaka.FHU.EvacQ")
+    StorageUtil.UnsetFloatValue(a, "SNBaka.FHU.EvacShare")
+    StorageUtil.UnsetStringValue(a, "SNBaka.FHU.EvacWhy")
+    StorageUtil.UnsetFormValue(a, "SNBaka.FHU.EvacBy")
+    StorageUtil.UnsetFloatValue(a, "SNBaka.FHU.EvacUntil")
+EndFunction
+
+; One person's queued organs, womb, bowels, stomach, one after the other. The situation is read again here.
+Function _EvacRun(Actor a) Global
+    Int q = StorageUtil.GetIntValue(a, "SNBaka.FHU.EvacQ", 0)
+    String why = StorageUtil.GetStringValue(a, "SNBaka.FHU.EvacWhy", "")
+    Float share = StorageUtil.GetFloatValue(a, "SNBaka.FHU.EvacShare", 1.0)
+    Actor by = StorageUtil.GetFormValue(a, "SNBaka.FHU.EvacBy", None) as Actor
+    Bool fromMenu = why == ""
+    If fromMenu
+        ; the menu's request: how much and how from the Expel page (the chart's button uses the same)
+        Actor p = Game.GetPlayer()
+        share = StorageUtil.GetFloatValue(p, "SNBaka.FHU.P.Share", 1.0)
+        why = "menu"
+        If a == p
+            why = "own"
+        ElseIf StorageUtil.GetStringValue(p, "SNBaka.FHU.P.How", "") == "press"
+            why = "pressed"
+            by = p
+        EndIf
+    EndIf
+    _EvacForget(a)
+    If share <= 0.0 || share > 1.0
+        share = 1.0
+    EndIf
+    Int animate = 1
+    If _EvacQuiet(a)
+        animate = -1
+    EndIf
+    ; S538 (deep dive: FHU plays its leak idle only when the person is in no scene, not sitting, not mounted, not in combat;
+    ; companions stood in stalled NPC small talk, so every follower leak since 12/18 was refused and showed nothing).
+    ; DeDService stops a companion's ambient small-talk scene (never a story, guild, DLC or main quest scene). If FHU would
+    ; still refuse the idle, the leak runs silent so its drip shows instead of nothing.
+    Int verdict = 0
+    If a != Game.GetPlayer()
+        verdict = DeDService.FreeForDeD(a, "FHU evacuation")
+        If verdict == 1
+            Utility.Wait(0.5)
+        EndIf
+    EndIf
+    Bool sceneNow = a.GetCurrentScene() != None
+    Int sit = a.GetSitState()
+    Bool fight = a.IsInCombat()
+    Bool loaded = a.Is3DLoaded()
+    If animate == 1 && (sceneNow || sit != 0 || fight || a.IsOnMount())
+        animate = -1
+    EndIf
+    Debug.Trace("[SNBaka][FHU] S538 EVAC-STATE: " + a.GetDisplayName() + " scene " + sceneNow + " (verdict " + verdict + "), sit " + sit + ", combat " + fight + ", 3D " + loaded + " -> animate " + animate)
+    Bool first = True
+    Int b = 1
+    While b <= 4
+        If Math.LogicalAnd(q, b) != 0
+            Int orifice = 1
+            If b == 2
+                orifice = 2
+            ElseIf b == 4
+                orifice = 3
+            EndIf
+            String block = _EvacBlock(a, b)
+            If block != ""
+                Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + " pool " + b + " not run - " + block)
+                If fromMenu && block == "Plugged"
+                    Debug.Notification("Nothing came out: " + a.GetDisplayName() + " is plugged.")
+                EndIf
+            Else
+                If !first
+                    Utility.Wait(3.0)    ; the job before this one has started by then
+                EndIf
+                If !_WaitFHUFree(a, 60.0)    ; FHU runs one job per person and drops a second
+                    Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + " pool " + b + " not run - FHU still busy with them after 60 s")
+                Else
+                    Float cur = StorageUtil.GetFloatValue(a, _EvacKey(b), 0.0)
+                    Float amount = cur * share
+                    If share >= 0.999
+                        amount = cur
+                    EndIf
+                    If amount > 0.001
+                        _ExpelNote(a, orifice, why, by)
+                        Int slot = SNBaka_FHUBridge.QueueJob(a, False, b, amount, 6.0, "", animate)
+                        SNBaka_FHUBridge.RunQueue()
+                        If slot < 0
+                            _ExpelNoteClear(a, orifice)
+                            StorageUtil.UnsetFloatValue(None, "SNBaka.FHU.ExpelPend." + orifice + "." + a.GetFormID())
+                            Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + " pool " + b + " not run - no free FHU slot")
+                        Else
+                            first = False
+                            Debug.Trace("[SNBaka][FHU] FHU-EVAC: " + a.GetDisplayName() + " pool " + b + " amount " + amount + " of " + cur + " (why " + why + ", animate " + animate + ") -> FHU deflate slot " + slot)
+                        EndIf
+                    EndIf
+                EndIf
+            EndIf
+        EndIf
+        b *= 2
+    EndWhile
+EndFunction
+
+Function _ExpelNote(Actor a, Int aiOrifice, String asWhy, Actor akBy) Global
+    StorageUtil.SetStringValue(a, "SNBaka.FHU.ExpelWhy." + aiOrifice, asWhy)
+    StorageUtil.SetFormValue(a, "SNBaka.FHU.ExpelBy." + aiOrifice, akBy)
+    StorageUtil.SetFloatValue(a, "SNBaka.FHU.ExpelWhyRT." + aiOrifice, _FHUNow())
+EndFunction
+
+Function _ExpelNoteClear(Actor a, Int aiOrifice) Global
+    StorageUtil.UnsetStringValue(a, "SNBaka.FHU.ExpelWhy." + aiOrifice)
+    StorageUtil.UnsetFormValue(a, "SNBaka.FHU.ExpelBy." + aiOrifice)
+    StorageUtil.UnsetFloatValue(a, "SNBaka.FHU.ExpelWhyRT." + aiOrifice)
+EndFunction
+
+; ---- FHU-EVAC leg 2: the SkyrimNet actions LetItOut and PressBelly (run on DeD_FHUHost) ----
+; An organ past "Evacuate From" (the chart's line) that may run: its bits, 0 = none. aiAllowed limits the organs.
+Int Function _EvacUrgent(Actor a, Int aiAllowed) Global
+    Float maxI = _FHUMaxInflation()
+    Float maxO = SNBaka_FHUBridge.OralMax()
+    If maxI <= 0.0
+        Return 0
+    EndIf
+    If maxO <= 0.0
+        maxO = maxI
+    EndIf
+    Float line = StorageUtil.GetFloatValue(None, "SNBaka.FHU.EvacLine", 50.0) / 100.0
+    Int m = 0
+    Int b = 1
+    While b <= 4
+        If Math.LogicalAnd(aiAllowed, b) != 0
+            Float mx = maxI
+            If b == 4
+                mx = maxO
+            EndIf
+            If StorageUtil.GetFloatValue(a, _EvacKey(b), 0.0) / mx >= line && _EvacBlock(a, b) == ""
+                m += b
+            EndIf
+        EndIf
+        b *= 2
+    EndWhile
+    Return m
+EndFunction
+
+Bool Function _AnyFilled() Global
+    Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
+    Return fhq && StorageUtil.FormListCount(fhq, "sr.inflater.Actors") > 0
+EndFunction
+
+Bool Function _CanAct(Actor a) Global
+    Return a && !a.IsDead() && !a.IsChild() && !a.IsInCombat() && !_InSexSceneFHU(a) && !SNBaka_FHUBridge.IsCreature(a)
+EndFunction
+
+; AI Evacuation: 0 Off, 1 Their own only, 2 Also pressing others (default, Q2 recommended).
+Int Function AIEvacMode() Global
+    Return StorageUtil.GetIntValue(None, "SNBaka.FHU.AIEvac", 2)
+EndFunction
+
+Bool Function LetItOutEligible(Actor akActor) Global
+    If !Installed() || !_AnyFilled()    ; the free check first: this runs often
+        Return False
+    EndIf
+    If AIEvacMode() == 0 || !akActor || akActor == Game.GetPlayer() || !_CanAct(akActor)
+        Return False
+    EndIf
+    If _FHUNow() < StorageUtil.GetFloatValue(akActor, "SNBaka.FHU.EvacNext", 0.0) || SNBaka_FHUBridge.IsAnimating(akActor)
+        Return False
+    EndIf
+    Return _EvacUrgent(akActor, 7) != 0
+EndFunction
+
+Int Function _WhereBits(String asWhere) Global
+    String w = _ETrim(asWhere)
+    If w == "womb" || w == "vagina" || w == "vaginal" || w == "pussy"
+        Return 1
+    ElseIf w == "bowels" || w == "anal" || w == "ass" || w == "butt"
+        Return 2
+    ElseIf w == "stomach" || w == "mouth" || w == "oral" || w == "throat"
+        Return 4
+    EndIf
+    Return 7
+EndFunction
+
+Float Function _MuchShare(String asMuch) Global
+    String m = _ETrim(asMuch)
+    If m == "a little" || m == "little" || m == "some"
+        Return 0.25
+    ElseIf m == "half"
+        Return 0.5
+    EndIf
+    Return 1.0
+EndFunction
+
+; Trims spaces (rule 9: LLM text is trimmed before an exact match).
+String Function _ETrim(String s) Global
+    Int n = StringUtil.GetLength(s)
+    Int a = 0
+    While a < n && (StringUtil.GetNthChar(s, a) == " " || StringUtil.GetNthChar(s, a) == "\"")
+        a += 1
+    EndWhile
+    Int z = n - 1
+    While z >= a && (StringUtil.GetNthChar(s, z) == " " || StringUtil.GetNthChar(s, z) == "\"" || StringUtil.GetNthChar(s, z) == ".")
+        z -= 1
+    EndWhile
+    If z < a
+        Return ""
+    EndIf
+    Return StringUtil.Substring(s, a, z - a + 1)
+EndFunction
+
+Function LetItOutRun(Actor akSpeaker, String asWhere, String asMuch) Global
+    If !LetItOutEligible(akSpeaker)
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC LetItOut REFUSE [not eligible]: " + akSpeaker)
+        Return
+    EndIf
+    Int want = _WhereBits(asWhere)
+    Int organs = _EvacUrgent(akSpeaker, want)
+    If organs == 0
+        organs = _EvacUrgent(akSpeaker, 7)    ; asked for an organ that is not urgent: the urgent ones
+    EndIf
+    StorageUtil.SetFloatValue(akSpeaker, "SNBaka.FHU.EvacNext", _FHUNow() + StorageUtil.GetFloatValue(None, "SNBaka.FHU.EvacWait", 120.0))
+    String r = RequestExpel(akSpeaker, organs, _MuchShare(asMuch), "own", None, True)
+    Debug.Trace("[SNBaka][FHU] FHU-EVAC LetItOut: " + akSpeaker.GetDisplayName() + " where '" + asWhere + "' much '" + asMuch + "' -> organs " + organs + " result '" + r + "'")
+EndFunction
+
+; Someone near akActor (about 3 steps) whose womb or bowels are past the line, not the player unless asked, the per-target wait over.
+Actor Function _PressCandidate(Actor akActor, Actor akWanted) Global
+    Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
+    If !fhq
+        Return None
+    EndIf
+    Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    Int i = 0
+    While i < n
+        Actor t = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
+        If t && t != akActor && (!akWanted || t == akWanted) && t.Is3DLoaded() && akActor.GetDistance(t) <= 300.0 \
+            && !t.IsDead() && !t.IsChild() && !SNBaka_FHUBridge.IsCreature(t) && !t.IsInCombat() && !_InSexSceneFHU(t) \
+            && _FHUNow() >= StorageUtil.GetFloatValue(t, "SNBaka.FHU.PressNext", 0.0) && _EvacUrgent(t, 3) != 0
+            Return t
+        EndIf
+        i += 1
+    EndWhile
+    Return None
+EndFunction
+
+Bool Function PressBellyEligible(Actor akActor) Global
+    If !Installed() || !_AnyFilled()    ; the free check first
+        Return False
+    EndIf
+    If AIEvacMode() != 2 || !akActor || akActor == Game.GetPlayer() || !_CanAct(akActor) || _EvacQuiet(akActor)
+        Return False
+    EndIf
+    Actor t = _PressCandidate(akActor, None)
+    If !t
+        Return False
+    EndIf
+    If t == Game.GetPlayer() && DeD_ModuleHost.PlayerTargetPolicy() == 0 && !DeD_ModuleHost.PlayerHelpless()
+        Return _PressCandidateNotPlayer(akActor)
+    EndIf
+    Return True
+EndFunction
+
+Bool Function _PressCandidateNotPlayer(Actor akActor) Global
+    Form fhq = Game.GetFormFromFile(0x000D63, "sr_FillHerUp.esp")
+    Int n = StorageUtil.FormListCount(fhq, "sr.inflater.Actors")
+    Int i = 0
+    While i < n
+        Actor t = StorageUtil.FormListGet(fhq, "sr.inflater.Actors", i) as Actor
+        If t && t != Game.GetPlayer() && _PressCandidate(akActor, t) == t
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
+
+Function PressBellyRun(Actor akSpeaker, Actor akTarget, String asHow) Global
+    If !PressBellyEligible(akSpeaker) || !akTarget
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC PressBelly REFUSE [not eligible]: " + akSpeaker + " on " + akTarget)
+        Return
+    EndIf
+    If _PressCandidate(akSpeaker, akTarget) != akTarget
+        Debug.Trace("[SNBaka][FHU] FHU-EVAC PressBelly REFUSE [target not near, not filled past the line, or waiting]: " + akSpeaker.GetDisplayName() + " on " + akTarget.GetDisplayName())
+        Return
+    EndIf
+    Actor p = Game.GetPlayer()
+    If akTarget == p
+        Bool ok = DeDService.DirectorDirected(akSpeaker) || DeD_ModuleHost.PlayerHelpless()
+        If !ok
+            Int pol = DeD_ModuleHost.PlayerTargetPolicy()
+            If pol == 1
+                ok = True
+            ElseIf pol == 2
+                ok = DeD_ModuleHost.PlayerConsent(akSpeaker, "press on # swollen belly", "fhu.pressbelly")
+            EndIf
+        EndIf
+        If !ok
+            Debug.Trace("[SNBaka][FHU] FHU-EVAC PressBelly REFUSE [player consent]: " + akSpeaker.GetDisplayName())
+            Return
+        EndIf
+    EndIf
+    Float share = 0.5
+    If _ETrim(asHow) == "firmly"
+        share = 1.0
+    EndIf
+    StorageUtil.SetFloatValue(akTarget, "SNBaka.FHU.PressNext", _FHUNow() + 300.0)
+    akSpeaker.SetLookAt(akTarget, False)    ; the short gesture of the first version: they turn to the one they press
+    String r = RequestExpel(akTarget, _EvacUrgent(akTarget, 3), share, "pressed", akSpeaker, True)
+    akSpeaker.ClearLookAt()
+    Debug.Trace("[SNBaka][FHU] FHU-EVAC PressBelly: " + akSpeaker.GetDisplayName() + " presses " + akTarget.GetDisplayName() + " " + asHow + " -> result '" + r + "'")
 EndFunction
 
 String Function _PanelSettingsJson() Global
@@ -1833,8 +3160,14 @@ String Function _PanelSettingsJson() Global
     out += ",{\"key\":\"notice\",\"type\":\"slider\",\"label\":\"Noticeable Band\",\"value\":" + h.iFHUAmbientNoticeBand + ",\"min\":5,\"max\":95,\"step\":5,\"unit\":\"%\"}"
     out += ",{\"key\":\"heavy\",\"type\":\"slider\",\"label\":\"Heavy Band\",\"value\":" + h.iFHUAmbientHeavyBand + ",\"min\":10,\"max\":100,\"step\":5,\"unit\":\"%\"}"
     out += ",{\"key\":\"ostimdrive\",\"type\":\"toggle\",\"label\":\"DeD Drives FHU From OStim\",\"desc\":\"OStim climaxes fill FHU through DeD (turn off if another bridge already does it)\",\"value\":" + _PB(StorageUtil.GetIntValue(None, "SNBaka.FHU.OStimDrive", 1) == 1) + "}"
+    ; FHU-RECV (ruling 5: on by default). Help text DRAFT, register entry 200.
+    out += ",{\"key\":\"onlyrecv\",\"type\":\"toggle\",\"label\":\"Fill Only Receivers\",\"desc\":\"In SexLab P+ scenes only those who take the load are filled (off = Fill Her Up decides)\",\"value\":" + _PB(StorageUtil.GetIntValue(None, "SNBaka.FHU.OnlyReceivers", 1) == 1) + "}"
     out += ",{\"key\":\"sizemid\",\"type\":\"slider\",\"label\":\"Medium Fill From\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeMid", 25.0) as Int) + ",\"min\":5,\"max\":90,\"step\":5,\"unit\":\"%\"}"
     out += ",{\"key\":\"sizelarge\",\"type\":\"slider\",\"label\":\"Large Fill From\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.SizeLarge", 50.0) as Int) + ",\"min\":10,\"max\":100,\"step\":5,\"unit\":\"%\"}"
+    out += ",{\"key\":\"evacline\",\"type\":\"slider\",\"label\":\"Evacuate From\",\"desc\":\"From how full an organ is urgent: people may let it out by themselves\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.EvacLine", 50.0) as Int) + ",\"min\":10,\"max\":100,\"step\":5,\"unit\":\"%\"}"
+    ; FHU-EVAC leg 2 (Q2: default "Also pressing others"). Draft text: register entry 203.
+    out += ",{\"key\":\"aievac\",\"type\":\"choice\",\"label\":\"AI Evacuation\",\"desc\":\"What people may do by themselves. Their own only: let it out when it is too much. Also pressing others: help someone, or make them.\",\"value\":\"" + AIEvacMode() + "\",\"options\":[{\"value\":\"0\",\"label\":\"Off\"},{\"value\":\"1\",\"label\":\"Their own only\"},{\"value\":\"2\",\"label\":\"Also pressing others\"}]}"
+    out += ",{\"key\":\"evacwait\",\"type\":\"slider\",\"label\":\"Wait Between\",\"desc\":\"How long someone waits before letting it out again on their own.\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHU.EvacWait", 120.0) as Int) + ",\"min\":30,\"max\":600,\"step\":30,\"unit\":\"s\"}"
     out += ",{\"key\":\"cadence\",\"type\":\"slider\",\"label\":\"Ambient Cue Interval\",\"value\":" + (StorageUtil.GetFloatValue(None, "SNBaka.FHUAmbientCadence", 300.0) as Int) + ",\"min\":60,\"max\":900,\"step\":15,\"unit\":\"s\"}"
     out += "]}]}"
     Return out
@@ -1847,7 +3180,7 @@ Function _PanelSetting(String asKey, String asValue) Global
     If ok
         If asKey == "aware"
             h.bFHUInflationEnabled = asValue == "true"
-            h.Setup()   ; re-arms or disarms the level poll right now (the MCM's call)
+            h.Setup()   ; re-arms or disarms the level poll right now (the MCM's call); FHU-RECV: holds or releases
         ElseIf asKey == "narr"
             h.bFHUInflateNarration = asValue == "true"
         ElseIf asKey == "ambnarr"
@@ -1860,10 +3193,20 @@ Function _PanelSetting(String asKey, String asValue) Global
             StorageUtil.SetFloatValue(None, "SNBaka.FHUAmbientCadence", asValue as Float)
         ElseIf asKey == "ostimdrive"
             StorageUtil.SetIntValue(None, "SNBaka.FHU.OStimDrive", (asValue == "true") as Int)
+        ElseIf asKey == "onlyrecv"
+            StorageUtil.SetIntValue(None, "SNBaka.FHU.OnlyReceivers", (asValue == "true") as Int)    ; FHU-RECV
+            ReceiversApply(h, "Fill Only Receivers set to " + asValue)
         ElseIf asKey == "sizemid"
             StorageUtil.SetFloatValue(None, "SNBaka.FHU.SizeMid", asValue as Float)
         ElseIf asKey == "sizelarge"
             StorageUtil.SetFloatValue(None, "SNBaka.FHU.SizeLarge", asValue as Float)
+        ElseIf asKey == "evacline"
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.EvacLine", asValue as Float)    ; S520
+        ElseIf asKey == "aievac"
+            String aiv = _ETrim(asValue)    ; a choice comes as "1" (quotes trimmed)
+            StorageUtil.SetIntValue(None, "SNBaka.FHU.AIEvac", aiv as Int)    ; FHU-EVAC
+        ElseIf asKey == "evacwait"
+            StorageUtil.SetFloatValue(None, "SNBaka.FHU.EvacWait", asValue as Float)    ; FHU-EVAC
         Else
             ok = False
         EndIf
@@ -1930,7 +3273,8 @@ Function _Emit(String asType, String asDesc, Actor akA, Actor akB) Global
     SkyrimNetApi.RegisterEvent(asType, asDesc, akA, akB)
 EndFunction
 
-; S468: the orifice resolution of HandleOStimOrgasm on one scene: pool bits x 1000 + the receiver's index; -1 = none.
+; S468: the orifice resolution of HandleOStimOrgasm on one scene. FHU-RECV: one receiver per organ - the code is
+; (vaginal receiver + 1) + (anal receiver + 1) x 32 + (oral receiver + 1) x 1024, a 0 part = none; -1 = none at all.
 Int Function _ResolveOStimFill(String asSceneID, Int iCummerIndex, Int aiActors) Global
     ; (moved from HandleOStimOrgasm) orifice resolution (the 0.18 chain): the cummer is the actor of vaginalsex / analsex, the target of blowjob /
     ; deepthroat (OStim action files: "the one with the penis").
@@ -1940,24 +3284,31 @@ Int Function _ResolveOStimFill(String asSceneID, Int iCummerIndex, Int aiActors)
     If iOralIndex == -1
         iOralIndex = OMetadata.FindActionForTarget(asSceneID, iCummerIndex, "deepthroat")
     EndIf
-    Int iPool = 0    ; FHU's pool bits: 1 vaginal, 2 anal, 4 oral
-    Int iCummedIndex = -1
+    Int v = -1
+    Int a = -1
+    Int o = -1
     If iVagIndex != -1
-        iPool = Math.LogicalOr(iPool, 1)
-        iCummedIndex = OMetadata.GetActionTarget(asSceneID, iVagIndex)
+        v = OMetadata.GetActionTarget(asSceneID, iVagIndex)
     EndIf
     If iAnalIndex != -1
-        iPool = Math.LogicalOr(iPool, 2)
-        iCummedIndex = OMetadata.GetActionTarget(asSceneID, iAnalIndex)
+        a = OMetadata.GetActionTarget(asSceneID, iAnalIndex)
     EndIf
     If iOralIndex != -1
-        iPool = Math.LogicalOr(iPool, 4)
-        iCummedIndex = OMetadata.GetActionActor(asSceneID, iOralIndex)
+        o = OMetadata.GetActionActor(asSceneID, iOralIndex)
     EndIf
-    If iCummedIndex < 0 || iCummedIndex >= aiActors || iPool == 0
+    If v >= aiActors || v > 30 || v == iCummerIndex
+        v = -1
+    EndIf
+    If a >= aiActors || a > 30 || a == iCummerIndex
+        a = -1
+    EndIf
+    If o >= aiActors || o > 30 || o == iCummerIndex
+        o = -1
+    EndIf
+    If v < 0 && a < 0 && o < 0
         Return -1
     EndIf
-    Return iPool * 1000 + iCummedIndex
+    Return (v + 1) + (a + 1) * 32 + (o + 1) * 1024
 EndFunction
 
 ; S468: the thread's last scene with a sex action (OStim's scene change), for a climax in a scene without one (a

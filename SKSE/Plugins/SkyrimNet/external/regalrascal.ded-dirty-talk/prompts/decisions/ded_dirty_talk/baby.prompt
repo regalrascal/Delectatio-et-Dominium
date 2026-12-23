@@ -1,0 +1,24 @@
+{# DeD Dirty Talk (spec 6.11, S540): how does an ovulating woman in a scene feel about getting pregnant, going by her bio?
+   Asked once per person when it comes up (she is ovulating, a man is in the scene, she does not have the Breeding kink and
+   nothing is forced on her), then remembered for three in-game days.
+   Context from DeDDirtyTalk.dll: actorId (FormID), actorName.
+   Read by question id: baby -> wants / fears / neither (answers trimmed, rule 9). LLM-facing; DRAFT at the user's pen. #}
+{% set actor = formid_to_uuid(actorId) %}
+
+[ state person ]
+    ### {{ actorName }}
+    {{ render_character_profile("bio_summary", actor) }}
+    {{ render_character_profile("bio_background", actor) }}
+    {{ render_character_profile("bio_personality", actor) }}
+    {{ render_character_profile("bio_aspirations", actor) }}
+    {{ render_character_profile("bio_relationships", actor) }}
+[ end state ]
+
+[ question baby choice ]
+    Going by what is written above, how does {{ actorName }} feel about becoming pregnant now? Choose wants or fears only when the text supports it.
+    [ criteria ]
+    wants: they long for a child, or would welcome one
+    fears: they do not want a child, or a pregnancy would be trouble for them
+    neither: they do not care much, or the text says nothing about it
+    [ end criteria ]
+[ end question ]

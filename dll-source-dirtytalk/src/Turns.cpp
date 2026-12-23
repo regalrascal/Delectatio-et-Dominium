@@ -5,6 +5,7 @@
 // speaker) and its event callbacks (dialogue, narration, player lines). Every turn is logged with its outcome (7.7).
 // Cue texts here are draft text (register Entry 92). ASCII only.
 #include "PCH.h"
+#include "Cues.h"
 #include "Module.h"
 #include "Scene.h"
 #include "Vm.h"
@@ -107,6 +108,12 @@ namespace DT
 			"The scene has just begun: anticipation, first touches.",
 			"Things are heating up.",
 			"It is near its peak: short, breathless words.",
+			"It has peaked; they are coming down.",
+		};
+		constexpr const char* kPhaseFact[4] = {   // S543: the same for the narrator's event, facts only (register entry 208)
+			"It has just begun: anticipation, first touches.",
+			"Things are heating up.",
+			"It is near its peak.",
 			"It has peaked; they are coming down.",
 		};
 		constexpr double kPhaseMult[4] = { 1.5, 1.0, 0.6, 1.5 };
@@ -350,14 +357,15 @@ namespace DT
 				                        a_cls == "participant" ? (you.empty() ? std::format("{} says something in the heat of the moment.", me) :
 				                                                                std::format("{} says something to {} in the heat of the moment.", me, you)) :
 				                                                 std::format("{} reacts out loud to what is happening in front of them.", me);
+				std::string note;   // S543: directions go to the cue card, never into the event
 				// S478 (D-DT75): at the peak, short lines
 				if (auto it = g_tracks.find(a_scene); it != g_tracks.end() && Setting("turn.phases") >= 0.5f && it->second.phase == 2 && !a_closing)
-					cue += " Keep it short and breathless.";
+					note = "What you say now is short and breathless.";
 				// S478 (D-DT76): narration woven into every Nth line
 				const int every = std::clamp(static_cast<int>(Setting("turn.narrate_every")), 2, 12);
 				if (static_cast<int>(Setting("turn.narrate")) == 1 && !a_closing && ++g_sinceNarr >= every) {
 					g_sinceNarr = 0;
-					cue += " Begin with one short sentence in asterisks that describes the scene as a whole, then speak.";
+					note += (note.empty() ? "" : " ") + std::string("Begin with one short sentence in asterisks that describes the scene as a whole, then speak.");
 					SKSE::log::info("{} narration turn (woven) on {} -- S478", kTag, me);
 				}
 				// S478 (D-DT69): conductor mode - let the current line finish, drop SkyrimNet's queued follow-ups
@@ -365,6 +373,7 @@ namespace DT
 					VmCall("SkyrimNetApi", "PurgeDialogue", [](const Answer&) {}, true);
 					SKSE::log::info("{} turn conductor: purge before {} -- S478", kTag, me);
 				}
+				CueNote(a_holder, note);   // an empty one clears the last
 				VmCall("SkyrimNetApi", "DirectNarration", [](const Answer&) {}, RE::BSFixedString(cue), Get(a_holder), Get(a_target));
 				how = std::format("narration to {}", you.empty() ? std::string("all") : you);
 				g_pendingUntil = std::max(g_pendingUntil, now + 15.0);
@@ -525,16 +534,17 @@ namespace DT
 				if (s.scene == a_scene && s.onlooker) watching.push_back(s.player ? NameOf(RE::PlayerCharacter::GetSingleton()) : NameOf(s.id));
 			std::string list;
 			for (std::size_t i = 0; i < who.size(); ++i) list += (i ? (i + 1 == who.size() ? " and " : ", ") : "") + who[i];
-			std::string cue = std::format("The narrator describes the scene between {} as a whole, in two or three present-tense sentences, with no dialogue", list);
+			std::string cue = who.size() > 1 ? std::format("{} are together", list) : std::format("{} is alone with their pleasure", list);   // S543
 			if (!watching.empty()) {
 				std::string w;
 				for (std::size_t i = 0; i < watching.size(); ++i) w += (i ? (i + 1 == watching.size() ? " and " : ", ") : "") + watching[i];
 				cue += std::format("; {} watch{}", w, watching.size() == 1 ? "es" : "");
 			}
 			if (const auto acts = ActsOf(a_scene); !acts.empty()) cue += "; going on now: " + acts;
-			if (Setting("turn.phases") >= 0.5f) cue += std::format(". {}", kPhaseLine[tr.phase]);
+			if (Setting("turn.phases") >= 0.5f) cue += std::format(". {}", kPhaseFact[tr.phase]);
 			else cue += ".";
 			if (Setting("turn.conductor") >= 0.5f) VmCall("SkyrimNetApi", "PurgeDialogue", [](const Answer&) {}, true);
+			NarratorNote("Describe the scene as a whole in two or three present-tense sentences. No dialogue.");
 			VmCall("SkyrimNetApi", "DirectNarrationByUUID", [](const Answer&) {}, RE::BSFixedString(cue), RE::BSFixedString(g_narrUuid), RE::BSFixedString(""));
 			g_pendingUntil = std::max(g_pendingUntil, now + 15.0);
 			g_sinceNarr = 0;
@@ -692,6 +702,7 @@ namespace DT
 		// the scenes, their orgasms (D-DT55's drop) and their end
 		std::set<std::string> live;
 		for (const auto& s : Scenes()) {
+			if (!s.sex) continue;   // S534: no scene turns in a hug or a dance
 			const std::string key = std::format("{}{}", s.sexlab ? "s" : "o", s.tid);
 			live.insert(key);
 			auto [it, fresh] = g_tracks.try_emplace(key);
@@ -1146,6 +1157,7 @@ namespace DT
 	{
 		EnsureNarrator();
 		if (g_narrUuid.empty()) return false;
+		NarratorNote("Describe it in one or two present-tense sentences. No dialogue.");   // S543
 		VmCall("SkyrimNetApi", "DirectNarrationByUUID", [](const Answer&) {}, RE::BSFixedString(a_cue), RE::BSFixedString(g_narrUuid), RE::BSFixedString(""));
 		return true;
 	}

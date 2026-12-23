@@ -506,7 +506,8 @@ namespace
     // Settings answer of the SlaveTats section (same keys the Papyrus setter reads).
     std::string STSettingsJson(RE::StaticFunctionTag*, std::vector<std::string> a_offForced, std::vector<std::string> a_offVol,
         std::vector<std::string> a_mk, std::vector<std::string> a_tt, bool a_observe, std::int32_t a_pct, bool a_narr,
-        bool a_enabled, std::int32_t a_colorIndex, bool a_release, float a_ambFloor, bool a_askDesc, bool a_autoDesc)
+        bool a_enabled, std::int32_t a_colorIndex, bool a_release, float a_ambFloor, bool a_askDesc, bool a_autoDesc,
+        std::int32_t a_pair, std::int32_t a_playerTarget)
     {
         using nlohmann::json;
         EnsureScanned();
@@ -555,6 +556,16 @@ namespace
             { { "group", "Forced (downed) packs" }, { "collapsible", true }, { "collapsed", true }, { "settings", forced } },
             { { "group", "Voluntary packs" }, { "collapsible", true }, { "collapsed", true }, { "settings", vol } },
             { { "group", "Tattoo or makeup" }, { "collapsible", true }, { "collapsed", true }, { "settings", style } } }) } };
+        // S544: who may mark the player (one pairing number), second group. Without Baka also Baka's player row (a_playerTarget
+        // -1 = Baka is installed and shows it itself).
+        json who = json::array({ { { "key", "st.pair" }, { "type", "pair" }, { "label", "Who with whom" }, { "value", std::to_string(a_pair) },
+            { "desc", "Who may mark you with a tattoo by their own choice, by sex. What you do yourself is never limited." } } });
+        if (a_playerTarget >= 0)
+            who.push_back({ { "key", "st.playertarget" }, { "type", "choice" }, { "label", "NPCs May Target You" }, { "value", std::to_string(a_playerTarget) },
+                { "options", json::array({ { { "value", "0" }, { "label", "Off" } }, { { "value", "1" }, { "label", "Ask first" } }, { { "value", "2" }, { "label", "On" } } }) },
+                { "desc", "Whether people may choose to mark you. Off: never unless you start it. Ask first: a box asks you each time. On: they decide." } });
+        auto& groups = out["settings"];
+        groups.insert(groups.begin() + 1, json{ { "group", "Who with whom" }, { "settings", who } });
         return utf8safe::Dump(out);
     }
 

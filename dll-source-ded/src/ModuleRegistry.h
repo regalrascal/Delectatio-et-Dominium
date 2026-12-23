@@ -72,6 +72,9 @@ namespace DeD
 		// schema 2 panel block
 		bool                   hasPanel = false;
 		std::string            tagline;
+		std::string            tour;          // S544: "tour": the module's guided tour, kept as JSON text; "" = none
+		std::string            gender;        // S544: "gender": which of its settings the global gender filter writes, as JSON text
+		std::string            home;          // S536: "home": the start page's lines ({tab, icon, text}), kept as JSON text; "" = none
 		std::string            settingsVia;   // S323: "mcm" = the panel's Settings for this module are served by DeD_MCM (Phase 3)
 		int                    order = 100;
 		// S457 L4: a Papyrus-only module served by the framework bridge (ModuleBridge): its Global script, and whether

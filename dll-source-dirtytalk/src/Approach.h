@@ -9,7 +9,7 @@ namespace DT
 {
 	void ApproachTick(double a_now);   // game thread, with the scene poll
 	void ApproachOnLoad();
-	void ApproachOnSpeech(const std::string& a_type, std::uint32_t a_from, const std::string& a_data);   // any thread
+	void ApproachOnSpeech(const std::string& a_type, std::uint32_t a_from, std::uint32_t a_to, const std::string& a_data);   // any thread
 	// S494 (spec 8.8.5): the approach card of an actor in an approach ("" = none; any thread), and the scene card's
 	// "how it began" line for the first minutes of the scene the approach started ("" = none; any thread)
 	std::string ApproachCard(std::uint32_t a_actor);

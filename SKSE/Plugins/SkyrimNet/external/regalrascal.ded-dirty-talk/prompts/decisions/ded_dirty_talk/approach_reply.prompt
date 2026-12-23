@@ -7,7 +7,7 @@
    gesture (S485, DT-6b: what the approacher did with the words or after a no, "" = words only),
    exchange (S494, D-DT119: the seduction talk, "Name: line" per line, "" = none), difficulty (S494, D-DT124: the player's
    suggestion for the decision, "" = none; a suggestion, not a rule).
-   Read by question id: answer -> accepted / refused / unclear (answers trimmed, rule 9). LLM-facing; DRAFT at the user's pen. #}
+   Read by question id: answer -> accepted / refused / unclear; manner (S543, an NPC target only) -> a key of Cues.cpp's kReply (answers trimmed, rule 9). LLM-facing; DRAFT at the user's pen. #}
 {% set approacher = formid_to_uuid(approacherId) %}
 {% set target = formid_to_uuid(targetId) %}
 
@@ -48,11 +48,32 @@
     {{ targetName }}'s arousal right now: {{ arousal }} of 100.
 [ end state ]
 
+[ state manners ]
+    How {{ targetName }} is with people, for `manner` only:
+    {{ render_character_profile("bio_personality", target) }}
+    {% if default(nature, "") != "" %}In matters of sex, {{ targetName }} is {{ nature }}.{% endif %}
+[ end state ]
+
 [ question answer choice ]
     Does {{ targetName }} take {{ approacherName }} up on it, true to their character in `target`, the moment in `pass`{% if default(exchange, "") != "" %} and how the talk in `talk` went{% endif %}? A no is as good an answer as a yes.{% if default(difficulty, "") != "" %} A suggestion, not a rule: {{ difficulty }}.{% endif %}
     [ criteria ]
     accepted: yes, they are willing, here and now
     refused: no, they turn it down
+    [ end criteria ]
+[ end question ]
+
+[ question manner choice ]
+    Whatever {{ targetName }} answers, how do they say it? Judge from `manners` first, then from what {{ approacherName }} is to them and how the pass was made.
+    [ criteria ]
+    warm: kind and friendly
+    eager: glad of it and showing it
+    shy: bashful, flustered
+    teasing: playful, with a laugh
+    calm: plain and matter-of-fact
+    nervous: uneasy, unsure
+    cold: distant and curt
+    angry: offended by it
+    scornful: looks down on it
     [ end criteria ]
 [ end question ]
 {% endif %}

@@ -392,7 +392,6 @@ static constexpr const char*  kRingConfigEvent = "SNAnimGS_RingConfig";
 static constexpr float        kRingRadius      = 2048.0f;   // about 30 m, the panel's picker range
 static constexpr std::size_t  kRingMax         = 8;         // slices on step 1, You included
 static std::atomic<std::int32_t> s_ringKey{ -1 };
-static std::atomic<std::int32_t> s_genderPolicy{ 0 };
 static std::atomic<bool>         s_ringOpen{ false };
 static std::vector<RE::FormID>   s_ringIds;                 // per step-1 slice; 0 = the player
 
@@ -420,13 +419,9 @@ void DeDPanelClient::ReadRingConfig() noexcept {
         const auto was = s_ringKey.exchange(v);
         SKSE::log::info("[SNAnimGS][RING] Pose ring key = {} (was {}) (S438).", v, was);
     });
-    ReadStorageInt("GSAnim.GenderPolicy", 0, [](std::int32_t v) {
-        s_genderPolicy = (v < 0 || v > 2) ? 0 : v;
-        SKSE::log::info("[SNAnimGS][RING] gender policy = {} (S438).", s_genderPolicy.load());
-    });
 }
 
-// The MCM sends SNAnimGS_RingConfig when the key or the gender policy changes.
+// The MCM sends SNAnimGS_RingConfig when the key changes.
 struct RingConfigSink final : RE::BSTEventSink<SKSE::ModCallbackEvent> {
     RE::BSEventNotifyControl ProcessEvent(const SKSE::ModCallbackEvent* a_event, RE::BSTEventSource<SKSE::ModCallbackEvent>*) override {
         if (a_event && a_event->eventName == kRingConfigEvent) {
@@ -441,25 +436,6 @@ static std::atomic<bool> s_ringSinkSet{ false };
 static void EnsureRingSink() {
     if (s_ringSinkSet.exchange(true)) return;
     if (auto* src = SKSE::GetModCallbackEventSource()) src->AddEventSink(&s_ringSink);
-}
-
-// The same gate as the controller's _GenderAdmits / _VibeMaleOK (category id == vibe name): the categories this
-// actor may NOT be posed in. The player is never gender-gated (the player path has no gate).
-static bool MaleOK(const std::string& cat) {
-    return cat == "stretch" || cat == "workout" || cat == "dance" || cat == "ground_idle" || cat == "plead";
-}
-static nlohmann::json DenyFor(RE::Actor* a) {
-    auto out = nlohmann::json::array();
-    if (!a) return out;
-    const auto pol = s_genderPolicy.load();
-    if (pol == 2) return out;
-    auto* base = a->GetActorBase();
-    const int sex = base ? static_cast<int>(base->GetSex()) : -1;
-    if (sex == 1) return out;   // female
-    for (const auto& c : s_cats) {
-        if (!(pol == 1 && sex == 0 && MaleOK(c.id))) out.push_back(c.id);
-    }
-    return out;
 }
 
 static bool RingCandidate(RE::Actor* a) {
@@ -507,7 +483,7 @@ static bool OpenRing() {
     std::vector<RE::FormID> ids;
     for (auto* a : who) {
         ids.push_back(a ? a->GetFormID() : 0);
-        if (a) targets.push_back({ { "label", a->GetDisplayFullName() }, { "deny", DenyFor(a) } });
+        if (a) targets.push_back({ { "label", a->GetDisplayFullName() }, { "deny", json::array() } });   // S544: the player's own pick is never refused for sex
         else   targets.push_back({ { "label", "You" }, { "you", true }, { "deny", json::array() } });
     }
     for (const auto& c : s_cats) {
@@ -528,8 +504,8 @@ static bool OpenRing() {
         SKSE::log::warn("[SNAnimGS][RING] OpenView {}.{} failed (descriptor older than S438, or the cursor is held) (S438).", kModuleId, kRingView);
         return false;
     }
-    SKSE::log::info("[SNAnimGS][RING] opened: {} on step 1 (aimed: {}), policy {} (S438).",
-        who.size(), aimed ? aimed->GetDisplayFullName() : "none", s_genderPolicy.load());
+    SKSE::log::info("[SNAnimGS][RING] opened: {} on step 1 (aimed: {}), every category open -- S438, S544",
+        who.size(), aimed ? aimed->GetDisplayFullName() : "none");
     return true;
 }
 

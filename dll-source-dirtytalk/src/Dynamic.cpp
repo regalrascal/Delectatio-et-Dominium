@@ -126,7 +126,7 @@ namespace DT
 				if (f.downed) return std::format("{} downed (DeD)", NameOf(id));
 				if (f.tied || f.restrained) return std::format("{} tied or restrained (DeD)", NameOf(id));
 				if (f.groundAggressor) return std::format("{} held on the ground (DeD)", NameOf(id));
-				if (f.dedTid == s.tid && f.dedBackend == (s.sexlab ? 1 : 2)) return std::format("{} the victim of a DeD scene", NameOf(id));
+				if (s.dedRecord && f.dedTid == s.tid && f.dedBackend == (s.sexlab ? 1 : 2)) return std::format("{} the victim of a DeD scene", NameOf(id));
 			}
 			for (std::size_t i = 0; i < s.actors.size(); ++i)
 				for (std::size_t j = i + 1; j < s.actors.size(); ++j) {
@@ -152,6 +152,7 @@ namespace DT
 		}
 		std::set<std::string> seen;
 		for (const auto& s : a_scenes) {
+			if (!s.sex) continue;   // S534: a hug or a dance counts for no tag
 			const std::string key = std::format("{}{}", s.sexlab ? "s" : "o", s.tid);
 			seen.insert(key);
 			auto [it, fresh] = g_snaps.try_emplace(key);

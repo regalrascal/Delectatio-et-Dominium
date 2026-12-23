@@ -28,7 +28,9 @@
    decorator behavior is untested on beta-28 (132b receipts; REV-133 4.1:
    the session's render errors were RESPONSE-CONTENT lane + unknown-variable
    class, NOT this lane) — first enabled render = verdict (a)/(b) LIVE; an
-   error box = NOT (escalate). The user's entry-26 ruling gates INSTALL. #}
+   error box = NOT (escalate). The user's entry-26 ruling gates INSTALL.
+   S535c: the bystander line joins its words itself; SkyrimNet printed the
+   old trim filter as plain text. #}
 {% if actorUUID and actorUUID != 0 %}
 {% set cum = get_ded_cum(actorUUID) %}
 {% if cum and cum.present %}
@@ -82,32 +84,37 @@ Cum is leaking from your pussy.
 {% if existsIn(cum, "locations") and isArray(cum.locations) %}
 {% set parts = "" %}
 {% for loc in cum.locations %}
+{% set w = "" %}
 {% if loc == "belly" %}
-{% set parts = parts + "belly, " %}
+{% set w = "belly" %}
 {% elif loc == "butt" %}
-{% set parts = parts + "ass, " %}
+{% set w = "ass" %}
 {% elif loc == "chest" %}
-{% set parts = parts + "chest, " %}
+{% set w = "chest" %}
 {% elif loc == "face" %}
-{% set parts = parts + "face, " %}
+{% set w = "face" %}
 {% elif loc == "feet" %}
-{% set parts = parts + "feet, " %}
+{% set w = "feet" %}
 {% elif loc == "hands" %}
-{% set parts = parts + "hands, " %}
+{% set w = "hands" %}
 {% elif loc == "mouth" %}
-{% set parts = parts + "mouth, " %}
+{% set w = "mouth" %}
 {% elif loc == "rectum" %}
-{% set parts = parts + "ass, " %}
+{% set w = "ass" %}
 {% elif loc == "thighs" %}
-{% set parts = parts + "thighs, " %}
+{% set w = "thighs" %}
 {% elif loc == "throat" %}
-{% set parts = parts + "throat, " %}
+{% set w = "throat" %}
 {% elif loc == "vagina" %}
-{% set parts = parts + "pussy, " %}
+{% set w = "pussy" %}
 {% endif %}
+{% if w != "" and parts != "" %}
+{% set parts = parts + ", " %}
+{% endif %}
+{% set parts = parts + w %}
 {% endfor %}
 {% if parts != "" %}
-It is visible on their {{ parts | trim(" ,") }}.
+It is visible on their {{ parts }}.
 {% endif %}
 {% endif %}
 {% endif %}

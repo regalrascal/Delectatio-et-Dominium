@@ -1736,19 +1736,13 @@ Function KickDueAutoDescribe() Global
 EndFunction
 
 ; get_ded_marks_any: the witness-eligibility read (the 132b minimal
-; class). Any actor with a VISIBLE mark in the observer's cell (or the
-; observer themself) -> {"any": true, "nearest": "<name>"}; else
-; {"any": false}.
+; class). Any OTHER actor with a VISIBLE mark in the observer's cell ->
+; {"any": true, "nearest": "<name>"}; else {"any": false}.
+; S535c: it used to answer with the observer themself, so a tattooed actor
+; got the bystander text about their own marks.
 String Function GetDedMarksAny(Actor akObserver) Global
     If !akObserver || !Installed()
         Return "{\"any\": false}"
-    EndIf
-    If _VisibleMarksCached(akObserver) != ""    ; S499: the 5 s per-actor cache (same visibility test)
-        String selfNm = akObserver.GetDisplayName()
-        If selfNm == ""
-            selfNm = "the marked person"
-        EndIf
-        Return "{\"any\": true, \"nearest\": \"" + selfNm + "\"}"
     EndIf
     Cell c = akObserver.GetParentCell()    ; S499: read once
     If !c
@@ -1766,6 +1760,10 @@ String Function GetDedMarksAny(Actor akObserver) Global
     String nearest = StorageUtil.GetStringValue(None, "SNBaka.ST.Peer.AnyName", "")
     If nearest == ""
         nearest = "the marked person"
+    EndIf
+    If StorageUtil.GetStringValue(akObserver, "DeD.ST.WitnessLast", "") != nearest    ; one line per change, not per prompt
+        StorageUtil.SetStringValue(akObserver, "DeD.ST.WitnessLast", nearest)
+        Debug.Trace("[SNBaka.ST] S535 MARK-WITNESS " + akObserver.GetDisplayName() + " reacts to the marks on " + nearest)
     EndIf
     Return "{\"any\": true, \"nearest\": \"" + nearest + "\"}"
 EndFunction
@@ -2898,7 +2896,7 @@ String Function _PanelSettingsJson() Global
     Return DeDService.STSettingsJson(StorageUtil.StringListToArray(p, "SNBaka.ST.Off.forced"), StorageUtil.StringListToArray(p, "SNBaka.ST.Off.voluntary"),         StorageUtil.StringListToArray(p, "SNBaka.ST.StyleMakeup"), StorageUtil.StringListToArray(p, "SNBaka.ST.StyleTattoo"),         StorageUtil.GetIntValue(p, "SNBaka.ST.Observe", 1) == 1, StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientPct", 35), StorageUtil.GetIntValue(p, "SNBaka.ST.AmbientNarr", 0) == 1, \
         StorageUtil.GetIntValue(p, "SNBaka.ST.Enabled", 1) == 1, _ColorPalette().Find(StorageUtil.GetIntValue(p, "SNBaka.ST.DefaultColor", 0)), \
         StorageUtil.GetIntValue(p, "SNBaka.ST.RemoveOnRelease", 1) == 1, StorageUtil.GetFloatValue(p, "SNBaka.ST.AmbientFloor", 600.0), \
-        StorageUtil.GetIntValue(p, "SNBaka.ST.AskDesc", 0) == 1, StorageUtil.GetIntValue(p, "SNBaka.ST.AutoDesc", 1) == 1)
+        StorageUtil.GetIntValue(p, "SNBaka.ST.AskDesc", 0) == 1, StorageUtil.GetIntValue(p, "SNBaka.ST.AutoDesc", 1) == 1, PairSetting(), PlayerTargetRow())
     String[] sections = GetSections()
     String forced = ""
     String vol = ""
@@ -2933,6 +2931,41 @@ String Function _PanelSettingsJson() Global
     Return out
 EndFunction
 
+; S544: who may mark the player, as one pairing number (DeDService.PairAllowed), this module's own setting.
+Int Function PairSetting() Global
+    Int n = StorageUtil.GetIntValue(None, "SNBaka.ST.Pair", 0)
+    If n < 0 || n > 14
+        Return 0
+    EndIf
+    Return n
+EndFunction
+
+; S544: "NPCs May Target You" is on Baka's page; without Baka this module's page shows it, over the same stored value
+; (0 Off, 1 On, 2 Ask first). The row's place: 0 Off, 1 Ask first, 2 On; -1 = Baka is installed, no row here.
+Int Function PlayerTargetRow() Global
+    If DeDService.PanelModuleInstalled("baka")
+        Return -1
+    EndIf
+    Int v = StorageUtil.GetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", 0)
+    If v == 2
+        Return 1
+    ElseIf v == 1
+        Return 2
+    EndIf
+    Return 0
+EndFunction
+
+Function SetPlayerTargetRow(Int aiRow) Global
+    Int v = 0
+    If aiRow == 1
+        v = 2
+    ElseIf aiRow == 2
+        v = 1
+    EndIf
+    StorageUtil.SetIntValue(Game.GetPlayer(), "SNBaka.PlayerTargetPolicy", v)
+    Debug.Trace("[SNBaka.ST] NPCs May Target You = " + v + " (0 off, 1 on, 2 ask first) -- S544")
+EndFunction
+
 ; asValue is the raw JSON value from the page: true / false / "text" / 35.
 Function _PanelSetting(String asKey, String asValue) Global
     Actor p = Game.GetPlayer()
@@ -2965,6 +2998,20 @@ Function _PanelSetting(String asKey, String asValue) Global
     ElseIf asKey == "mod.autodesc"
         StorageUtil.SetIntValue(p, "SNBaka.ST.AutoDesc", (v == "true") as Int)
         Debug.Trace("[SNBaka.ST] Automatic Descriptions set to " + v + " -- S329")
+    ElseIf asKey == "st.pair"   ; S544
+        Int np = v as Int
+        If np >= 0 && np <= 14
+            Debug.Trace("[DeD] gender: st.pair " + PairSetting() + " -> " + np + " -- S544")
+            StorageUtil.SetIntValue(None, "SNBaka.ST.Pair", np)
+        Else
+            ok = False
+        EndIf
+    ElseIf asKey == "st.playertarget"   ; S544: only without Baka
+        If PlayerTargetRow() >= 0
+            SetPlayerTargetRow(v as Int)
+        Else
+            ok = False
+        EndIf
     ElseIf asKey == "mod.color"
         Int[] pal = _ColorPalette()
         Int ci = v as Int

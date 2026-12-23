@@ -1,0 +1,37 @@
+name: LetItOut
+description: |
+  You let the cum inside you out, on purpose: you push, and it runs out
+  of you. Only when you are filled.
+
+  WHEN A CHARACTER WOULD DO THIS:
+  - It is too much to hold
+  - They want to be clean
+  - Someone they obey, trust or fear tells them to
+  - They want someone to watch
+
+  DO NOT USE:
+  - When they would rather keep it in. Then they just say so.
+
+  CONSEQUENCES:
+  - Their belly goes down. Everyone near sees it.
+
+questEditorId: DeD_FHUHost
+scriptName: DeD_FHUHost
+executionFunctionName: LetItOut_Execute
+eligibilityScriptName: DeD_FHUHost
+eligibilityFunctionName: LetItOut_IsEligible
+
+parameterMapping:
+  - type: speaker
+    name: akSpeaker
+    description: The character who lets it out (they hold it themselves).
+  - type: dynamic
+    name: asWhere
+    description: "womb|bowels|stomach|all"
+  - type: dynamic
+    name: asMuch
+    description: "a little|half|all"
+
+enabled: true
+defaultPriority: 2
+customCategory: SNBaka_Intimate

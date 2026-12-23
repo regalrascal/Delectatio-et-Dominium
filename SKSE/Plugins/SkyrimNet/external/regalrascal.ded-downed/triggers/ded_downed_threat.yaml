@@ -7,10 +7,8 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} stands over the beaten {{ target }}, who lies on the ground unable to
-    fight back. {{ originator }} speaks: a threat, a taunt or a humiliation fitting who they are
-    and how the fight went, and makes plain who won. Keep it to this moment; they will leave
-    {{ target }} lying there afterwards.
+    {{ originator }} stands over the beaten {{ target }}, who lies on the ground unable to fight back, and
+    threatens and taunts them.
     {{ event_data }}
 
 audience: "nearby_npcs"

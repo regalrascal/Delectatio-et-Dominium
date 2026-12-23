@@ -8,4 +8,8 @@
 namespace PairedAlign {
     void Install() noexcept;  // kDataLoaded
     void Clear() noexcept;    // game load / new game
+    void HoldSize(RE::Actor* a_actor, bool a_on) noexcept;   // S536: from SetNoCollision on / off
+    void SetOneMove(bool a_on) noexcept;                     // S536
+    void SetLive(bool a_on) noexcept;                        // S537: the kit's A/B round
+    void SetParts(int a_mask) noexcept;                      // S537b: 1 size hold, 2 body shift, 4 joint turns
 }

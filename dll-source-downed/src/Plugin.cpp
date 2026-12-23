@@ -16,6 +16,8 @@
 // one-shot Acheron migration (spec 14: player controls here, SNAcheron.* keys by DeD_MCM). Log: SKSE\DeDDowned.log.
 // ASCII only.
 #include "PCH.h"
+extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState(int);           // S537: a held key Windows says is up
+extern "C" __declspec(dllimport) unsigned int __stdcall MapVirtualKeyW(unsigned int, unsigned int);
 #include "Skeleton.h"   // S458
 #include "Utf8Safe.h"   // S380 A2
 #include "DeDPairing.h"   // S451: who with whom
@@ -28,6 +30,7 @@
 #include <mutex>
 #include <random>
 #include <shared_mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -591,12 +594,20 @@ namespace
 	// S451 (user: "every encounter lane getting a gender setting option"; layout B): who with whom. Drafts (register 140).
 	// The order is DeDPairing::kMask's.
 	const char* const kPairChoices[] = { "Anyone", "Women as targets", "Men as targets", "Men as the doers", "Women as the doers",
-		"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women", nullptr };
+		"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women",
+		"All but women on men", "All but women on women", "All but men on men", "All but men on women", nullptr };   // S544: the last four
 	const char* const kLaneChoices[] = { "As above", "Anyone", "Women as targets", "Men as targets", "Men as the doers", "Women as the doers",
-		"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women", nullptr };
+		"Men on women", "Women on men", "Opposite sex", "Same sex", "Men on men", "Women on women",
+		"All but women on men", "All but women on women", "All but men on men", "All but men on women", nullptr };
 	// Labels and descriptions are placeholders (register entry 74).
 	// S519g (the user: "We need these settings mirrored in both baka and defeat"): Baka's Execute gate, mirrored. Baka
 	// enforces it; this copy and Baka's are kept equal through ModEvent DeD_ExecGateMirror. Default 2 = Always ask.
+	// S530 (the user: "a 'Lazy Escape' option that just requires one click per escape level"): the bound bar. The order is the
+	// stored value (S529 kept 0 = off, 1 = on). The test build for a player is made with DED_LAZY_DEFAULT 1.
+#ifndef DED_LAZY_DEFAULT
+#define DED_LAZY_DEFAULT 0
+#endif
+	const char* const kTieBarChoices[] = { "Off", "Tap in turn", "Lazy Escape", nullptr };   // drafts (register 192)
 	const char* const kExecGateChoices[] = { "Unlimited", "Companions ask", "Always ask", nullptr };
 	const SettingDef kSettings[] = {
 		{ "module.on", "Downed instead of killed", "DeD Defeat is on", "The master switch. Off: killing blows kill as in the plain game, everyone DeD holds down is released, and Baka uses its own downed handling until you switch it back on.", true, 0, 1, 1, "", 1 },   // S384 (draft)
@@ -657,7 +668,9 @@ namespace
 		{ "out.enslave", "What victors may do", "Take a companion as a slave", "They tie up one of your downed companions, then take them away as a slave. Where they go is set in Baka's settings (Where companions go).", false, 0, 4, 1, "", 1, true, 11 },
 		// S432 (user: "Make the chance lower", "It should be completely de-activatable in settings"): half the weight of the other
 		// outcomes at the same level; Never = off altogether, and whoever is bound by it at that moment is freed. Drafts (register 128).
-		{ "out.tie", "What victors may do", "Tie up", "They bind the person hand and foot. Less likely than the other outcomes at the same level. Bound yourself, tap left and right in turn to work the knots loose. Never: off altogether, and it frees you at once. Starts at Never unless Simple Slavery++, Follower Slavery Mod or Slave Auction is installed.", false, 0, 4, 1, "", 1, true, 1 },
+		{ "out.tie", "What victors may do", "Tie up", "They bind the person hand and foot. Less likely than the other outcomes at the same level. Bound yourself, the knots come loose in time (see Bound bar). Never: off altogether, and it frees you at once. Starts at Never unless Simple Slavery++, Follower Slavery Mod or Slave Auction is installed.", false, 0, 4, 1, "", 1, true, 1 },
+		// S529 (a player's report): its own switch, off. Draft (register 191).
+		{ "tie.bar", "What victors may do", "Bound bar", "How you work the knots loose while you are bound. Tap in turn: left and right in turn; a failed try may be noticed. Lazy Escape: one press for each of four breaks in the chain. Off: no bar, the knots come loose by themselves, more slowly (also while a free camera is open).", false, 0, 2, 1, "", DED_LAZY_DEFAULT ? 2.0f : 1.0f, false, 0, false, kTieBarChoices },   // S529 / S530 (draft, register 192)
 		{ "tie.hours", "What victors may do", "Longest time bound", "The knots give by themselves after this much game time.", false, 1, 24, 1, " h", 4 },
 		// S444 (user: "If you're tied for several minutes without breaking free, and you haven't been sold, then fadeout"). Draft (register 135).
 		// S444b: a victor who means to sell someone ties them first; this long after, the sale. Draft (register 135).
@@ -723,17 +736,17 @@ namespace
 		{ "spoils.execute", "Companions and beaten enemies", "Finish them", "Kill the beaten enemy where they lie.", false, 0, 4, 1, "", 0, true, 1 },
 		{ "spoils.leave", "Companions and beaten enemies", "Leave them", "Leave the beaten enemy alone (always possible).", false, 1, 4, 1, "", 2, true, 0 },
 		// S451: who with whom (drafts, register 140). pair.all = a pairing index; each lane 0 = As above, else index + 1.
-		{ "pair.all", "Who with whom", "Everyone", "Who may do what to whom after a fight, by sex: those who beat you to you and your companions, your companions to beaten enemies, and anyone to a beaten enemy. Each kind of act below follows this unless set otherwise. What you do yourself is never limited. Creatures follow the Creatures settings.", false, 0, 10, 1, "", 0, false, 0, false, kPairChoices },
-		{ "pair.sex", "Who with whom", "Sex", "Sex scenes, and the struggle before one.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.harass", "Who with whom", "Harassment and groping", "Rough handling, groping, pinning, kissing and choking.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.strip", "Who with whom", "Strip", "Taking someone's clothes and armour.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.tattoo", "Who with whom", "Tattoo", "Marking someone with a tattoo.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.makeup", "Who with whom", "Force makeup", "Painting someone's face.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.tie", "Who with whom", "Tie up and capture", "Binding someone, or taking them captive.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.trade", "Who with whom", "Sell or enslave", "Selling someone at a slave auction, or taking a companion as a slave.", false, 0, 11, 1, "", 0, false, 0, false, kLaneChoices },
-		{ "pair.execute", "Who with whom", "Execute", "Killing someone where they lie.", false, 0, 11, 1, "", 1, false, 0, false, kLaneChoices },
-		{ "pair.threaten", "Who with whom", "Threaten", "Threats and taunts.", false, 0, 11, 1, "", 1, false, 0, false, kLaneChoices },
-		{ "pair.rob", "Who with whom", "Robbery", "Going through someone's belongings.", false, 0, 11, 1, "", 1, false, 0, false, kLaneChoices },
+		{ "pair.all", "Who with whom", "Everyone", "Who may do what to whom after a fight, by sex: those who beat you to you and your companions, your companions to beaten enemies, and anyone to a beaten enemy. Each kind of act below follows this unless set otherwise. What you do yourself is never limited. Creatures follow the Creatures settings.", false, 0, 14, 1, "", 0, false, 0, false, kPairChoices },
+		{ "pair.sex", "Who with whom", "Sex", "Sex scenes, and the struggle before one.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.harass", "Who with whom", "Harassment and groping", "Rough handling, groping, pinning, kissing and choking.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.strip", "Who with whom", "Strip", "Taking someone's clothes and armour.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.tattoo", "Who with whom", "Tattoo", "Marking someone with a tattoo.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.makeup", "Who with whom", "Force makeup", "Painting someone's face.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.tie", "Who with whom", "Tie up and capture", "Binding someone, or taking them captive.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.trade", "Who with whom", "Sell or enslave", "Selling someone at a slave auction, or taking a companion as a slave.", false, 0, 15, 1, "", 0, false, 0, false, kLaneChoices },
+		{ "pair.execute", "Who with whom", "Execute", "Killing someone where they lie.", false, 0, 15, 1, "", 1, false, 0, false, kLaneChoices },
+		{ "pair.threaten", "Who with whom", "Threaten", "Threats and taunts.", false, 0, 15, 1, "", 1, false, 0, false, kLaneChoices },
+		{ "pair.rob", "Who with whom", "Robbery", "Going through someone's belongings.", false, 0, 15, 1, "", 1, false, 0, false, kLaneChoices },
 	};
 	constexpr const char* kSpokenGroup = "Spoken lines";
 
@@ -2016,11 +2029,27 @@ namespace
 	{
 		int   n = 0;
 		float first = 0.0f;
+		float last = -100.0f;   // S534
 		bool  anchored = false;
 	};
 	std::unordered_map<std::uint32_t, ReposeLoop>     g_reposeLoop;   // under g_reposeMx
 	std::vector<std::pair<std::uint32_t, float>>      g_posePending;  // game thread: the actor, when its bleedout start plays
 	std::unordered_map<std::uint32_t, RE::NiPoint3>   g_anchor;       // game thread: where an anchored actor is held
+	// S534 (the [S531] test: "the down was being set and broken several times in a row"): the second time the graph leaves
+	// bleedout within 4 s, DeD lets it settle and plays ONE bleedout start 0.6 s later, instead of a fall per event.
+	std::unordered_map<std::uint32_t, float>          g_poseSettle;   // under g_reposeMx: settling until
+
+	bool Settling(std::uint32_t a_id)
+	{
+		std::lock_guard lk(g_reposeMx);
+		const auto it = g_poseSettle.find(a_id);
+		if (it == g_poseSettle.end()) return false;
+		if (Now() > it->second) {
+			g_poseSettle.erase(it);
+			return false;
+		}
+		return true;
+	}
 
 	void HoldBleedoutVars(RE::Actor* a_actor)
 	{
@@ -2059,6 +2088,9 @@ namespace
 		float         ctlLogAt = -100.0f, lostLogAt = -100.0f;
 		int           hudLoose = -2;       // S443: what the bound prompt shows (-1 hidden, -2 never sent)
 		std::string   hudWarn;             // S444b: the sale line it shows
+		bool          selfTry = false;     // S530: the knots work loose by themselves now (no bar, or a free camera)
+		int           lazySteps = 0;       // S530 Lazy Escape: presses so far
+		int           hudReady = -1;       // S530: what the one button shows (0 wait, 1 press)
 	} g_tie;
 	std::atomic<bool>                 g_tieRepose{ false };   // the graph left the bound pose (its callback thread)
 
@@ -2155,17 +2187,22 @@ namespace
 	}
 
 	// a_loose < 0 hides it
+	int TieBarMode() { return static_cast<int>(Setting("tie.bar") + 0.5f); }   // S530: 0 off, 1 tap in turn, 2 Lazy Escape
+
 	void TieHud(float a_loose)
 	{
+		const bool lazy = TieBarMode() == 2;   // S530
+		const int ready = lazy && a_loose >= 0.0f ? (Now() >= g_tie.nextTry ? 1 : 0) : -1;
 		const int pct = a_loose < 0.0f ? -1 : static_cast<int>(a_loose * 100.0f + 0.5f);
 		std::string warn;   // S444b
 		if (pct >= 0)
 			if (const float left = SaleLeft(0x14); left >= 0.0f)
 				warn = std::format("They mean to sell you - {}:{:02d}", static_cast<int>(left) / 60, static_cast<int>(left) % 60);   // draft (register 135)
-		if ((pct == g_tie.hudLoose && warn == g_tie.hudWarn) || !g_ui || !g_ui->InvokeView) return;
+		if ((pct == g_tie.hudLoose && warn == g_tie.hudWarn && ready == g_tie.hudReady) || !g_ui || !g_ui->InvokeView) return;
 		const bool first = g_tie.hudLoose < 0 && pct >= 0;
 		g_tie.hudLoose = pct;
 		g_tie.hudWarn = warn;
+		g_tie.hudReady = ready;
 		std::string js;
 		if (pct < 0) {
 			js = "window.dedBound && window.dedBound(null)";
@@ -2173,7 +2210,8 @@ namespace
 			const auto [kl, kr] = TieKeyCaps();
 			nlohmann::json j{ { "title", "Bound" },   // draft (register 134)
 				{ "left", kl }, { "right", kr },
-				{ "hint", "Tap in turn to work the knots (or the left stick)" },   // draft (register 134)
+				{ "hint", lazy ? "One press for each break (or the left stick)" : "Tap in turn to work the knots (or the left stick)" },   // drafts (register 134 / 192)
+				{ "lazy", lazy }, { "ready", ready == 1 }, { "step", g_tie.lazySteps },   // S530
 				{ "meter", std::format("Knots {}% loose", pct) },   // draft (register 134)
 				{ "warn", warn },   // S444b
 				{ "loose", pct } };
@@ -2321,6 +2359,7 @@ namespace
 			std::lock_guard lk(g_mx);
 			if (!g_posed.contains(a_id)) return;
 		}
+		if (Settling(a_id)) return;   // S534
 		// S369 Y2 (user log: a companion Baka handed down mid-struggle was re-posed every second for 30 s - the "perpetual
 		// Baka animation" - her graph held in the struggle pair's last frame): try plain, then IdleForceDefaultState
 		// first, then a stagger to break a held pose; after 9 tries in 20 s DeD yields for 20 s and logs what it sees.
@@ -2356,7 +2395,7 @@ namespace
 			if (n >= 6) a->NotifyAnimationGraph("staggerStart");
 			if (n >= 3) a->NotifyAnimationGraph("IdleForceDefaultState");
 		}
-		bool loopLog = false;
+		bool loopLog = false, settle = false;
 		if (a_now) {   // S377 AC2 (b): count the same-frame re-poses (Y2's cap above counts only the slower path)
 			std::lock_guard lk(g_reposeMx);
 			auto& l = g_reposeLoop[a_id];
@@ -2369,6 +2408,11 @@ namespace
 				l.anchored = true;
 				loopLog = true;
 			}
+			if (l.n >= 2 && now - l.last < 4.0f) {   // S534
+				settle = true;
+				g_poseSettle[a_id] = now + 1.2f;
+			}
+			l.last = now;
 		}
 		if (loopLog) {
 			bool ib = false;
@@ -2385,6 +2429,15 @@ namespace
 			SKSE::GetTaskInterface()->AddTask([h, a_id]() {
 				if (auto x = h.get()) g_anchor[a_id] = x->GetPosition();
 			});
+		}
+		if (settle) {   // S534: one bleedout start once the graph is quiet (the waiting list is the game thread's)
+			SKSE::log::info("{} REPOSE-SETTLE {}: the graph left bleedout again within 4 s ({}) -> one bleedout start in 0.6 s, no fall per event (S534).",
+				kTag, Name(a), a_why);
+			SKSE::GetTaskInterface()->AddTask([a_id]() {
+				std::erase_if(g_posePending, [&](const auto& p) { return p.first == a_id; });
+				g_posePending.emplace_back(a_id, Now() + 0.6f);
+			});
+			return;
 		}
 		HoldBleedoutVars(a);   // S377 AC2 (a)
 		if (a_now) PlayBleedoutNow(a);   // S363 N1b
@@ -2695,7 +2748,7 @@ namespace
 			bool inBleed = true;
 			const bool hasVar = a->GetGraphVariableBool("IsBleedingOut", inBleed);
 			if (hasVar && !inBleed) ReposeIfHeld(id, "IsBleedingOut false");
-			if (!a->IsPlayerRef() && !TurnAnimates(id) && !InScene(a) && !BakaBusy(id) && a->AsActorState() && !a->AsActorState()->IsBleedingOut()) {   // S519g (a)
+			if (!a->IsPlayerRef() && !Settling(id) && !TurnAnimates(id) && !InScene(a) && !BakaBusy(id) && a->AsActorState() && !a->AsActorState()->IsBleedingOut()) {   // S519g (a)
 				a->AsActorState()->actorState1.lifeState = RE::ACTOR_LIFE_STATE::kBleedout;   // S363 flow / P2 for NPCs
 				PlayBleedout(a, true);
 				SKSE::log::info("{} NPC-POSE re-held {}: back in the engine's bleedout state (flow / P2).", kTag, Name(a));
@@ -4402,22 +4455,14 @@ namespace
 	int Level(const char* a_setting) { return std::clamp(static_cast<int>(Setting(a_setting) + 0.5f), 0, 4); }
 
 	// S451 (user: "every encounter lane getting a gender setting option ... applied across all defeat types"; layout B):
-	// who with whom. The sex of an actor: SexLab's override (its gender faction, rank 0 male / 1 female) when they have
-	// one, else the base sex; -1 for a creature (left to the creature settings). The player as the doer is never limited.
+	// who with whom. The sex of an actor: DeDService's one answer for every module (S544 PersonSex: SexLab's own setting, the
+	// futa row, the game's sex; 2 = either); -1 for a creature (left to the creature settings). The player as the doer is
+	// never limited.
 	int SexOf(RE::Actor* a_actor)
 	{
 		if (!a_actor) return -1;
 		if (!a_actor->IsPlayerRef() && !IsHumanoid(a_actor)) return -1;
-		static RE::TESFaction* slGender = nullptr;
-		static bool looked = false;
-		if (!looked) {
-			looked = true;
-			if (auto* dh = RE::TESDataHandler::GetSingleton()) slGender = dh->LookupForm<RE::TESFaction>(0x043A43, "SexLab.esm");
-		}
-		if (slGender && a_actor->IsInFaction(slGender)) {
-			const auto r = a_actor->GetFactionRank(slGender, a_actor->IsPlayerRef());
-			if (r == 0 || r == 1) return r;
-		}
+		if (g_api) return g_api->PersonSex(a_actor->GetFormID());
 		auto* base = a_actor->GetActorBase();
 		return base && base->GetSex() == RE::SEX::kFemale ? 1 : 0;
 	}
@@ -7571,6 +7616,11 @@ namespace
 		int   farAsks = 0;               // re-asks while stuck far off (3 at most)
 		float traceAt = -100.0f;         // WATCH-TRACE (log only)
 		float lastHeading = 0.0f;
+		// S529: is the walk going anywhere?
+		RE::NiPoint3 stepPos{};
+		float stepHeading = 0.0f;
+		float stillFor = 0.0f, turnFor = 0.0f, stepAt = -1.0f;
+		bool  gaveUp = false;            // stands where the walk broke off: walks again only when the focus moves far
 	};
 	std::unordered_map<std::uint32_t, VictorWatch> g_watch;
 
@@ -7725,11 +7775,83 @@ namespace
 		}
 	}
 
+	// S529: a line-of-sight ray for an actor's move (its own body is ignored); the hit fraction, 1 = nothing in the way
+	float SpotRay(RE::Actor* a_who, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
+	{
+		auto* cell = a_who->GetParentCell();
+		auto* world = cell ? cell->GetbhkWorld() : nullptr;
+		if (!world) return 0.0f;   // unknown = not clear
+		const float sc = RE::bhkWorld::GetWorldScale();
+		RE::bhkPickData pick;
+		pick.rayInput.from = RE::hkVector4(a_from.x * sc, a_from.y * sc, a_from.z * sc, 0.0f);
+		pick.rayInput.to = RE::hkVector4(a_to.x * sc, a_to.y * sc, a_to.z * sc, 0.0f);
+		RE::CFilter own{};
+		a_who->GetCollisionFilterInfo(own);
+		pick.rayInput.filterInfo.filter = (own.filter & 0xFFFF0000) | static_cast<std::uint32_t>(RE::COL_LAYER::kLOS);
+		world->PickObject(pick);
+		return pick.rayOutput.HasHit() ? pick.rayOutput.hitFraction : 1.0f;
+	}
+
+	// S529 (the user: "if the NPC is interrupted in it's pathing, it should just teleport to the circle location if that spot is
+	// clear. If there is an object in that location, then they can stand where they are"): why the spot cannot be used, nullptr =
+	// clear. a_spot comes in at the focus's height and goes out on the ground there. From the one they watch outwards: an open
+	// line at chest height, ground all the way without a step or a drop, room for a body on it, nobody standing there.
+	const char* SpotBlocked(RE::Actor* a_who, RE::Actor* a_focus, RE::NiPoint3& a_spot)
+	{
+		if (!a_who->Is3DLoaded() || !a_focus->Is3DLoaded()) return "not loaded";
+		if (auto* st = a_who->AsActorState(); a_who->IsInRagdollState() || (st && st->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal))
+			return "not used - they are sitting, lying or knocked down";
+		auto* wc = a_who->GetParentCell();
+		auto* fc = a_focus->GetParentCell();
+		if (!wc || !fc || (wc != fc && (wc->IsInteriorCell() || fc->IsInteriorCell()))) return "another place";
+		const auto fp = a_focus->GetPosition();
+		const auto floorAt = [&](float x, float y, float z, float& a_out) {
+			const RE::NiPoint3 top{ x, y, z + 70.0f }, low{ x, y, z - 90.0f };
+			const float f = SpotRay(a_who, top, low);
+			if (f >= 1.0f || f <= 0.0f) return false;
+			a_out = top.z - 160.0f * f;
+			return true;
+		};
+		float z = fp.z;
+		constexpr int kSteps = 8;
+		for (int i = 1; i <= kSteps; ++i) {
+			const float k = static_cast<float>(i) / kSteps;
+			const float x = fp.x + (a_spot.x - fp.x) * k, y = fp.y + (a_spot.y - fp.y) * k;
+			float g = 0.0f;
+			if (!floorAt(x, y, z, g)) return "no ground on the way";
+			if (std::abs(g - z) > 40.0f) return "a step, a drop or an object on the way";
+			const float px = fp.x + (a_spot.x - fp.x) * (k - 1.0f / kSteps), py = fp.y + (a_spot.y - fp.y) * (k - 1.0f / kSteps);
+			if (SpotRay(a_who, { px, py, z + 75.0f }, { x, y, g + 75.0f }) < 1.0f) return "a wall or an object on the way";
+			z = g;
+		}
+		a_spot.z = z;
+		for (int i = 0; i < 8; ++i) {   // room for a body: rays in from the edge and out again, knee and chest high
+			const float r = static_cast<float>(i) * 0.785398f;
+			for (const float h : { 35.0f, 90.0f }) {
+				const RE::NiPoint3 c{ a_spot.x, a_spot.y, z + h }, e{ a_spot.x + 45.0f * std::sin(r), a_spot.y + 45.0f * std::cos(r), z + h };
+				if (SpotRay(a_who, e, c) < 1.0f || SpotRay(a_who, c, e) < 1.0f) return "an object is there";
+			}
+		}
+		bool taken = false;
+		const auto occupies = [&](RE::Actor* a) {
+			if (!a || a == a_who || a->IsDisabled()) return;
+			const auto ap = a->GetPosition();
+			if (std::hypot(ap.x - a_spot.x, ap.y - a_spot.y) < 70.0f && std::abs(ap.z - z) < 120.0f) taken = true;
+		};
+		occupies(RE::PlayerCharacter::GetSingleton());
+		if (auto* pl = RE::ProcessLists::GetSingleton())
+			pl->ForEachHighActor([&](RE::Actor* a) {
+				occupies(a);
+				return taken ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+			});
+		return taken ? "somebody is there" : nullptr;
+	}
+
 	void VictorWatchTick()
 	{
 		static float next = 0.0f;
 		if (!g_api || Now() < next) return;
-		next = Now() + 0.5f;
+		next = Now() + 0.25f;   // S529: was 0.5 - a broken walk is seen within a second
 		auto* pc = RE::PlayerCharacter::GetSingleton();
 		const bool encounter = g_enc.stage != Encounter::Stage::Idle && !g_enc.friendly && !g_int.on && !g_tie.waiting;   // S432
 		const bool linger = g_after.stage == 3 || g_after.stage == 4;
@@ -7842,7 +7964,25 @@ namespace
 			const auto ap = a->GetPosition();
 			const float dPlace = std::hypot(ap.x - place.x, ap.y - place.y);
 			const bool newPlace = w.sentFocus != f->GetFormID() || w.sentSlot != w.slot;
-			const bool focusMoved = w.settled && std::hypot(fp.x - w.settledFocusAt.x, fp.y - w.settledFocusAt.y) > 150.0f;
+			const bool focusMoved = w.settled && std::hypot(fp.x - w.settledFocusAt.x, fp.y - w.settledFocusAt.y) > (w.gaveUp ? 600.0f : 150.0f);   // S529: gave up once - only a long way counts
+			// S529 (a player's log: the engine turned them about 90 degrees every 3 s on one spot, for up to a minute and a half):
+			// a walk that does not move is broken off here, turning after 1 s, standing still after 2 s
+			if (w.settled || w.stepAt < 0.0f) {
+				w.stillFor = w.turnFor = 0.0f;
+			} else {
+				const float dt = std::min(Now() - w.stepAt, 0.5f);
+				const float ah = a->GetAngleZ();
+				const float turn = std::abs(std::fmod((ah - w.stepHeading) * 57.2958f + 540.0f, 360.0f) - 180.0f);
+				if (std::hypot(ap.x - w.stepPos.x, ap.y - w.stepPos.y) > 24.0f * dt) {   // a slow walk is about 80 units a second
+					w.stillFor = w.turnFor = 0.0f;
+				} else {
+					w.stillFor += dt;
+					w.turnFor = turn > 12.0f * dt ? w.turnFor + dt : 0.0f;
+				}
+			}
+			w.stepAt = Now();
+			w.stepPos = ap;
+			w.stepHeading = a->GetAngleZ();
 			const bool farAgain = !w.settled && d > ring + 500.0f && Now() - w.lastWalk > 10.0f;
 			if (newPlace || focusMoved || (farAgain && w.farAsks < 3)) {
 				if (farAgain && !newPlace && !focusMoved) ++w.farAsks;
@@ -7850,6 +7990,8 @@ namespace
 				w.lastWalk = Now();
 				w.held = false;
 				w.settled = false;
+				w.gaveUp = false;   // S529
+				w.stillFor = w.turnFor = 0.0f;
 				w.stillSince = -1.0f;
 				w.lastPos = ap;
 				w.sentFocus = f->GetFormID();
@@ -7871,7 +8013,23 @@ namespace
 				const bool nearRing = d <= ring + 150.0f;
 				const char* why = nullptr;
 				if (dPlace <= 120.0f) why = "at the place";
-				else if (nearRing && Now() - w.stillSince >= 3.0f) why = "stood still near the ring";
+				else if (Now() - w.lastWalk >= 1.0f && (w.turnFor >= 1.0f || w.stillFor >= 2.0f)) {   // S529
+					RE::NiPoint3 spot{ place.x, place.y, fp.z };
+					const char* blocked = SpotBlocked(a, f, spot);
+					const bool turning = w.turnFor >= 1.0f;
+					if (!blocked) {
+						a->SetPosition(spot, true);
+						a->SetAngle({ a->GetAngleX(), 0.0f, std::atan2(fp.x - spot.x, fp.y - spot.y) });
+						why = turning ? "turned on one spot - put at the place" : "the walk broke off - put at the place";
+					} else {
+						w.gaveUp = true;
+						why = turning ? "turned on one spot - stays there" : "the walk broke off - stays there";
+					}
+					SKSE::log::info("{} WATCH-BREAK {}: {} after {:.1f} s, {:.0f} units from the place; the place is {} (S529).", kTag, Name(a),
+						turning ? "turning on one spot" : "standing still", Now() - w.lastWalk, dPlace, blocked ? blocked : "clear");
+				}
+				if (why) {
+				} else if (nearRing && Now() - w.stillSince >= 3.0f) why = "stood still near the ring";
 				else if (nearRing && Now() - w.lastWalk >= 20.0f) why = "out of time near the ring";
 				else if (farAgain && w.farAsks >= 3) why = "stuck far off after 3 asks - left where they stand";
 				if (why) {
@@ -8592,6 +8750,9 @@ namespace
 	{
 		bool  f = false, b = false, l = false, r = false;
 		bool  jump = false;   // S397: the escape key
+		std::uint32_t lKey = 0, rKey = 0;   // S537: the physical key behind l / r (device << 16 | id), 0 = none
+		int   pressL = 0, pressR = 0;       // S537: fresh key-downs, taken by the bound chain
+		int   byName = 0, byKey = 0, byWin = 0;   // S538: how each press was heard (TIE-LISTEN)
 		float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
 		float mdx = 0.0f, mdy = 0.0f;
 	} g_in;
@@ -8671,6 +8832,17 @@ namespace
 		PapyrusNotify("You break free and stagger to your feet.");   // draft (register 124)
 	}
 
+	// S538: is this button the one the player mapped to the control (on its own device)?
+	bool MappedTo(const RE::BSFixedString& a_ctl, RE::ButtonEvent* a_bt)
+	{
+		auto* map = RE::ControlMap::GetSingleton();
+		if (!map || !a_bt) return false;
+		const auto dev = a_bt->GetDevice();
+		if (dev != RE::INPUT_DEVICE::kKeyboard && dev != RE::INPUT_DEVICE::kGamepad) return false;
+		const std::uint32_t k = map->GetMappedKey(std::string_view(a_ctl.c_str()), dev);
+		return k != 0xFF && k != 0xFFFFFFFF && k == a_bt->GetIDCode();
+	}
+
 	struct InputSink : RE::BSTEventSink<RE::InputEvent*>
 	{
 		RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_ev, RE::BSTEventSource<RE::InputEvent*>*) override
@@ -8684,11 +8856,28 @@ namespace
 					auto* bt = e->AsButtonEvent();
 					const auto& ue = bt->QUserEvent();
 					const bool down = bt->IsPressed() && !menu;
-					if (ue == names->forward) g_in.f = down;
-					else if (ue == names->back) g_in.b = down;
-					else if (ue == names->strafeLeft) g_in.l = down;
-					else if (ue == names->strafeRight) g_in.r = down;
-					else if (ue == names->jump) g_in.jump = down;   // S397
+					const std::uint32_t key = (static_cast<std::uint32_t>(bt->GetDevice()) << 16) | (bt->GetIDCode() & 0xFFFF);   // S537
+					if (!bt->IsPressed()) {   // S537: a release clears the side this key held, whatever event name it carries now
+						if (g_in.lKey == key) { g_in.l = false; g_in.lKey = 0; }
+						if (g_in.rKey == key) { g_in.r = false; g_in.rKey = 0; }
+					}
+					// S538: with movement switched off (bound) the engine sends these keys without their event name, so the
+					// physical key mapped to the control counts as well
+					const auto is = [&](const RE::BSFixedString& a_ctl) {
+						if (ue == a_ctl) return 1;
+						return MappedTo(a_ctl, bt) ? 2 : 0;
+					};
+					if (is(names->forward)) g_in.f = down;
+					else if (is(names->back)) g_in.b = down;
+					else if (const int how = is(names->strafeLeft)) {
+						if (down && !g_in.l) { ++g_in.pressL; ++(how == 1 ? g_in.byName : g_in.byKey); }   // S538: the rising edge
+						g_in.l = down;
+						g_in.lKey = down ? key : 0;
+					} else if (const int how2 = is(names->strafeRight)) {
+						if (down && !g_in.r) { ++g_in.pressR; ++(how2 == 1 ? g_in.byName : g_in.byKey); }   // S538
+						g_in.r = down;
+						g_in.rKey = down ? key : 0;
+					} else if (is(names->jump)) g_in.jump = down;   // S397, S538: also by key
 					break;
 				}
 				case RE::INPUT_EVENT_TYPE::kMouseMove:
@@ -8717,8 +8906,60 @@ namespace
 		}
 	} g_inputSink;
 
+	// S537: a held keyboard key that Windows says is up (its release never reached the sink) is let go
+	bool KeyUpInWindows(std::uint32_t a_key)
+	{
+		if ((a_key >> 16) != static_cast<std::uint32_t>(RE::INPUT_DEVICE::kKeyboard)) return false;
+		std::uint32_t sc = a_key & 0xFFFF;
+		if (sc & 0x80) sc = 0xE000 | (sc & 0x7F);   // DirectInput's extended keys (arrows and so on)
+		const unsigned int vk = MapVirtualKeyW(sc, 3);   // MAPVK_VSC_TO_VK_EX
+		return vk != 0 && (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) == 0;
+	}
+
+	void UnstickKeys()
+	{
+		for (auto [held, key, side] : { std::tuple{ &g_in.l, &g_in.lKey, "left" }, std::tuple{ &g_in.r, &g_in.rKey, "right" } }) {
+			if (!*held || !KeyUpInWindows(*key)) continue;
+			SKSE::log::info("{} KEY-STUCK: the {} key (id {}) was still held in DeD's record but is up in Windows - let go (S537).", kTag, side, *key & 0xFFFF);
+			*held = false;
+			*key = 0;
+		}
+	}
+
+	// S538: while the bound bar shows, a press Windows sees on the mapped Strafe keys counts even if the game sent no event
+	bool GameInFront()
+	{
+		unsigned long pid = 0;
+		GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+		return pid == GetCurrentProcessId();
+	}
+	bool WinDown(std::uint32_t a_scan)
+	{
+		if (a_scan == 0 || a_scan == 0xFF) return false;
+		std::uint32_t sc = a_scan;
+		if (sc & 0x80) sc = 0xE000 | (sc & 0x7F);
+		const unsigned int vk = MapVirtualKeyW(sc, 3);
+		return vk != 0 && (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0;
+	}
+	void WinBackstop()
+	{
+		static bool wasL = false, wasR = false;
+		auto* map = RE::ControlMap::GetSingleton();
+		if (!map || !GameInFront()) {
+			wasL = wasR = false;
+			return;
+		}
+		const bool l = WinDown(map->GetMappedKey("Strafe Left", RE::INPUT_DEVICE::kKeyboard));
+		const bool r = WinDown(map->GetMappedKey("Strafe Right", RE::INPUT_DEVICE::kKeyboard));
+		if (l && !wasL && !g_in.l) { ++g_in.pressL; ++g_in.byWin; }   // the game sent nothing for this press
+		if (r && !wasR && !g_in.r) { ++g_in.pressR; ++g_in.byWin; }
+		wasL = l;
+		wasR = r;
+	}
+
 	RE::NiPoint2 RawMove()
 	{
+		UnstickKeys();   // S537: the crawl and the chain both read this
 		RE::NiPoint2 v{ (g_in.r ? 1.0f : 0.0f) - (g_in.l ? 1.0f : 0.0f) + g_in.lx, (g_in.f ? 1.0f : 0.0f) - (g_in.b ? 1.0f : 0.0f) + g_in.ly };
 		const float m = std::hypot(v.x, v.y);
 		if (m > 1.0f) v = { v.x / m, v.y / m };
@@ -8897,9 +9138,9 @@ namespace
 		SKSE::log::info("{} TIE on: {} bound you, {:.0f} game h at most{} (S432).", kTag, Name(a_by), hours, again ? ", the second and last grab" : "");
 	}
 
-	void TieTry(RE::PlayerCharacter* a_pc)
+	void TieTry(RE::PlayerCharacter* a_pc, bool a_self = false)   // a_self (S529): no bar, the knots work loose by themselves
 	{
-		g_tie.nextTry = Now() + 4.0f;
+		g_tie.nextTry = Now() + (a_self ? 10.0f : 4.0f);
 		std::uniform_real_distribution<float> u(0.0f, 1.0f);
 		if (u(g_rng) < 0.6f) {
 			g_tie.loose = std::min(1.0f, g_tie.loose + 0.15f + 0.1f * u(g_rng));
@@ -8911,6 +9152,10 @@ namespace
 			} else {
 				PapyrusNotify(std::format("The knots give a little. ({:.0f}% loose)", g_tie.loose * 100.0f).c_str());   // draft
 			}
+			return;
+		}
+		if (a_self) {   // nobody catches you at something you did not do
+			SKSE::log::info("{} TIE try by itself: holds, {:.0f}% loose (S529).", kTag, g_tie.loose * 100.0f);
 			return;
 		}
 		PapyrusNotify("The knots hold.");   // draft
@@ -9009,6 +9254,24 @@ namespace
 		}
 	}
 
+	// S530 Lazy Escape: one press = the next break in the chain, always. The steps are the chain picture's own.
+	void TieLazy(RE::PlayerCharacter* a_pc)
+	{
+		g_tie.nextTry = Now() + 6.0f;
+		++g_tie.lazySteps;
+		for (const float s : { 0.32f, 0.62f, 0.92f, 1.0f })
+			if (g_tie.loose < s - 0.005f) {
+				g_tie.loose = s;
+				break;
+			}
+		g_api->SetSetting("tie.loose", g_tie.loose);
+		SKSE::log::info("{} TIE Lazy Escape: press {}, {:.0f}% loose (S530).", kTag, g_tie.lazySteps, g_tie.loose * 100.0f);
+		if (g_tie.loose < 0.995f) return;
+		if (g_ui && g_ui->InvokeView) g_ui->InvokeView("downed", "bound", "window.dedBoundBreak && window.dedBoundBreak()");
+		PapyrusNotify("The knots come undone. Your hands are free.");   // draft (register 128)
+		TieFree(a_pc, "you worked the knots loose", true);
+	}
+
 	void TieTick()   // every frame
 	{
 		auto* pc = RE::PlayerCharacter::GetSingleton();
@@ -9063,23 +9326,72 @@ namespace
 		}
 		if (!g_tie.on || !down) {
 			if (g_tie.hudLoose >= 0) TieHud(-1.0f);   // S443
+			g_in.pressL = g_in.pressR = 0;   // S537
 			return;
 		}
 		auto* ui = RE::UI::GetSingleton();
 		auto* cam = RE::PlayerCamera::GetSingleton();
-		const bool can = !AfterActive() && !InScene(pc) && !PlayerTurnAnimated() && !g_tie.asking && !(ui && ui->GameIsPaused()) && !(cam && cam->IsInFreeCameraMode());
+		const bool can = !AfterActive() && !InScene(pc) && !PlayerTurnAnimated() && !g_tie.asking && !(ui && ui->GameIsPaused());
+		// S530 (a player's log: the knots stood at 72% from the moment a free camera opened): the keys steer that camera, so
+		// the bar waits - and the knots work loose by themselves meanwhile
+		const bool freeCam = cam && cam->IsInFreeCameraMode();
 		if (!can) {
 			g_tie.pulls = 0;
+			g_in.pressL = g_in.pressR = 0;   // S537
 			TieHud(-1.0f);   // S443
 			return;
 		}
+		const int mode = TieBarMode();
+		if (mode == 0 || freeCam) {   // S529: no bar, no tapping - a try by itself every 10 s; S530: in a free camera too
+			if (g_tie.hudLoose >= 0) TieHud(-1.0f);
+			g_tie.pulls = 0;
+			if (!g_tie.selfTry) {
+				g_tie.selfTry = true;
+				g_tie.nextTry = std::max(g_tie.nextTry, Now() + 10.0f);
+				SKSE::log::info("{} TIE: {} - the knots work loose by themselves, a try every 10 s (S530).", kTag, mode == 0 ? "the bound bar is off" : "a free camera is open");
+			}
+			if (mode == 0 && g_tie.hintAt < -50.0f) {
+				g_tie.hintAt = Now();
+				PapyrusNotify("You are bound. The knots will work loose in time.");   // draft (register 191)
+			}
+			if (Now() >= g_tie.nextTry) TieTry(pc, true);
+			return;
+		}
+		g_tie.selfTry = false;
 		TieHud(g_tie.loose);   // S443: the bound prompt
 		if (g_tie.hintAt < -50.0f) {   // S443: once, as a fallback without Magelight (was every 90 s)
 			g_tie.hintAt = Now();
-			PapyrusNotify(std::format("You are bound. Tap {} in turn to work at the knots.", TieKeys()).c_str());   // draft (register 128 / 134)
+			if (mode == 2) PapyrusNotify(std::format("You are bound. Press {} to break free, one link at a time.", TieKeyCaps().first).c_str());   // S530, draft (register 192)
+			else PapyrusNotify(std::format("You are bound. Tap {} in turn to work at the knots.", TieKeys()).c_str());   // draft (register 128 / 134)
 		}
+		UnstickKeys();   // S537
 		const float x = RawMove().x;
 		const int side = x > 0.5f ? 1 : x < -0.5f ? -1 : 0;
+		if (mode == 2) {   // S530: either side, a fresh press; S537: key-downs counted, not the held state
+			WinBackstop();   // S538
+			{
+				static float lastListen = -100.0f;
+				if (Now() - lastListen >= 1.0f) {
+					lastListen = Now();
+					bool mv = false;
+					if (auto* map = RE::ControlMap::GetSingleton()) mv = map->IsMovementControlsEnabled();
+					SKSE::log::info("{} TIE-LISTEN: presses heard by name {}, by key {}, by Windows {}; movement controls {} (S538).", kTag, g_in.byName,
+						g_in.byKey, g_in.byWin, mv ? "on" : "off");
+				}
+			}
+			const int keys = g_in.pressL + g_in.pressR;
+			g_in.pressL = g_in.pressR = 0;
+			const float sx = g_in.lx;
+			const int stick = sx > 0.5f ? 1 : sx < -0.5f ? -1 : 0;
+			const bool press = keys > 0 || (stick && !g_tie.side);
+			g_tie.side = stick;
+			if (press) {
+				const bool ready = Now() >= g_tie.nextTry;
+				SKSE::log::info("{} KEY-PRESS on the chain: {} key press(es), stick {}, {} (S537, S538).", kTag, keys, stick, ready ? "counted" : "too soon - the chain is not ready");
+				if (ready) TieLazy(pc);
+			}
+			return;
+		}
 		if (side && side != g_tie.side) {
 			g_tie.side = side;
 			TieHudPress(side);   // S443: the pressed keycap lights
@@ -9181,6 +9493,10 @@ namespace
 				it = g_posePending.erase(it);
 				auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
 				if (!a || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed) continue;
+				{
+					std::lock_guard lk(g_reposeMx);
+					g_poseSettle.erase(id);   // S534
+				}
 				bool ib = false;
 				a->GetGraphVariableBool("IsBleedingOut", ib);
 				SKSE::log::info("{} REPOSE-WAIT over {}: the get-up is done - {} (AC2).", kTag, Name(a),
@@ -9582,6 +9898,10 @@ namespace
 		std::unordered_set<std::uint32_t> told;    // enemies announced this won fight
 		std::unordered_map<std::uint32_t, float> pending;   // companion -> asked at
 		std::vector<std::pair<std::string, std::uint32_t>> targets;
+		// S534 (the [S531] test: three companions rolled in the same tick and all went for the same man): a beaten enemy a
+		// companion acts on is theirs for the rest of this won fight; leaving frees the enemy for the next companion
+		std::unordered_map<std::uint32_t, std::uint32_t> claimed;   // enemy -> companion
+		float actedAt = -100.0f;   // the last act: the next companion decides 3 s later
 	} g_sp;
 
 	const char* const kSpoils[] = { "sex", "harass", "tie", "strip", "rob", "execute", "leave" };
@@ -9634,6 +9954,11 @@ namespace
 			SKSE::log::info("{} SPOILS {}: the beaten enemy is gone - nothing (27.6).", kTag, Name(c));
 			return;
 		}
+		if (const auto it = g_sp.claimed.find(tid); (it != g_sp.claimed.end() && it->second != a_c) || BakaBusy(tid)) {   // S534
+			SKSE::log::info("{} SPOILS {}: {} is taken ({}) - nothing (S534).", kTag, Name(c), Name(e),
+				it != g_sp.claimed.end() ? "another companion has them" : "Baka has them");
+			return;
+		}
 		// weighted like the victors: the model's numbers x the level, a floor for every allowed outcome
 		const float floorP = std::clamp(Setting("outcome.floor") / 100.0f, 0.0f, 0.5f);
 		std::vector<std::pair<std::string, float>> w;
@@ -9672,7 +9997,12 @@ namespace
 		}
 		if (g_testQuiet && !g_testSpoils.empty()) act = g_testSpoils;   // S375: the test's forced outcome
 		SKSE::log::info("{} SPOILS {} -> {} on {} [{}] (27.6).", kTag, Name(c), act, Name(e), list);
-		if (act != "nothing" && act != "leave") NotePartyAction(e->GetFormID(), "a companion's spoils");   // S388
+		if (act != "nothing" && act != "leave") {
+			NotePartyAction(e->GetFormID(), "a companion's spoils");   // S388
+			g_sp.claimed[tid] = a_c;   // S534
+			g_sp.actedAt = Now();
+			SKSE::log::info("{} SPOILS claim: {} has {} for the rest of this won fight (S534).", kTag, Name(c), Name(e));
+		}
 		const std::string cn = NameOf(c), en = NameOf(e);
 		const std::string line =
 			act == "sex"     ? std::format("{} takes their pleasure with the beaten {}.", cn, en) :
@@ -9841,6 +10171,7 @@ namespace
 			g_sp.wonSince = 0.0f;
 			g_sp.asked.clear();
 			g_sp.told.clear();
+			g_sp.claimed.clear();   // S534
 			return;
 		}
 		const float radius = Setting("encounter.radius");
@@ -9860,6 +10191,9 @@ namespace
 			g_sp.wonSince = 0.0f;
 			return;
 		}
+		std::vector<RE::Actor*> open;   // S534: those nobody has yet
+		for (auto* e : enemies)
+			if (!g_sp.claimed.contains(e->GetFormID()) && !BakaBusy(e->GetFormID())) open.push_back(e);
 		if (g_sp.wonSince <= 0.0f) {
 			g_sp.wonSince = Now();
 			return;
@@ -9871,13 +10205,17 @@ namespace
 		if (!PublicSendCustomDecisionToLLM && !g_testQuiet) return;
 		static const int kChance[] = { 0, 15, 35, 60, 85 };
 		const int chance = !g_testSpoils.empty() ? 100 : kChance[Level("spoils.chance")];
+		if (open.empty() || !g_sp.pending.empty() || Now() - g_sp.actedAt < 3.0f) return;   // S534: one companion at a time
 		for (auto* c : comps) {
+			if (BakaBusy(c->GetFormID())) continue;   // S534: with someone already - asked afterwards
+			if (std::ranges::any_of(g_sp.claimed, [&](const auto& kv) { return kv.second == c->GetFormID(); })) continue;
 			if (!g_sp.asked.insert(c->GetFormID()).second || g_sp.pending.contains(c->GetFormID())) continue;
 			const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
 			SKSE::log::info("{} SPOILS roll {}: chance {} roll {} -> {} ({} beaten enem{} near) (27.6).", kTag, Name(c), chance, roll,
-				roll < chance ? "decides" : "no", enemies.size(), enemies.size() == 1 ? "y" : "ies");
+				roll < chance ? "decides" : "no", open.size(), open.size() == 1 ? "y" : "ies");
 			if (roll >= chance) continue;
-			AskSpoils(c, enemies, pc, 0);   // S451: per enemy, only what who with whom allows
+			AskSpoils(c, open, pc, 0);   // S451: per enemy, only what who with whom allows
+			break;   // S534: the next one only after this answer
 		}
 	}
 
@@ -10104,17 +10442,109 @@ namespace
 
 	void StuckHealTick();   // below (S500)
 
+	// ---- S529 the second clock (a player's report; the log: 08:50:31 - 08:56:40 the player's
+	// update was not called while the bandits fought on): every DeD Defeat clock ran on PlayerCharacter::Update alone. Now
+	// FrameTick is called from there as before, and when that call stays away for half a second while the game runs, from the
+	// game's main thread through SKSE's task queue, until it comes back. Never both, never while the game is paused.
+	std::atomic<float> g_playerTickAt{ 0.0f };
+	std::atomic<bool>  g_clockQueued{ false };
+	constexpr float    kClockQuiet = 0.5f;
+	float              g_downRun = 0.0f;   // S530: seconds the player has been down, pauses not counted
+
+	void ClockReport(RE::PlayerCharacter* a_pc, float a_quiet)
+	{
+		std::string menus;
+		if (auto* ui = RE::UI::GetSingleton())
+			for (auto& [name, entry] : ui->menuMap)
+				if (entry.menu && entry.menu->OnStack()) menus += (menus.empty() ? "" : ", ") + std::string(name.c_str());
+		const auto vtbl = *reinterpret_cast<std::uintptr_t*>(a_pc);
+		const auto slot = *reinterpret_cast<std::uintptr_t*>(vtbl + 8 * (REL::Module::IsVR() ? 0xAF : 0xAD));
+		char path[MAX_PATH]{};
+		HMODULE mod = nullptr;
+		std::string who = "?";
+		if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(slot), &mod) && mod &&
+			::GetModuleFileNameA(mod, path, MAX_PATH)) {
+			who = path;
+			if (const auto s = who.find_last_of("\\/"); s != std::string::npos) who = who.substr(s + 1);
+		}
+		auto* st = a_pc->AsActorState();
+		auto* cam = RE::PlayerCamera::GetSingleton();
+		SKSE::log::info("{} CLOCK: the player's update has been quiet for {:.1f} s while the game runs - DeD's second clock ticks (S529). Called first by: {}; "
+						"menus open [{}]; life {}, AI driven {}, camera {}, in a scene {}.", kTag, a_quiet, who, menus,
+			st ? static_cast<int>(st->GetLifeState()) : -1, static_cast<bool>(a_pc->GetPlayerRuntimeData().playerFlags.aiControlledToPos),
+			cam && cam->currentState ? static_cast<int>(cam->currentState->id) : -1, InScene(a_pc));
+	}
+
+	void FrameTick(float a_delta);   // below
+
+	void ClockTask()   // the game's main thread
+	{
+		static float last = 0.0f, since = 0.0f, reportAt = 0.0f;
+		g_clockQueued = false;
+		const float now = Now();
+		const float dt = std::clamp(now - last, 0.0f, 0.1f);
+		last = now;
+		const float quiet = now - g_playerTickAt.load();
+		if (quiet < kClockQuiet) {
+			if (since > 0.0f) SKSE::log::info("{} CLOCK: the player's update is back after {:.1f} s (S529).", kTag, now - since);
+			since = 0.0f;
+			return;
+		}
+		auto* ui = RE::UI::GetSingleton();
+		auto* main = RE::Main::GetSingleton();
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!Active() || !ui || !main || !pc || !pc->GetParentCell() || !pc->Is3DLoaded()) return;
+		if (ui->GameIsPaused() || main->GetRuntimeData().freezeTime || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME) || ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) return;
+		// the pause may have ended this very moment: the player's own update gets half a second of running game first
+		static float ran = 0.0f, ranAt = 0.0f;
+		ran = now - ranAt < 0.3f ? ran + dt : 0.0f;
+		ranAt = now;
+		if (ran < kClockQuiet) return;
+		if (since <= 0.0f || now - reportAt > 30.0f) {
+			if (since <= 0.0f) since = now;
+			reportAt = now;
+			ClockReport(pc, quiet);
+		}
+		FrameTick(dt);
+	}
+
+	void ClockStart()   // once, at arming: a thread that only asks for the task while the player's update is quiet
+	{
+		static bool started = false;
+		if (started) return;
+		started = true;
+		g_playerTickAt = Now();
+		std::thread([]() {
+			for (;;) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(33));
+				if (!g_armed || Now() - g_playerTickAt.load() < kClockQuiet * 0.8f || g_clockQueued.exchange(true)) continue;
+				SKSE::GetTaskInterface()->AddTask([]() { ClockTask(); });
+			}
+		}).detach();
+		SKSE::log::info("{} CLOCK: the second clock is ready (S529).", kTag);
+	}
+
 	struct PlayerUpdate
 	{
 		static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 		{
 			func(a_this, a_delta);
+			g_playerTickAt = Now();   // S529
+			FrameTick(a_delta);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	void FrameTick(float a_delta)
+	{
+		{
 			if (!Active()) {
 				if (g_armed && !g_moduleOn && g_api) g_api->Tick(a_delta);   // S384: switched off - ties and stand-downs still run out
 				return;
 			}
 			PauseGapTick();   // S389: before anything reads a clock this frame
 			g_api->Tick(a_delta);
+			g_downRun = g_api->GetPhase(0x14) == DeDDowned::Phase::Downed ? g_downRun + a_delta : 0.0f;   // S530
 			if (g_moduleOffPending && !AfterActive()) {   // S388 A1
 				g_moduleOffPending = false;
 				if (Setting("module.on") < 0.5f) {
@@ -10181,8 +10611,7 @@ namespace
 				if (auto* pc = RE::PlayerCharacter::GetSingleton()) UpdateAfter(pc);   // S348 (spec 19.4)
 			}
 		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
+	}
 
 	// ---- H5: activation on a Downed actor opens the DeD panel on them ----
 	// S363 L5: the player hands a downed companion the strongest health potion (DeDService GiveHealing) and kneels; the
@@ -10701,6 +11130,7 @@ namespace
 				std::lock_guard lk(g_reposeMx);
 				if (const auto it = g_upAt.find(a_actor->GetFormID()); it != g_upAt.end()) upAt = it->second;
 				g_reposeLoop.erase(a_actor->GetFormID());
+				g_poseSettle.erase(a_actor->GetFormID());   // S534
 			}
 			if (upAt >= 0.0f && Now() - upAt < 2.5f) {
 				g_posePending.emplace_back(a_actor->GetFormID(), upAt + 2.5f);
@@ -10748,6 +11178,7 @@ namespace
 		{
 			std::lock_guard lk(g_reposeMx);
 			g_reposeLoop.erase(a_actor->GetFormID());
+			g_poseSettle.erase(a_actor->GetFormID());   // S534
 			if (posed) g_upAt[a_actor->GetFormID()] = Now();
 		}
 		if (a_actor->IsPlayerRef()) {
@@ -10858,6 +11289,13 @@ namespace
 						LoadSettings("baka mirror");
 						SKSE::log::info("{} EXEC-GATE mirrored from Baka: {:.0f} -- S519g", kTag, v);
 					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			if (name == "ded_strugglegame") {   // S529: Baka's Struggle Game set to Off - the bound bar goes off with it
+				if ((str == "off" || str == "lazy") && g_api) {   // S530: Lazy Escape too
+					g_api->SetSetting("tie.bar", str == "off" ? 0.0f : 2.0f);
+					SKSE::log::info("{} TIE: the bound bar follows Baka's struggle game: {} (S529 / S530).", kTag, str);
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -11389,7 +11827,10 @@ namespace
 			}
 			const float v = Setting(d.key);
 			json row{ { "key", d.key }, { "label", d.label }, { "desc", d.desc } };
-			if (d.choices) {   // S451
+			if (!std::strcmp(d.key, "pair.all")) {   // S544: the page's three linked lines over the same number
+				row["type"] = "pair";
+				row["value"] = std::to_string(static_cast<int>(v + 0.5f));
+			} else if (d.choices) {   // S451
 				row["type"] = "choice";
 				row["value"] = std::to_string(static_cast<int>(v + 0.5f));
 				json opts = json::array();
@@ -11469,6 +11910,31 @@ namespace
 		return utf8safe::Dump(out);
 	}
 
+	// S530 (the user: "I also want the DeD Defeat menu to update the downed timer based on the secondary timer when the first one
+	// freezes. That way the user doesn't perceive it as stuck"): how long the player has been down, counted by FrameTick, so by
+	// the player's update or by the second clock, whichever runs. The seconds left wait while bound (S349): the rows say so.
+	void PlayerDownRows(nlohmann::json& a_items, int a_left)
+	{
+		const auto row = [&](const char* a_id, const std::string& a_label) {
+			a_items.push_back({ { "id", a_id }, { "label", a_label }, { "stay", true } });
+		};
+		// drafts (register 192)
+		const int run = static_cast<int>(g_downRun);
+		row("who:00000014", std::format("You - down for {}:{:02d}", run / 60, run % 60));
+		const bool enc = g_enc.stage == Encounter::Stage::Running && !g_enc.turns.empty();
+		if (g_tie.on) {
+			row("down:knots", std::format("Bound: the knots are {:.0f}% loose", g_tie.loose * 100.0f));
+			if (a_left > 0) row("down:left", std::format("{} s left once your hands are free", a_left));
+		} else if (a_left > 0) {
+			row("down:left", std::format("{} s left", a_left));
+		} else if (enc) {
+			row("down:left", "They are not done with you yet");
+		}
+		if (enc) row("down:turns", std::format("Their turns: {} of {}", std::min(g_enc.turn + 1, g_enc.turns.size()), g_enc.turns.size()));
+		SKSE::log::info("{} PANEL status: you down {} s, {} s left, bound {}, knots {:.0f}%, turn {} of {}, second clock {} (S530).", kTag, run, a_left,
+			g_tie.on, g_tie.loose * 100.0f, enc ? g_enc.turn + 1 : 0, g_enc.turns.size(), Now() - g_playerTickAt.load() > kClockQuiet);
+	}
+
 	std::string MainJson(std::uint32_t a_target = 0)
 	{
 		using nlohmann::json;
@@ -11503,9 +11969,14 @@ namespace
 			for (auto* a : rows) {
 				const bool down = g_api->GetPhase(a->GetFormID()) == DeDDowned::Phase::Downed;
 				const int left = static_cast<int>(g_api->GetTimeLeft(a->GetFormID()));
+				if (a == player && down) {   // S530
+					PlayerDownRows(items, left);
+					continue;
+				}
 				const char* n = a->GetDisplayFullName();
 				std::string label = std::format("{} - {}, {} s left{}", (a == player) ? "You" : (n && *n ? n : "?"),
 					down ? "down" : "too hurt to fight", left, g_api->IsRestrained(a->GetFormID()) ? ", restrained" : "");
+				if (down && TiedByDeD(a->GetFormID())) label = std::format("{} - down and bound, {} s left once freed", n && *n ? n : "?", left);   // S530
 				items.push_back({ { "id", std::format("who:{:08X}", a->GetFormID()) }, { "label", label }, { "stay", true } });
 			}
 		}
@@ -11775,6 +12246,7 @@ namespace
 			g_skyrimNet && PublicGetVersion ? PublicGetVersion() : 0, PublicSendCustomDecisionToLLM ? "available" : "not available (chat fallback)");
 		g_api->SetModuleArmed(true);
 		g_armed = true;
+		ClockStart();   // S529
 		SKSE::log::info("{} ARMED: chances player {} / companions {} / NPCs {}, grace {:.1f} s, protected={}, companions may "
 		                "finish={}, panel={}.", kTag, g_set.chancePlayer, g_set.chanceCompanion, g_set.chanceNPC,
 			g_set.graceSeconds, g_set.downedProtected, g_set.companionsMayFinish, g_ui != nullptr);

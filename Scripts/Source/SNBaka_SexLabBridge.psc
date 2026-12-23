@@ -30,6 +30,15 @@ Int Function Version() Global
     Return 0
 EndFunction
 
+; FHU-RECV: SexLab's gender faction (its rank is the sex SexLab is told to treat someone as; 2 = futa).
+Faction Function GenderFaction() Global
+    SexLabFramework sl = _SL()
+    If sl && sl.ActorLib
+        Return sl.ActorLib.GenderFaction
+    EndIf
+    Return None
+EndFunction
+
 ; SexLab's gender, -1 = not readable.
 Int Function Gender(Actor ak) Global
     SexLabFramework sl = _SL()

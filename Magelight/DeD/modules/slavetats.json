@@ -7,6 +7,26 @@
   "panelOnLoad": true,
   "panel": {
     "tagline": "ink and marks",
+    "home": [
+      { "tab": "tattoo", "icon": "needle", "text": "Pick a design and ink it." },
+      { "tab": "makeup", "icon": "brush", "text": "Face paint and makeup." },
+      { "tab": "worn", "icon": "figure", "text": "See, describe or remove what they wear." }
+    ],
+    "gender": {"rows": [{"key": "st.pair", "default": 0}], "defaultWith": {"module": "baka", "key": "st.pair", "default": 1}},
+    "tour": {
+      "version": 1,
+      "tryTab": "tattoo",
+      "steps": [
+        {"tab": "__home", "title": "SlaveTats", "text": "Puts tattoos and makeup on people, from the SlaveTats packs you have installed. People nearby can notice them."},
+        {"tab": "tattoo", "at": "first", "title": "Choosing a tattoo", "text": "Pick a pack, a design, then a colour. The picture beside it shows how it will look, if you have Phantasm."},
+        {"tab": "tattoo", "at": "foot:apply", "title": "Applying it", "text": "Designs wait in a queue until you press Apply below, so you can choose several.", "missing": "say"},
+        {"tab": "makeup", "at": "page", "title": "Makeup", "text": "The same, for the face."},
+        {"tab": "worn", "at": "page", "title": "What they wear", "text": "Everything the person has on. Describe a tattoo in your own words so the AI knows what it shows, or remove it.", "missing": "say"},
+        {"tab": "__settings", "at": "set:mod.enabled", "title": "Module Enabled", "text": "Turns the whole module on or off."},
+        {"tab": "__settings", "at": "set:ambient.on", "title": "Ambient Observation Cues", "text": "People nearby notice visible tattoos now and then."},
+        {"tab": "__settings", "at": "grp:Forced (downed) packs", "title": "Packs", "text": "Which packs may be used on someone against their will, and which on the willing. Turn off designs you never want to see."}
+      ]
+    },
     "order": 30,
     "rules": [
       {

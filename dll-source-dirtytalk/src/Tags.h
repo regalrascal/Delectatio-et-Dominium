@@ -20,10 +20,12 @@ namespace DT
 		StepFather, StepMother, StepSon, StepDaughter, Cousin, Grandfather, Grandmother, Grandson, Granddaughter,
 		Husband, Wife,
 		VictimOf,   // "Rape victim", the counterpart of Rapist (S481, the user: listed and offered; was hidden, D-DT16)
+		ExHusband, ExWife, ExLover,   // S540 (the user): used to be together; no partners
 		Count
 	};
 	enum class Category : std::uint8_t { Family, Romance, Standing, Rank, Violation };
-	enum class Source : std::uint8_t { Manual = 0, Auto = 1, Game = 2, Maras = 3 };   // S494m (D-DT141): Maras = read live from MARAS, never stored
+	enum class Source : std::uint8_t { Manual = 0, Auto = 1, Game = 2, Maras = 3, Bio = 4 };   // S540: Bio = the bio says a game couple ended, never stored
+	//   // S494m (D-DT141): Maras = read live from MARAS, never stored
 
 	const char* RoleName(Role a_role);          // "Father", "Step-mother", ... (draft text, register Entry 92)
 	const char* RoleKey(Role a_role);           // stable ASCII key for the cosave log and panel ids ("father")
@@ -31,6 +33,8 @@ namespace DT
 	std::optional<Role> RoleFromLabel(std::string a_label);   // a game association label ("Mother", "Granddaughter")
 	Category CategoryOf(Role a_role);
 	const char* CategoryName(Category a_cat);
+	inline bool IsEx(Role a_role) { return a_role == Role::ExHusband || a_role == Role::ExWife || a_role == Role::ExLover; }          // S540
+	inline bool IsPartner(Role a_role) { return a_role == Role::Lover || a_role == Role::Husband || a_role == Role::Wife; }   // S540: together now
 	bool IsOffered(Role a_role);                // every role (S481)
 	// The counterpart the target receives; a_targetFemale picks the gendered form.
 	Role Counterpart(Role a_role, bool a_targetFemale);

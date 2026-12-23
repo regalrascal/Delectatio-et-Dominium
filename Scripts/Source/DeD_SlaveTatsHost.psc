@@ -42,6 +42,7 @@ Bool   _bDaemonFire           = False  ; Baka's ambient daemon fired this act (i
 Function OnModuleArm(Bool abLoad)
     PlayerRef = Game.GetPlayer()
     SNBaka_SlaveTatsModule.Arm()
+    _GenderVersion()   ; S544
     RegisterForModEvent("DeD_ST_Request",        "OnDeDSTRequest")
     RegisterForModEvent("DeD_ST_MenuChoice",     "OnDeDSTMenuChoice")
     RegisterForModEvent("DeD_DownedVictorJoin",  "OnDeDVictorJoinST")
@@ -495,8 +496,8 @@ Function MarkPlayer_Execute(Actor akInitiator, String asSection, String asName, 
         _Log("[SNBaka] MarkPlayer REFUSE [child-boundary] -- REV-156")
         Return
     EndIf
-    If !_TargetSexAllowed(PlayerRef)
-        _Log("[SNBaka] MarkPlayer REFUSE [target-sex-refused] (level L" + _TargetSexLevel() + ") -- REV-156")
+    If !DeDService.DirectorDirected(akInitiator) && !DeDService.PairAllowed(SNBaka_SlaveTatsModule.PairSetting(), akInitiator, PlayerRef)   ; S544
+        Debug.Trace("[DeD_ST] who with whom REFUSED MarkPlayer: " + akInitiator.GetDisplayName() + " -> " + PlayerRef.GetDisplayName() + " (who with whom: " + DeDService.PairWords(SNBaka_SlaveTatsModule.PairSetting()) + ") -- S544")
         Return
     EndIf
     If !_PlayerTargetAdmitted(akInitiator, PlayerRef, "MarkPlayer", "mark @ with a tattoo")   ; S467b the Ask phrase
@@ -748,19 +749,31 @@ Bool Function _DownedActRefused(String asAct, Actor akInitiator, Actor akTarget)
     Return False
 EndFunction
 
-Bool Function _TargetSexAllowed(Actor akTarget)
-    If _TargetSexLevel() == 1 && !HasFemaleBody(akTarget)
-        Return False
+; S544: the version of this module's gender setting in the save (each step runs once, in order). Step 1: with Baka installed
+; the module starts where Baka stands (that value decided until now); without Baka nobody could have chosen it: anyone.
+Function _GenderVersion()
+    If StorageUtil.GetIntValue(None, "SNBaka.ST.GenderVer", 0) >= 1
+        Return
     EndIf
-    Return True
-EndFunction
-
-Int Function _TargetSexLevel()
-    Int iLevel = StorageUtil.GetIntValue(None, "SNBaka.TargetSexLevel", 1)
-    If iLevel < 1 || iLevel > 3
-        Return 1
+    Int pair = 0
+    String sFrom = "no Baka"
+    If DeDService.PanelModuleInstalled("baka")
+        sFrom = "Baka's value"
+        If StorageUtil.GetIntValue(None, "SNBaka.GenderVer", 0) >= 1
+            pair = StorageUtil.GetIntValue(None, "SNBaka.Pair", 1)
+        Else
+            Int lvl = StorageUtil.GetIntValue(None, "SNBaka.TargetSexLevel", 1)   ; Baka's own step has not run yet
+            pair = 1
+            If lvl == 2
+                pair = 3
+            ElseIf lvl == 3
+                pair = 0
+            EndIf
+        EndIf
     EndIf
-    Return iLevel
+    StorageUtil.SetIntValue(None, "SNBaka.ST.Pair", pair)
+    StorageUtil.SetIntValue(None, "SNBaka.ST.GenderVer", 1)
+    Debug.Trace("[DeD_ST] gender settings 0 -> 1 (" + sFrom + "): who with whom is " + pair + " (" + DeDService.PairWords(pair) + ") -- S544")
 EndFunction
 
 Bool Function _PlayerTargetAdmitted(Actor akInitiator, Actor akTarget, String asSite, String asPhrase = "do something to @")

@@ -2,7 +2,8 @@
    Context from DeDDirtyTalk.dll: approacherId (FormID), approacherName, targetName, opener (what they said), reply (what
    came back, "" = nothing), unclear (true = no clear answer), attempt (tries so far), attemptsLeft.
    forced (S485, DT-6b: [{key, text}], Baka's forced methods when installed and allowed; empty = none).
-   Read by question id: next -> accept / retry / a forced[].key. LLM-facing;
+   nature (S543: orientation and Sexual Behavior traits). Read by question id: next -> accept / retry / a forced[].key;
+   manner (S543) -> a key of Cues.cpp's kLetGo. LLM-facing;
    DRAFT at the user's pen. #}
 {% set approacher = formid_to_uuid(approacherId) %}
 
@@ -17,6 +18,12 @@
     That was try {{ attempt }}; {{ approacherName }} could try {{ attemptsLeft }} more time{% if attemptsLeft != 1 %}s{% endif %}.
 [ end state ]
 
+[ state manners ]
+    How {{ approacherName }} is with people, for `manner` only:
+    {{ render_character_profile("bio_personality", approacher) }}
+    {% if default(nature, "") != "" %}In matters of sex, {{ approacherName }} is {{ nature }}.{% endif %}
+[ end state ]
+
 [ question next choice ]
     What does {{ approacherName }} do now, true to their character in `approacher`?{% if forced|length > 0 %} Only someone cruel, entitled or past caring takes what was refused; most people take the answer.{% endif %}
     [ criteria ]
@@ -24,5 +31,16 @@
     retry: tries once more, another way
     {% for m in forced %}{{ m.key }}: no longer asks - {{ m.text }}
     {% endfor %}
+    [ end criteria ]
+[ end question ]
+
+[ question manner choice ]
+    When {{ approacherName }} does take a no, how do they take it? Judge from `manners`.
+    [ criteria ]
+    graceful: with good grace, no grudge
+    sulky: sulks about it
+    teasing: laughs it off
+    hurt: hurt, goes quiet
+    scornful: acts as if it never mattered
     [ end criteria ]
 [ end question ]

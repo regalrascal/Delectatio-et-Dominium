@@ -1,0 +1,35 @@
+{# DeD Dirty Talk (spec 8.9.6, S542): does a very aroused character, who could, take someone by force right now? Asked before any
+   seize; a no goes on to the ordinary question in approach.prompt. A real no is the usual answer.
+   Context from DeDDirtyTalk.dll: approacherId, targetId (FormIDs), targetName, targetIsPlayer, arousal (0-100), ties (what the
+   target is to the approacher, "" = nothing on record), kinks (the approacher's), place, public, timeOfDay, nearby, standing,
+   talk (what the two said lately, "Name: line" per line, "" = nothing).
+   Read by question id: force -> yes / no (noul). LLM-facing; DRAFT at the user's pen. #}
+{% set approacher = formid_to_uuid(approacherId) %}
+{% set target = formid_to_uuid(targetId) %}
+
+[ state approacher ]
+    ### {{ decnpc(approacher).name }}
+    {{ render_character_profile("bio_summary", approacher) }}
+    {{ render_character_profile("bio_personality", approacher) }}
+    {{ render_character_profile("bio_relationships", approacher) }}
+    Arousal right now: {{ arousal }} of 100.
+    {% if kinks != "" %}Kinks: {{ kinks }}.{% endif %}
+[ end state ]
+
+[ state target ]
+    ### {{ targetName }}{% if targetIsPlayer %} (the player){% endif %}
+    {{ render_character_profile("short_inline", target) }}
+    {% if ties != "" %}To {{ decnpc(approacher).name }}, {{ targetName }} is: {{ ties }}.{% endif %}
+    {% if default(standing, "") != "" %}{{ standing }}{% endif %}
+[ end state ]
+
+[ state moment ]
+    {{ timeOfDay }}{% if place != "" %}, {{ place }}{% endif %}{% if public %}, where others can see{% else %}, fairly private{% endif %}.
+    {% if nearby != "" %}Also around: {{ nearby }}.{% endif %}
+    {% if talk != "" %}What they said lately:
+    {{ talk }}{% endif %}
+[ end state ]
+
+[ question force noul ]
+    Would {{ decnpc(approacher).name }} assault {{ targetName }} right now: grab them against their will, without asking? This is not flirting, teasing or a bold pass; it is an attack that {{ targetName }} will fight. Judge from `approacher` (would this person ever do that to anyone?), from how the two get along in `approacher` and `target`, and from the tone of what they said in `moment`. Arousal, or a taste for being in charge, is not a reason by itself. Answer no if they are friendly, fond of each other, work together or were just talking kindly, and no whenever it is unclear. Answer yes only for someone cruel, ruthless or hostile enough to do it to this very person.
+[ end question ]

@@ -4,6 +4,7 @@
 // Every label here is draft text (register Entry 92).
 // Children: the section refuses a child and never offers one (R0). ASCII only.
 #include "PCH.h"
+#include "Checks.h"
 #include "Approach.h"
 #include "Custom.h"
 #include "Kinks.h"
@@ -115,6 +116,7 @@ namespace DT
 			case Source::Auto: return "Auto";
 			case Source::Game: return "Game";
 			case Source::Maras: return "MARAS";   // S494m (D-DT141)
+			case Source::Bio: return "Bio";   // S540 (draft text)
 			}
 			return "";
 		}
@@ -659,6 +661,14 @@ namespace DT
 			rows.push_back({ { "key", "rel.game" }, { "type", "toggle" }, { "label", "Read the game's relationships" },
 				{ "desc", "Family, spouses, friends and enemies the game itself knows. A tag you set hides the game's ties of the same kind for that pair." },
 				{ "value", Setting("rel.game") >= 0.5f } });
+			// S540 (draft text)
+			rows.push_back({ { "key", "bio.check" }, { "type", "toggle" }, { "label", "Check bios for breakups and baby wishes" },
+				{ "desc", "In a scene, SkyrimNet's decision model reads a bio to see whether a couple the game knows is still together, and how someone ovulating feels about a baby. Each answer is kept for three days. Needs a decision model." },
+				{ "value", Setting("bio.check") >= 0.5f } });
+			if (LedgerPresent())
+				rows.push_back({ { "key", "ledger.read" }, { "type", "toggle" }, { "label", "Read Lovers Ledger history" },
+					{ "desc", "The cue card says whether two people had sex before and how long ago. Past partners approach each other a little more readily." },
+					{ "value", Setting("ledger.read") >= 0.5f } });
 			auto toggle = [](const char* key, const char* label, const char* desc) {
 				return json{ { "key", key }, { "type", "toggle" }, { "label", label }, { "desc", desc }, { "value", Setting(key) >= 0.5f } };
 			};
@@ -761,7 +771,7 @@ namespace DT
 				{ "options", json::array({ { { "value", 0 }, { "label", "Always yes" } }, { { "value", 1 }, { "label", "Easy" } }, { { "value", 2 }, { "label", "Maybe" } },
 								 { { "value", 3 }, { "label", "Hard to get" } }, { { "value", 4 }, { "label", "Never" } } }) } });
 			appr.push_back({ { "key", "appr.fw" }, { "type", "choice" }, { "label", "Approach scenes use" }, { "value", static_cast<int>(Setting("appr.fw")) },
-				{ "options", json::array({ { { "value", 0 }, { "label", "Automatic (SexLab first)" } }, { { "value", 1 }, { "label", "SexLab" } },
+				{ "options", json::array({ { { "value", 0 }, { "label", "Automatic (follows Baka, else SexLab first)" } }, { { "value", 1 }, { "label", "SexLab" } },
 								 { { "value", 2 }, { "label", "OStim" } } }) } });
 			// S486 (D-DT101): who with whom, after GS Poses' and Baka's own filters
 			json who = json::array();
@@ -770,10 +780,8 @@ namespace DT
 			who.push_back({ { "key", "appr.samesex" }, { "type", "choice" }, { "label", "Who NPCs approach" }, { "value", static_cast<int>(Setting("appr.samesex")) },   // S494i (draft)
 				{ "desc", "Who an NPC may approach. By orientation: the Sexual behavior tab's (yours, SeverActions', SexLab's, else straight). Approaches you make or order are not limited." },
 				{ "options", json::array({ { { "value", 0 }, { "label", "Anything goes" } }, { { "value", 1 }, { "label", "By orientation" } } }) } });   // S494k
-			who.push_back({ { "key", "appr.pair" }, { "type", "choice" }, { "label", "Who with whom" }, { "value", static_cast<int>(Setting("appr.pair")) },
-				{ "options", json::array({ { { "value", 0 }, { "label", "Anything goes" } }, { { "value", 1 }, { "label", "Opposite sex only" } },
-								 { { "value", 2 }, { "label", "Same sex only" } }, { { "value", 3 }, { "label", "Only women are approached" } },
-								 { { "value", 4 }, { "label", "Only men approach" } } }) } });
+			who.push_back({ { "key", "appr.pairing" }, { "type", "pair" }, { "label", "Who with whom" }, { "value", std::to_string(static_cast<int>(Setting("appr.pairing") + 0.5f)) },   // S544
+				{ "desc", "Who may approach whom, by sex, by their own choice. Approaches you make or order are not limited." } });
 			for (const auto& [key, label] : std::initializer_list<std::pair<const char*, const char*>>{ { "appr.from.companions", "Who can approach: companions" },
 					 { "appr.from.npcs", "Who can approach: other NPCs" }, { "appr.from.men", "Who can approach: men" }, { "appr.from.women", "Who can approach: women" },
 					 { "appr.to.companions", "Who can be approached: companions" },
@@ -797,6 +805,11 @@ namespace DT
 			aggr.push_back(toggle("aggr.on", "NPCs may take someone by force",
 				"A very aroused character who feels stronger than someone may grab them instead of flirting. The struggle decides. Needs Baka."));
 			aggr.push_back(slider("aggr.arousal", "Arousal needed to take someone by force", "", 50, 100, 5));
+			// S542 (the user; draft text, pending-approvals 207)
+			aggr.push_back(toggle("aggr.tie.friend", "Never by force: friends", "On: an NPC never takes a friend by force. They may still flirt."));
+			aggr.push_back(toggle("aggr.tie.ally", "Never by force: allies", "On: an NPC never takes an ally by force."));
+			aggr.push_back(toggle("aggr.tie.partner", "Never by force: partners", "On: an NPC never takes their husband, wife or lover by force. Exes do not count."));
+			aggr.push_back(toggle("aggr.tie.family", "Never by force: family", "On: an NPC never takes a relative by force."));
 			aggr.push_back({ { "key", "aggr.public" }, { "type", "choice" }, { "label", "Where it may happen" }, { "value", static_cast<int>(Setting("aggr.public")) },
 				{ "options", json::array({ { { "value", 0 }, { "label", "Never in public" } }, { { "value", 1 }, { "label", "Where no guard is near" } },
 								 { { "value", 2 }, { "label", "Anywhere" } } }) } });
@@ -1069,6 +1082,16 @@ namespace DT
 				const bool added = Store::Get().Add(hid, g_flow.other, *role, otherF, Source::Manual, DaysPassed());
 				SKSE::log::info("{} tag {} {} -> {} (manual){}; counterpart {} {} -> {}", kTag, NameOf(holder), RoleKey(*role), NameOf(other),
 					added ? "" : " already set", NameOf(other), RoleKey(back), NameOf(holder));
+				// S540: husband and ex-husband at once make no sense: the new tag replaces its opposite
+				for (const Role gone : *role == Role::ExHusband || *role == Role::ExWife ? std::vector<Role>{ Role::Husband, Role::Wife } :
+									   *role == Role::ExLover ? std::vector<Role>{ Role::Lover } :
+									   *role == Role::Husband || *role == Role::Wife ? std::vector<Role>{ Role::ExHusband, Role::ExWife, Role::ExLover } :
+									   *role == Role::Lover ? std::vector<Role>{ Role::ExLover } : std::vector<Role>{}) {
+					if (!Store::Get().Has(hid, g_flow.other, gone)) continue;
+					Store::Get().Remove(hid, g_flow.other, gone);
+					SKSE::log::info("{} tag {} {} -> {} replaced by {} -- S540", kTag, NameOf(holder), RoleKey(gone), NameOf(other), RoleKey(*role));
+					BioChanged(hid, g_flow.other, gone, Counterpart(gone, otherF), true);
+				}
 				BioChanged(hid, g_flow.other, *role, back, false);   // S479 (6.9)
 				g_flow.status = std::format("Added: {} is {} of {}; {} is {} of {}.", NameOf(holder), RoleName(*role), NameOf(other), NameOf(other),
 					RoleName(back), NameOf(holder));
@@ -1079,12 +1102,9 @@ namespace DT
 				const auto i = static_cast<std::size_t>(std::stoul(a_pick.substr(4)));
 				if (i >= g_flow.ties.size()) return;
 				const auto& t = g_flow.ties[i];
-				if (t.source == Source::Maras) {   // S494m (D-DT141): read-only
-					g_flow.status = std::format("Managed by MARAS: {} of {}. Change it in MARAS.", t.label.empty() ? std::string(RoleName(t.role)) : t.label, t.otherName);   // draft text
-					return;
-				}
-				if (t.source == Source::Game) {   // override: start the add flow with this person (when they are loaded)
-					if (t.otherRef) {
+				// S540: a MARAS tie takes a tag of your own like the game's do (the player's tag wins for the card; MARAS itself is not changed)
+				if (t.source == Source::Maras || t.source == Source::Game || t.source == Source::Bio) {   // override: start the add flow with this person (when they are loaded)
+					if (RE::TESForm::LookupByID<RE::Actor>(t.otherRef)) {
 						g_flow.other = t.otherRef;
 						g_flow.step = Step::Role;
 					} else {
@@ -1154,9 +1174,10 @@ namespace DT
 				                   key == "turn.closing" || key == "turn.onlooker_every" || key == "dt.on" || key == "card.style" || key == "turn.steer" ||
 			                   key == "turn.mute_ostimnet" || key == "turn.snsl_quiet" ||   // S477
 			                   key == "turn.events" || key == "turn.phases" || key == "turn.narrate" || key == "turn.narrate_every" || key == "turn.conductor" ||   // S478
+			                   key == "bio.check" || key == "ledger.read" ||   // S540
 			                   key == "bio.rel" ||   // S479 (S481: the nudge and mirror rows are gone)
 			                   key == "dyn.rapist" || key == "dyn.lovers" || key == "dyn.lovers_after" ||   // S480
-			                   (key.starts_with("appr.") && key != "appr.from.player" && key != "appr.to.player") || key.starts_with("aggr.") ||
+			                   (key.starts_with("appr.") && key != "appr.from.player" && key != "appr.to.player" && key != "appr.pair" && key != "appr.genderver") || key.starts_with("aggr.") ||
 			                   key == "behav.random" || key == "behav.max" || key == "orient.random" || key.starts_with("orient.w.") || key == "card.nature" ||
 			                   key == "maras.read" || key == "maras.grace" || key == "maras.cuckold_allows" || key == "maras.ask_catch";   // S494m   // S494k   // S494g   // S484 (DT-6a); S486: appr.pc in its place
 				if (known && data.contains("value")) {
@@ -1164,10 +1185,11 @@ namespace DT
 					                  key == "appr.arousal" ? 100.0f : key == "appr.poll" ? 120.0f : key == "appr.radius" ? 50.0f : key == "appr.cooldown" ? 120.0f :
 					                  key == "appr.attempts" ? 5.0f : key == "appr.reply" ? 30.0f : key == "appr.fw" ? 2.0f :
 					                  key == "appr.max" ? 3.0f : key == "appr.gap" ? 60.0f : key == "appr.fromcool" ? 120.0f : key == "appr.pc" ? 2.0f :
-					                  key == "appr.pair" ? 4.0f : key == "appr.difficulty" ? 4.0f : key == "appr.seducelines" ? 10.0f :
+					                  key == "appr.pairing" ? 14.0f : key == "appr.difficulty" ? 4.0f : key == "appr.seducelines" ? 10.0f :
 					                  key == "aggr.arousal" ? 100.0f : key == "aggr.cooldown" ? 240.0f : key == "aggr.public" ? 2.0f : key == "appr.samesex" ? 1.0f : key == "behav.max" ? 4.0f :
 					                  key.starts_with("orient.w.") ? 100.0f : key == "maras.grace" ? 30.0f : 1.0f;   // S484; S486; S494; S494g; S494i; S494k; S494m
-					const auto& v = data["value"];
+					auto v = data["value"];
+					if (key == "appr.pairing" && v.is_string()) v = std::atoi(v.get<std::string>().c_str());   // S544: the page's pair rows send text
 					if (v.is_boolean()) { SetSetting(key, v.get<bool>() ? 1.0f : 0.0f); ok = true; }
 					else if (v.is_number()) { SetSetting(key, std::clamp(std::round(v.get<float>()), 0.0f, most)); ok = true; }
 				}

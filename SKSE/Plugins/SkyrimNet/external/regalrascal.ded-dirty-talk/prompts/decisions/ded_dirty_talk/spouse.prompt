@@ -1,0 +1,31 @@
+{# DeD Dirty Talk (spec 6.11, S540): are two people the game's own records call a couple still together, going by their bios?
+   Asked once per couple when one of them is in or watching a scene, then remembered for three in-game days. Never asked
+   when MARAS has a record for the pair, or when the player set a romance tag for it.
+   Context from DeDDirtyTalk.dll: actorId (FormID), actorName, spouseId (FormID, 0 = not around), spouseName.
+   Read by question id: marriage -> together / ended / unclear (answers trimmed, rule 9). LLM-facing; DRAFT at the user's pen. #}
+{% set actor = formid_to_uuid(actorId) %}
+
+[ state person ]
+    ### {{ actorName }}
+    {{ render_character_profile("bio_summary", actor) }}
+    {{ render_character_profile("bio_background", actor) }}
+    {{ render_character_profile("bio_relationships", actor) }}
+[ end state ]
+{% if spouseId != 0 %}
+{% set spouse = formid_to_uuid(spouseId) %}
+
+[ state spouse ]
+    ### {{ spouseName }}
+    {{ render_character_profile("bio_summary", spouse) }}
+    {{ render_character_profile("bio_relationships", spouse) }}
+[ end state ]
+{% endif %}
+
+[ question marriage choice ]
+    {{ actorName }} and {{ spouseName }} were a couple when this story began. Going only by what is written above, are they still together? A quarrel, an affair or an unhappy marriage is still together. Where an older passage and a newer one disagree, the newer one counts.
+    [ criteria ]
+    together: they are still a couple, or nothing says that it ended
+    ended: it is written that they divorced, separated or broke up
+    unclear: it cannot be told either way
+    [ end criteria ]
+[ end question ]

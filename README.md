@@ -8,7 +8,7 @@ Delectatio et Dominium
 **Bedroom drama for SkyrimNet.**
 *NPCs who flirt, grab, fight, pose, mark, rob and spare you — because the AI decided they would.*
 
-`85 AI actions` · `74 narration triggers` · `SexLab and OStim` · `SkyrimNet 0.25+` · `Magelight UI 1.9+`
+`87 AI actions` · `81 narration triggers` · `SexLab and OStim` · `SkyrimNet 0.25+` · `Magelight UI 1.9+`
 
 > ⚠️ **Adult content (18+).** DeD adds sexual, non-consensual and violent roleplay themes. Read the
 > [disclaimer](#disclaimer) before installing.
@@ -19,15 +19,30 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-071) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-072) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Incompatible](#incompatible) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.7.1
+What's new in 0.7.2
 -------------------
+
+**0.7.2** - fixes a crash in 0.7.1's paired animations, so please update. Run the installer again and choose Replace.
+- **Who with whom:** choose once with whom men may, and with whom women may, and apply it to every module. Each module can
+  still have its own setting.
+- **Guided tours** of the menu and of each module, and a start page for every module.
+- **3D CumFX** support, a choice of which mod shows a climax (**Climax Visuals**), and body charts for Cum and Fill Her Up.
+- **Fill Her Up fills only receivers** in SexLab P+ group scenes. An **Expel** page and two new AI actions let it out again, and
+  people know their own belly.
+- **Dirty Talk:** the AI is asked before anyone is taken by force, and friends, allies, partners and family are protected by
+  default; exes; your own tags always win; Lovers Ledger's history.
+- **Lazy Escape:** a one-button struggle, also for the ropes in DeD Defeat.
+- **Paired Align is off by default for now:** it made people flicker in some animations.
+- **Small talk no longer pulls people out** of an approach, a pose, a scene or a defeat.
+- **Fixed:** defeats that froze, victors spinning on the spot, the wrong person in the lead on OStim, people with a creature
+  word in their name treated as animals, instructions leaking into what characters say, and more.
 
 **0.7.1** - fixes from your beta reports, and a few new things. Run the installer again and choose Replace.
 - **My settings:** the settings you change on the DeD menu's Settings page are also kept outside your saves, and every new
@@ -174,6 +189,8 @@ Features
 - **Every module in one place:** each installed module adds its own section, with its own settings tab.
 - **Settings where you play:** most module settings live inside the menu; the MCM keeps the keys, the version and
   the global switches.
+- **Who with whom:** one choice, by sex, for every module at once (Settings > Who with whom); each module can still differ.
+- **Guided tours:** a short tour of the menu and one for each module, from the **Tour** button at the bottom right.
 - **During a scene:** the power (or the **Spank** key) spanks your scene partner and leaves spank marks with SlaveTats
   installed. With more people in the scene, tap the key for the next partner in turn, or hold it for a ring of names
   (pick "You" to be spanked).
@@ -181,8 +198,10 @@ Features
 ### Baka Interactions — the interaction core
 - **Paired interactions:** hugs, kisses, flirting, arm holds, gropes, harassment and more — affectionate, forced and
   sexual, in three menu tabs, and as AI actions NPCs choose themselves.
-- **Paired Align:** Shin's alignment work places the two actors for their sizes, so hands, arms and lips meet more closely.
-- **Escalation with resistance:** grabs, chokeholds and struggles with a QTE; the victim can resist, submit, call for
+- **Paired Align** (off by default for now): Shin's alignment work places the two actors for their sizes, so hands, arms and
+  lips meet more closely. Switch it on with `bPairedAlign=1` in `SKSE\Plugins\SNBaka_Debug.ini`.
+- **Escalation with resistance:** grabs, chokeholds and struggles with a QTE (button mash, flash game, a one-button **Lazy
+  Escape**, or off); the victim can resist, submit, call for
   help or break free, and the AI plays it out.
 - **The encounter wizard:** when a scene starts with you, pick who takes whom, how, the circumstance and the act.
 - **Capture and captivity:** tie up, strip, inspect, choke down or execute the defeated; sell to slavery (SS++) or
@@ -195,6 +214,9 @@ Features
   (not under a roof), a Bathing in Skyrim bath, other mods' cleans, or a cloth from the menu's **Clean up** tab — NPCs
   with a cloth may offer too. Decals come from OCum, SexLab or SLACS 2 + SCO, with an **Extra Decal Source** (OCum or
   a SlaveTats cum pack) for the places the main one can't draw.
+- **3D CumFX** (optional): its cum is tracked like DeD's own, and people notice a mouthful shown or swallowed. **Climax
+  Visuals** picks which mod shows a climax, so effects don't double.
+- **Body chart:** see on a figure where someone is marked.
 
 ### Scenes — SexLab and OStim
 - **Either framework, or both:** DeD starts scenes on whichever you run (the MCM picks Auto).
@@ -212,7 +234,7 @@ Features
   you, start a scene (alone or as a group), strip, tattoo or paint you, or leave — and they speak to you as they do.
   **You set how often each happens**, from Never to Very often, with a minimum chance for every allowed outcome;
   with an arousal framework, an aroused enemy is likelier to want a scene. Each spoken line has its own switch.
-- **The struggle** (with Baka Interactions): before an enemy's first scene with you, you struggle, then they choke
+- **The struggle** (with Baka Interactions; **Lazy Escape** makes it one button): before an enemy's first scene with you, you struggle, then they choke
   the fight out of you. Win, and that enemy can't take it further with you — the others still get their turn.
 - **Robbery you can undo:** they take gold and an item. The DeD menu shows what was taken when you wake, and a quest
   marks each thief on the map; get your things back to complete it.
@@ -252,9 +274,9 @@ Features
 - **The pose grid:** 19 pose categories for you or any NPC, and AI pose actions (dance, seduce, plead, present,
   stretch, work out…).
 - **Pose cues written as prose:** different lines when someone is watching, and natural stop lines.
-- **Gender policy:** female-only, curated, or all poses.
-- **The pose ring:** a key of its own (unbound by default): pick who, the kind of pose, then the pose; poses your
-  gender policy refuses are greyed out.
+- **Who may be posed:** anyone, women or men, by the AI and the modes; **Poses for men** is curated or all poses. What you
+  pick yourself is never limited.
+- **The pose ring:** a key of its own (unbound by default): pick who, the kind of pose, then the pose.
 
 ### SlaveTats — marks that linger
 - **Tattoos and makeup from the menu:** on yourself, on a downed captive, on someone whose arms are bound, or on
@@ -273,6 +295,10 @@ Features
 - **True to FHU's settings:** digestion and absorption stay quiet instead of reading as expelling, and FHU's own
   maximum inflation is used.
 - **OStim drives its own fills;** no SexLab bridge needed.
+- **Only receivers are filled** in SexLab P+ and OStim group scenes, men and futa characters included.
+- **Letting it out:** the Expel page or the body chart's **Evacuate** button; people may also do it themselves or press someone's
+  belly (**AI Evacuation**).
+- **They know their own belly:** how full, where, and what a creature left.
 
 ### DeD Dirty Talk — characters with something to say
 - **A cue card** for everyone in or watching a scene: who the others are to them, what is going on that matters to them,
@@ -280,9 +306,12 @@ Features
 - **Talk in scenes:** quiet scenes fill with lines by turns, following the scene's phases; an optional narrator; it can
   take over OStimNet's and SkyrimNet SexLab's narration.
 - **Kinks, Sexual behavior and relationships:** random or set by you, synced with SeverActions; tags that write themselves
-  (Lover, Rapist / Rape victim); your own kinks and elements, shareable as packs.
+  (Lover, Ex-husband / Ex-wife / Ex-lover, Rapist / Rape victim); your own kinks and elements, shareable as packs. A tag you
+  set yourself always wins.
 - **Approaches** (off by default): aroused characters walk up and make a pass, and the one approached answers in their own
   words. Approach someone yourself, seduce them, force the issue, or take them by force (with Baka).
+- **Force has limits:** NPCs taking someone by force is off by default. When it is on, the AI is asked first, and friends,
+  allies, partners and family are never taken unless you allow it.
 - **Adults only:** nothing in Dirty Talk ever applies to a child.
 
 ### Safety and control
@@ -344,11 +373,11 @@ breaking. **Adds more with** are optional: each one adds the feature named after
 | **Framework** | Every install (above) | — |
 | **Baka Interactions** | [Baka Motion Data Pack](https://www.loverslab.com/files/file/26992-baka-motion-data-pack/), then run [Pandora](https://www.nexusmods.com/skyrimspecialedition/mods/133232), [Nemesis](https://www.nexusmods.com/skyrimspecialedition/mods/60033) or [FNIS](https://www.nexusmods.com/skyrimspecialedition/mods/3038) · [MFG Fix NG](https://www.nexusmods.com/skyrimspecialedition/mods/133568) or [MFG Fix](https://www.nexusmods.com/skyrimspecialedition/mods/11669) (facial expressions) | An arousal framework ([OSL Aroused](https://www.nexusmods.com/skyrimspecialedition/mods/65454) or [SL Aroused NG](https://www.nexusmods.com/skyrimspecialedition/mods/151502)): escalation that follows arousal · [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet): scene hand-off · [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909): the flash struggle game (the button mash needs nothing) · [OCreatures Revived](https://www.loverslab.com/files/file/49059-ocreatures-revived/) + creature animations: creature scenes · [EmoTears](https://www.nexusmods.com/skyrimspecialedition/mods/122296): tears · [Dynamic Feminine Female Modesty Animations OAR](https://www.nexusmods.com/skyrimspecialedition/mods/104374): modesty reactions · [SeverActions](https://github.com/Severause/SeverActions): more actions for the AI |
 | **GS Poses** | [GSPoses by Gunslicer](https://www.patreon.com/Gunslicer/posts/pose-mod-02-06-159933025) | An arousal framework: poses that follow arousal |
-| **Cum** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) (OStim), or [SLACS 2 + SCO](https://www.loverslab.com/files/file/44957-slacs-2-sco-cum-overlays/) (SexLab) | [Bathing in Skyrim - Renewed](https://www.nexusmods.com/skyrimspecialedition/mods/135288): baths and wash rags clear cum, and the wipe animation · a SlaveTats cum pack: an extra decal source |
-| **FHU Inflation** | [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) | An arousal framework |
+| **Cum** | [OCum](https://www.nexusmods.com/skyrimspecialedition/mods/77506) (OStim), or [SLACS 2 + SCO](https://www.loverslab.com/files/file/44957-slacs-2-sco-cum-overlays/) (SexLab) | [Bathing in Skyrim - Renewed](https://www.nexusmods.com/skyrimspecialedition/mods/135288): baths and wash rags clear cum, and the wipe animation · a SlaveTats cum pack: an extra decal source · 3D CumFX 0.6.0: its cum tracked by DeD · [OStrands](https://www.nexusmods.com/skyrimspecialedition/mods/195115) 0.8.0: part of Climax Visuals |
+| **FHU Inflation** | [Fill Her Up — Baka Edition](https://www.loverslab.com/files/file/14920-fill-her-up-baka-edition/) | An arousal framework · SexLab P+: only receivers are filled · 3D CumFX 0.6.0: a swallow counts toward a full stomach |
 | **SlaveTats** | [SlaveTats](https://www.loverslab.com/files/file/619-slavetats/) ([SlaveTats NG](https://www.loverslab.com/files/file/35989-slavetatsng/) recommended) · [JContainers SE](https://www.nexusmods.com/skyrimspecialedition/mods/16495) · [RaceMenu](https://www.nexusmods.com/skyrimspecialedition/mods/19080) | [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470): the live tattoo preview · [Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/): tattoo someone whose arms are bound |
 | **DeD Defeat** | Every install (above) | [Flash Games – Struggling QTE](https://www.nexusmods.com/skyrimspecialedition/mods/121909): the flash struggle game · [Injured Animations Dynamic Replacer SE](https://www.nexusmods.com/skyrimspecialedition/mods/34663): the injured look for beaten enemies · an arousal framework: more scenes after a defeat · [Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/): restraints · [SS++](https://www.loverslab.com/files/file/13531-simple-slavery-plus-plus/): Sell to Slavery · [FSM](https://www.loverslab.com/files/file/23032-follower-slavery-mod-fsm-14122025/): Enslave Follower · [SkyrimNet Slave Auction](https://github.com/nightlantern-mods/skyrimnet_SlaveAuction): sales to the auction · [Diary of Mine](https://www.loverslab.com/files/file/16941-diary-of-mine-for-paradise-halls/): Enslave [DOM] · creature animations: creature victors |
-| **DeD Dirty Talk** | Every install (above) and SexLab or OStim. Approaches need SkyrimNet's decision model | An arousal framework: arousal on the card and for approaches · [SeverActions](https://github.com/Severause/SeverActions): kinks and Sexual Behavior traits in bios, both ways · [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet): approach scenes, the narration take-over · Baka Interactions and GS Poses: gestures and forced actions for approaches · SexLab P+: its sexuality as orientation · MARAS: spouses, partners and affairs on the card · Fertility Mode: the Ovulation element |
+| **DeD Dirty Talk** | Every install (above) and SexLab or OStim. Approaches need SkyrimNet's decision model | An arousal framework: arousal on the card and for approaches · [SeverActions](https://github.com/Severause/SeverActions): kinks and Sexual Behavior traits in bios, both ways · [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) or [OStimNet](https://github.com/tetherball88/OStimNet): approach scenes, the narration take-over · Baka Interactions and GS Poses: gestures and forced actions for approaches · SexLab P+: its sexuality as orientation · MARAS: spouses, partners, exes and affairs on the card · Lovers Ledger: who has been together before · Fertility Mode: the Ovulation element |
 
 **No longer needed:** PrismaUI (since 0.5.0) · Acheron (since 0.6.0; see **Incompatible**).
 
@@ -370,8 +399,10 @@ Compatibility
 | **[SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab) / [OStimNet](https://github.com/tetherball88/OStimNet)** | Scenes hand off to them (setting Hand Off Scene Setup). |
 | **[SeverActions](https://github.com/Severause/SeverActions)** | Works alongside; its downed and captive actions add to the AI's options. |
 | **[Devious Devices](https://www.loverslab.com/files/file/29779-devious-devices-ng/)** | Restraints given through DeD Defeat are recognised; locked devices stay on without their key. Someone in arm restraints can be tattooed without asking. |
-| **MARAS** | Dirty Talk reads its spouses, partners and lovers, and follows its cheating rules. With SexLab P+ 2.19, Dirty Talk also tells MARAS who is with whom. |
-| **CS - Paired Align** (Shin's standalone version) | DeD's built-in copy stands down while it is loaded, so the two never fight. |
+| **3D CumFX** 0.6.0 / **[OStrands](https://www.nexusmods.com/skyrimspecialedition/mods/195115)** 0.8.0 | Followed and controlled by DeD's Cum module. Only these versions: with any other, DeD leaves that mod alone. |
+| **OCum / SexLab Cumshot** | **Climax Visuals** picks which mod shows a climax. Cumshot plays only with **Legacy: Cumshot (SexLab)**, or when none of the others you chose is installed. |
+| **MARAS** | Dirty Talk reads its spouses, partners, lovers and exes, and follows its cheating rules; a tag you set yourself wins. With SexLab P+ 2.19, Dirty Talk also tells MARAS who is with whom. |
+| **CS - Paired Align** (Shin's standalone version) | DeD's built-in copy (off by default since 0.7.2) stands down while it is loaded, so the two never fight. |
 | **[Diary of Mine](https://www.loverslab.com/files/file/16941-diary-of-mine-for-paradise-halls/)** | DeD Defeat hands beaten enemies to DOM's capture ("Enslave [DOM]"), lets go of anyone DOM abducts, and leaves DOM's slaves out of its defeats. Built without DOM in our test game: reports welcome. |
 
 * * *
@@ -397,9 +428,14 @@ Installing and upgrading
 4. Start the game, open the **Delectatio et Dominium** MCM once, and cast **DeD Interact** (or bind **Open DeD**).
 5. In SkyrimNet's dashboard, check that the `regalrascal.*` content packs are listed.
 
-### Upgrading from 0.6.x or 0.7.0
+### Upgrading from 0.6.x or 0.7.x
 - Run the installer again and choose **Replace**, not Merge. Saves carry over.
-- **My settings** starts empty. Set the options you always want once more, and every new game gets them.
+- **Who with whom** (from 0.7.1 or older): your gender settings are carried over once. A gender set in SexLab now counts in every
+  module, and Baka's setting also holds for actions the AI picks.
+- **My settings** (new in 0.7.1) starts empty. Set the options you always want once more, and every new game gets them.
+
+### Removing DeD from a save
+- First set **Climax Visuals** (Settings, Cum) to **Legacy: Cumshot (SexLab)**, so OCum gets its own effect back.
 
 ### Upgrading from 0.4.x
 - **Install into a new mod folder** and disable the old one; untick `SkyrimNet_AcheronIntegration.esp`.
@@ -431,6 +467,8 @@ Support and troubleshooting
 - **Panic Reset** (MCM → Settings) clears every stuck hold and restores your controls. Always safe to press.
 - **Stuck in black after a defeat:** the screen lifts by itself after a minute and a half.
 
+**A crash during a grab, struggle or defeat on 0.7.1:** update to 0.7.2.
+
 **The menu doesn't open:** check Magelight UI 1.9.0+ is installed and active, and that the DeD Interact power is in
 your powers list.
 
@@ -451,11 +489,12 @@ Credits
   permission and his generous full-takeover grant (2026-10-07 / 2026-10-12). It has grown a long way since — new
   modules, menus and systems — but the lineage is his, and this project would not exist without him.
 - **Oldcustard** — bug hunting, the creature-struggle fixes and Execute contributions.
-- **Shin (Hedgeborn)** — Paired Align, and the lead on 0.7.1's alignment improvements.
+- **Shin (Hedgeborn)** — Paired Align, the lead on 0.7.1's alignment improvements, and the groundwork for 0.7.2's.
 - **unitek1** — DeD Defeat on Skyrim VR.
 - **The StruggleLab contributors** — the button-mash struggle and its HUD (MIT), used with their permission.
 - **Gunslicer** (GSPoses) and **Baka** (Baka Motion Data Pack, Fill Her Up — Baka Edition) — the source mods DeD builds on.
 - **Min and the [SkyrimNet](https://github.com/MinLL/SkyrimNet-GamePlugin) project** — the framework this whole mod lives inside.
+- **Everyone who shared logs, crash reports and feedback** — many of DeD's fixes started there. Thank you.
 - **The authors of [Magelight UI](https://www.nexusmods.com/skyrimspecialedition/mods/193303), [SkyrimNet-SexLab Integration](https://github.com/GoodProvider/SkyrimNet_SexLab), [OStimNet](https://github.com/tetherball88/OStimNet), [Phantasm](https://www.nexusmods.com/skyrimspecialedition/mods/197470), Acheron and SeverActions** — whose work DeD
   builds on, hands off to, or learned from.
 

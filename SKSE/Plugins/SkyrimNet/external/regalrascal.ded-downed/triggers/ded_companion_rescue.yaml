@@ -7,8 +7,6 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} gets {{ target }} back on their feet. Narrate the moment: how {{ originator }}
-    does it, what they say, and how {{ target }} comes back to themselves.
     {{ event_data }}
 
 audience: "nearby_npcs"

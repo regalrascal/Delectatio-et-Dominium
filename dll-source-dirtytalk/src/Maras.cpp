@@ -13,6 +13,7 @@
 //   victim is never reported (a forced partner is not a cheat).
 // Game thread, except the cache reads (g_cx), MarasOnCardServed and the mod event sink (g_mx). ASCII only.
 #include "PCH.h"
+#include "Checks.h"
 #include "Kinks.h"
 #include "Module.h"
 #include "Scene.h"
@@ -54,12 +55,15 @@ namespace DT
 		std::uint64_t g_seq = 0;
 		std::vector<std::string> g_events;   // mod events heard on any thread, logged on the next tick
 		bool        g_dirty = false;         // a status / open change: read everyone again
+		struct Change { std::uint32_t one = 0, two = 0; std::string status; };
+		std::vector<Change> g_changes;       // S540: MARAS's status changes, applied on the next tick
 
 		// ---- the cache (g_cx) ----
 		struct Rec
 		{
 			std::map<std::uint32_t, std::string> status;   // partner -> MARAS status
 			std::set<std::uint32_t>              open;
+			int                                  answers = 0;   // S540: status lists read so far
 			double                               at = -1000.0;
 		};
 		std::mutex g_cx;
@@ -135,7 +139,11 @@ namespace DT
 					{
 						std::lock_guard lk(g_cx);
 						auto& rec = g_rec[id];
-						std::erase_if(rec.status, [&](const auto& kv) { return kv.second == status; });
+						++rec.answers;
+						// S540: MARAS hands out actors, and one who is not in memory comes as None: what is known of them stays
+						const auto none = std::count(r.forms.begin(), r.forms.end(), 0u);
+						std::erase_if(rec.status, [&](const auto& kv) { return kv.second == status && !(none && !A(kv.first)); });
+						if (none) SKSE::log::info("{} {}: {} {} partner(s) not in memory -- S540", kTagB, NameOf(id), none, status);
 						for (const auto f : r.forms)
 							if (f && f != id) {
 								rec.status[f] = status;
@@ -469,6 +477,14 @@ namespace DT
 				std::lock_guard lk(g_mx);
 				g_events.push_back(std::format("event {} (num {:.0f}, sender {}): {}", name, a_event->numArg, Hx(sender), str.substr(0, 400)));
 				if (name == "maras_status_changed_full" || name == "maras_open_relationship_changed") g_dirty = true;
+				if (name == "maras_status_changed_full") {   // S540: known at once, also for people who are not loaded
+					const auto j = nlohmann::json::parse(str, nullptr, false);
+					if (j.is_object() && j.contains("status") && j["status"].is_string()) {
+						Change c{ JsonActor(j, "initiator"), JsonActor(j, "acceptor"), Lower(j["status"].get<std::string>()) };
+						std::erase_if(c.status, [](char x) { return x == ' ' || x == '-' || x == '_' || x == '\t' || x == '\r' || x == '\n'; });
+						if (c.one && c.two && c.one != c.two) g_changes.push_back(std::move(c));
+					}
+				}
 				if (name == "maras_cheating_caught" || name == "maras_open_relationship_walkin") {
 					const bool open = name != "maras_cheating_caught";
 					const auto j = nlohmann::json::parse(str, nullptr, false);
@@ -512,6 +528,15 @@ namespace DT
 		for (const auto& [x, y] : { std::pair{ a, b }, std::pair{ b, a } })
 			if (auto it = g_rec.find(x); it != g_rec.end() && it->second.status.contains(y)) return true;
 		return false;
+	}
+
+	bool MarasRead(std::uint32_t a_actor)
+	{
+		if (!MarasOn()) return true;
+		std::lock_guard lk(g_cx);
+		const auto it = g_rec.find(a_actor);
+		if (it == g_rec.end()) g_want.insert(a_actor);
+		return it != g_rec.end() && it->second.answers >= static_cast<int>(std::size(kStatuses));
 	}
 
 	int MarasCheating(std::uint32_t a, std::uint32_t b)
@@ -561,6 +586,7 @@ namespace DT
 		for (const auto& t : TiesOf(a_who)) {
 			if (t.hidden || (t.role != Role::Lover && t.role != Role::Husband && t.role != Role::Wife)) continue;
 			if (t.otherRef == a_other->GetFormID()) return {};   // their own partner: no standing to weigh
+			if (t.source == Source::Game && t.role != Role::Lover) SpouseAsk(a_who, t.otherRef, t.otherBase, t.otherName);   // S540: known by the next approach
 			const std::string rel = Lower(t.label.empty() ? RoleName(t.role) : t.label);
 			(t.open ? open : closed).push_back(std::format("{} ({})", t.otherName, rel));
 		}
@@ -596,6 +622,7 @@ namespace DT
 		{
 			std::lock_guard lk(g_mx);
 			g_catch = {};
+			g_changes.clear();   // S540
 		}
 		g_scenes.clear();
 		g_readSig.clear();
@@ -621,10 +648,12 @@ namespace DT
 		if (!g_present) return;
 		std::vector<std::string> evs;
 		Catch c;
+		std::vector<Change> changes;
 		bool dirty = false;
 		{
 			std::lock_guard lk(g_mx);
 			evs.swap(g_events);
+			changes.swap(g_changes);
 			c = g_catch;
 			dirty = g_dirty;
 			g_dirty = false;
@@ -634,6 +663,19 @@ namespace DT
 			for (auto& [id, r] : g_rec) r.at = -1000.0;
 			g_cheat.clear();
 			g_readSig.clear();
+		}
+		for (const auto& x : changes) {   // S540 (the user): a divorce or a breakup makes exes, a wedding ends that
+			PairBase(x.one);
+			PairBase(x.two);
+			const bool kept = std::any_of(std::begin(kStatuses), std::end(kStatuses), [&](const char* s) { return x.status == s; });
+			{
+				std::lock_guard lk(g_cx);
+				for (const auto& [h, o] : { std::pair{ x.one, x.two }, std::pair{ x.two, x.one } }) {
+					if (kept) g_rec[h].status[o] = x.status;
+					else if (auto it = g_rec.find(h); it != g_rec.end()) it->second.status.erase(o);
+				}
+			}
+			SKSE::log::info("{} {} and {} are now '{}'{} -- S540", kTagB, NameOf(x.one), NameOf(x.two), x.status, !kept ? " (no tie)" : Current(x.status) ? " -> together" : " -> exes");
 		}
 		for (const auto& e : evs) {
 			SKSE::log::info("{} {} -- S494m", kTagM, e);
@@ -685,6 +727,7 @@ namespace DT
 		// scenes: at the end, the victim's record (probe) and the end of the day (D-DT149)
 		std::set<std::string> live;
 		for (const auto& s : Scenes()) {
+			if (!s.sex) continue;   // S534: a hug or a dance
 			const std::string key = std::format("{}{}", s.sexlab ? "s" : "o", s.tid);
 			live.insert(key);
 			FeedMaras(s, a_now);   // S519j

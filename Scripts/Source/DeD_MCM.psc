@@ -191,8 +191,12 @@ Int _femaleOnlyOID = -1
 ; dropdown (ruling (c), the SS-C fold).
 Int _mephalaOID = -1
 Int _molagBalOID = -1
-Int _ambientSexOID = -1
+Int _ambientSexOID = -1      ; S544: the Who with whom row now
+Int _gsMenPosesOID = -1      ; S544
+Int _stPairOID = -1          ; S544
+Int _stPlayerTargetOID = -1  ; S544: only without Baka
 Int _compPairsOID = -1   ; S522
+Int _downActsOID = -1   ; S528
 Int _execGateOID = -1      ; REV-93 Task 1: ported from the DEAD v7 script (REV-92 built it there by
                       ; mistake — SkyrimNet_BakaIntegration_MCM is the neutered pre-REV-76 quest;
                       ; THIS quest is the live MCM). Levels: 0 Unlimited / 1 Companions ask /
@@ -774,7 +778,7 @@ EndEvent
 ;                  spanked at once, more than one opens the "Spank who?" choice
 ; ============================================================================
 String Function DeDVersionText()
-    Return "0.7.1"   ; S519c: 0.7.1 = S499-S519 (Defeat fixes and creature turns, Dirty Talk fixes, Paired Align by Hedgeborn (Shin)). 0.7.0 = S472-S498 + DeD Dirty Talk released. S471: 0.6.7 = S451-S470 (who with whom, VR, the button mash, Slave Auction, the modules, Director Mode, the creature defeat, lingering harm, the SexLab start hold, Ask / Agree to tattoo) (REV-243); S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
+    Return "0.7.2"   ; S545: 0.7.2 = S520-S545. S519c: 0.7.1 = S499-S519 (Defeat fixes and creature turns, Dirty Talk fixes, Paired Align by Hedgeborn (Shin)). 0.7.0 = S472-S498 + DeD Dirty Talk released. S471: 0.6.7 = S451-S470 (who with whom, VR, the button mash, Slave Auction, the modules, Director Mode, the creature defeat, lingering harm, the SexLab start hold, Ask / Agree to tattoo) (REV-243); S450: 0.6.6 = S448 (the defeat-mod safety-lock override, covert Drug Food, Ask to tattoo, the preview redraw, tattoo by force on bound arms) (REV-226); S436: 0.6.5 = S420 bridge scripts, S432 tie up + child check, S434 GS cue text, S435 spank tap/ring, S436 Enslave [DOM] (REV-218); S411: 0.6.4 = S405 + S407 to S409 (REV-216); S387: 0.6.3 = the audit fixes and the 0.6.2 feedback sections S380-S386 (REV-206); S378: 0.6.2 = the DeD Downed hardening S372-S378, the defeat history, the menu speed (REV-205); S363: 0.6.1 = the DeD Downed hardening + the S365 Cum v2 / FHU / SlaveTats fixes (REV-204); 0.6.0 = REV-201
 EndFunction
 
 ; S331: the Unbind row is greyed out while its key is unbound.
@@ -1415,8 +1419,9 @@ Event OnPageReset(String page)
         ; "Target Sex" / "Allow Male Targets" / "Victim Sex Allowed" rows fold
         ; under these two (properties stay declared for save-member compatibility).
         _playerTargetOID   = AddMenuOption("NPCs May Target You", _PlayerTargetLevelName(_PlayerTargetLevel()))   ; S467 Ask level
-        _ambientSexOID     = AddMenuOption("Ambient Target Policy", _targetSexLevelName(Main._TargetSexLevel()))
+        _ambientSexOID     = AddMenuOption("Who with whom", DeDService.PairName(Main._Pair()))   ; S544 (text DRAFT)
         _compPairsOID      = AddMenuOption("Companions on Companions", _compPairNames()[_compPairLevel()])   ; S522 (text DRAFT, register 188)
+        _downActsOID       = AddMenuOption("Acts on the Downed", _downActsNames()[_downActsLevel()])   ; S528 (text DRAFT, register 190)
         _animatedTearsOID  = AddToggleOption("Animated Tears",        Main.bAnimatedTearsEnabled)
         _slHoldOID         = AddToggleOption("Hold SexLab Starts", StorageUtil.GetIntValue(None, "DeD.SLHold.On", 1) == 1)   ; S470 draft (register 149)
         AddEmptyOption()
@@ -1600,6 +1605,7 @@ Event OnPageReset(String page)
         _exprIntensityOID = AddSliderOption("Expression Intensity", Main.fExpressionIntensity, "{2}")
         AddHeaderOption("Creatures (opt-in)")
         _creatureEscOID       = AddToggleOption("Enable Creature Escalation", Main.bCreatureEscalation)
+        _creatureVictimSexOID = AddMenuOption("Creatures may go for", _whoNames()[_gInt("SNBaka.CreatureVictims", 2, 0)])   ; S544 (text DRAFT)
         _creatureOnPCOID      = AddToggleOption("Can Target the Player",      Main.bCreatureOnPlayer)
         _creatureCombatOID    = AddToggleOption("Allow Mid-Combat",           Main.bCreatureCombatAllowed)
         _creatureFollowerHitOID = AddToggleOption("Escalate on Hit Mid-Combat (followers + player)", Main.bCreatureEscalateFollowersOnHit)
@@ -1766,6 +1772,12 @@ Event OnPageReset(String page)
             ; Tattoo T1 / leg 5: the auto-apply slot sets (D-T1, D-T2), the set picker and the manual
             ; Refresh are retired - packs rescan on every game load and per-pack choices live in the
             ; combined DeD menu's Settings.
+            _stPairOID    = AddMenuOption("Who with whom", DeDService.PairName(SNBaka_SlaveTatsModule.PairSetting()))   ; S544 (text DRAFT)
+            If SNBaka_SlaveTatsModule.PlayerTargetRow() >= 0
+                _stPlayerTargetOID = AddMenuOption("NPCs May Target You", _PlayerTargetLevelName(_PlayerTargetLevel()))
+            Else
+                _stPlayerTargetOID = -1
+            EndIf
             _stIntroOID   = -1
             _stSpankOID   = -1
             _stDefeatOID  = -1
@@ -1788,6 +1800,8 @@ Event OnPageReset(String page)
             _stAmbFloorOID        = AddSliderOption("Ambient Cue Interval", StorageUtil.GetFloatValue(_stP, "SNBaka.ST.AmbientFloor", 600.0), "{0}s")
         Else
             _stEnabledOID = AddToggleOption("Module Enabled (not installed)", False, OPTION_FLAG_DISABLED)
+            _stPairOID = -1
+            _stPlayerTargetOID = -1
             _stSpankOID   = -1
             _stDefeatOID  = -1
             _stEscalOID   = -1
@@ -1813,9 +1827,9 @@ Event OnPageReset(String page)
         ; per the 137f rider, register-cite; DEFAULT ON -- current behavior
         ; preserved). Tooltips = register entry 37 DRAFTs ("narration cue" lean).
         SetCursorFillMode(TOP_TO_BOTTOM)
-        AddHeaderOption("GSPoses - Pose Gender Policy")
-        _gsIntroOID = AddTextOption("Who may be posed, by body:", "", OPTION_FLAG_DISABLED)
-        _gsGenderPolicyOID = AddMenuOption("Pose Gender Policy", _gsGenderPolicyName(StorageUtil.GetIntValue(None, "GSAnim.GenderPolicy", 0)))
+        AddHeaderOption("Who may be posed")
+        _gsGenderPolicyOID = AddMenuOption("Who may be posed", _whoNames()[_gInt("GSAnim.Who", 2, 1)])   ; S544 (text DRAFT)
+        _gsMenPosesOID     = AddMenuOption("Poses for men", _menPosesNames()[_gInt("GSAnim.MenPoses", 1, 0)])
         AddEmptyOption()
         ; [REV-178b Leg 2.1] section renamed "Pose Narration" -> "General Pose
         ;   Reactions" (retiring the "Narration" phrasing; register DRAFT label);
@@ -2517,16 +2531,36 @@ Event OnOptionMenuOpen(Int option)
         SetMenuDialogStartIndex(_PlayerTargetLevel())
         SetMenuDialogDefaultIndex(0)
     ElseIf option == _ambientSexOID
-        SetMenuDialogOptions(_targetSexLevelNames())
-        SetMenuDialogStartIndex(Main._TargetSexLevel() - 1)
+        SetMenuDialogOptions(_pairNames())
+        SetMenuDialogStartIndex(Main._Pair())
+        SetMenuDialogDefaultIndex(1)
+    ElseIf option == _creatureVictimSexOID && option != -1   ; S544
+        SetMenuDialogOptions(_whoNames())
+        SetMenuDialogStartIndex(_gInt("SNBaka.CreatureVictims", 2, 0))
         SetMenuDialogDefaultIndex(0)
+    ElseIf option == _stPairOID && option != -1
+        SetMenuDialogOptions(_pairNames())
+        SetMenuDialogStartIndex(SNBaka_SlaveTatsModule.PairSetting())
+        SetMenuDialogDefaultIndex(0)
+    ElseIf option == _stPlayerTargetOID && option != -1
+        SetMenuDialogOptions(_PlayerTargetLevelNames())
+        SetMenuDialogStartIndex(_PlayerTargetLevel())
+        SetMenuDialogDefaultIndex(0)
+    ElseIf option == _downActsOID   ; S528
+        SetMenuDialogOptions(_downActsNames())
+        SetMenuDialogStartIndex(_downActsLevel())
+        SetMenuDialogDefaultIndex(1)
     ElseIf option == _compPairsOID   ; S522
         SetMenuDialogOptions(_compPairNames())
         SetMenuDialogStartIndex(_compPairLevel())
         SetMenuDialogDefaultIndex(0)
     ElseIf option == _gsGenderPolicyOID
-        SetMenuDialogOptions(_gsGenderPolicyNames())
-        SetMenuDialogStartIndex(StorageUtil.GetIntValue(None, "GSAnim.GenderPolicy", 0))
+        SetMenuDialogOptions(_whoNames())
+        SetMenuDialogStartIndex(_gInt("GSAnim.Who", 2, 1))
+        SetMenuDialogDefaultIndex(1)
+    ElseIf option == _gsMenPosesOID && option != -1   ; S544
+        SetMenuDialogOptions(_menPosesNames())
+        SetMenuDialogStartIndex(_gInt("GSAnim.MenPoses", 1, 0))
         SetMenuDialogDefaultIndex(0)
     ; [REV-178 L3] the selection dropdowns: Method above the Subject/Target
     ; POOLS (v23 vocab; defaults per R1 -- Method default differs per mode,
@@ -2610,12 +2644,12 @@ Event OnOptionMenuAccept(Int option, Int index)
         EndIf
     ElseIf option == _sexBackendOID
         Main.iSexBackend = index
+        StorageUtil.SetIntValue(None, "SNBaka.SexBackend", index)   ; S534: for Dirty Talk's Automatic
         SetMenuOptionValue(_sexBackendOID, _backendName(index))
     ElseIf option == _struggleModeOID   ; S453
-        If index >= 0 && index <= 2
-            StorageUtil.SetIntValue(None, "SNBaka.StruggleMode", index)
+        If index >= 0 && index <= 4
+            _StruggleModeSet(index, "MCM")
             SetMenuOptionValue(_struggleModeOID, _struggleModeName(index))
-            Debug.Trace("[SNBaka] MCM: struggle game = " + index + " -- S453")
         EndIf
     ElseIf option == _creatureBackendOID
         Main.iCreatureBackend = index
@@ -2626,28 +2660,41 @@ Event OnOptionMenuAccept(Int option, Int index)
         _SetPlayerTargetLevel(index)
         SetMenuOptionValue(_playerTargetOID, _PlayerTargetLevelName(_PlayerTargetLevel()))
     ElseIf option == _ambientSexOID
-        ; Ruling (c), the SS-C level mapping. Labels USER-AUTHORED, register-
-        ; cited. The motherboard gates read the level live on every consult.
-        If index < 0 || index > 2
-            index = 0
+        If index >= 0   ; S544: -1 = the list was closed without a choice
+            _gSet("bi.pair", "SNBaka.Pair", index, 14, 1)
+            SetMenuOptionValue(_ambientSexOID, DeDService.PairName(Main._Pair()))
         EndIf
-        StorageUtil.SetIntValue(None, "SNBaka.TargetSexLevel", index + 1)
-        SetMenuOptionValue(_ambientSexOID, _targetSexLevelName(index + 1))
-        Debug.Notification("Ambient target policy set - " + _targetSexLevelName(index + 1))
+    ElseIf option == _creatureVictimSexOID && option != -1   ; S544
+        If index >= 0
+            _gSet("cr.victims", "SNBaka.CreatureVictims", index, 2, 0)
+            SetMenuOptionValue(_creatureVictimSexOID, _whoNames()[_gInt("SNBaka.CreatureVictims", 2, 0)])
+        EndIf
+    ElseIf option == _stPairOID && option != -1
+        If index >= 0
+            _gSet("st.pair", "SNBaka.ST.Pair", index, 14, 0)
+            SetMenuOptionValue(_stPairOID, DeDService.PairName(SNBaka_SlaveTatsModule.PairSetting()))
+        EndIf
+    ElseIf option == _stPlayerTargetOID && option != -1
+        If index >= 0
+            _SetPlayerTargetLevel(index)
+            SetMenuOptionValue(_stPlayerTargetOID, _PlayerTargetLevelName(_PlayerTargetLevel()))
+        EndIf
+    ElseIf option == _downActsOID   ; S528
+        _SetDownActsLevel(index)
+        SetMenuOptionValue(_downActsOID, _downActsNames()[_downActsLevel()])
     ElseIf option == _compPairsOID   ; S522
         _SetCompPairLevel(index)
         SetMenuOptionValue(_compPairsOID, _compPairNames()[_compPairLevel()])
     ElseIf option == _gsGenderPolicyOID
-        ; REV-85 Phase B: write GSAnim.GenderPolicy (StorageUtil int on None, the
-        ; GS script's own key style; save-persisted, no migration — 0 is shipped
-        ; default). The GS gates read it fresh on every check, so this is live.
-        If index < 0 || index > 2
-            index = 0
+        If index >= 0   ; S544: the GS gates read both keys fresh on every check, so this is live
+            _gSet("gs.who", "GSAnim.Who", index, 2, 1)
+            SetMenuOptionValue(_gsGenderPolicyOID, _whoNames()[_gInt("GSAnim.Who", 2, 1)])
         EndIf
-        StorageUtil.SetIntValue(None, "GSAnim.GenderPolicy", index)
-        SendModEvent("SNAnimGS_RingConfig")   ; S438: the pose ring greys by the policy
-        SetMenuOptionValue(_gsGenderPolicyOID, _gsGenderPolicyName(index))
-        Debug.Notification("GS Poses: pose gender policy set - " + _gsGenderPolicyName(index))
+    ElseIf option == _gsMenPosesOID && option != -1   ; S544
+        If index >= 0
+            _gSet("gs.menposes", "GSAnim.MenPoses", index, 1, 0)
+            SetMenuOptionValue(_gsMenPosesOID, _menPosesNames()[_gInt("GSAnim.MenPoses", 1, 0)])
+        EndIf
     ; [REV-178 L3] the twelve selection writes (Method + the Subject/Target
     ; POOLS; method clamped 0-1, subject 0-2, target 0-3); every key is read
     ; live at every draw. A Target Pool = "Player Only" (1) AUTO-ACTIVATES
@@ -2837,6 +2884,38 @@ EndFunction
 ; USER-AUTHORED, register-cited: baka-daemon.md REV-144 SS-C map verbatim) and
 ; the 30a policy read for the toggle's displayed state.
 ; ============================================================================
+; S528 "Acts on the Downed" (SNBaka.DownActsMax, 0 = no limit; text DRAFT, register 190)
+String[] Function _downActsNames()
+    String[] a = new String[5]
+    a[0] = "1"
+    a[1] = "2"
+    a[2] = "3"
+    a[3] = "5"
+    a[4] = "No limit"
+    Return a
+EndFunction
+
+Int Function _downActsLevel()
+    Int n = StorageUtil.GetIntValue(None, "SNBaka.DownActsMax", 2)
+    If n <= 0
+        Return 4
+    ElseIf n >= 5
+        Return 3
+    EndIf
+    Return n - 1
+EndFunction
+
+Function _SetDownActsLevel(Int aiLevel)
+    Int n = _pClamp(aiLevel, 4, 1) + 1
+    If n == 4
+        n = 5
+    ElseIf n == 5
+        n = 0
+    EndIf
+    StorageUtil.SetIntValue(None, "SNBaka.DownActsMax", n)
+    Debug.Trace("[DeD_MCM] Acts on the Downed = " + _downActsNames()[_downActsLevel()] + " -- S528")
+EndFunction
+
 ; S522 "Companions on Companions" (SNBaka.CompanionPairs; text DRAFT, register 188)
 String[] Function _compPairNames()
     String[] a = new String[3]
@@ -2855,21 +2934,50 @@ Function _SetCompPairLevel(Int aiLevel)
     Debug.Trace("[DeD_MCM] Companions on Companions = " + _compPairNames()[_compPairLevel()] + " -- S522")
 EndFunction
 
-String[] Function _targetSexLevelNames()
-    String[] a = new String[3]
-    a[0] = "Only female targets"
-    a[1] = "Male and female targets, male aggressors"
-    a[2] = "Anything goes"
+; S544: the gender filter's rows. Who with whom = one pairing number, 0-14 (DeDPairing.h has the table); the MCM lists the names.
+String[] Function _pairNames()
+    String[] a = new String[15]
+    Int i = 0
+    While i < 15
+        a[i] = DeDService.PairName(i)
+        i += 1
+    EndWhile
     Return a
 EndFunction
 
-String Function _targetSexLevelName(Int iLevel)
-    If iLevel == 2
-        Return "Male and female targets, male aggressors"
-    ElseIf iLevel == 3
-        Return "Anything goes"
+String[] Function _whoNames()
+    String[] a = new String[3]
+    a[0] = "Anyone"
+    a[1] = "Women"
+    a[2] = "Men"
+    Return a
+EndFunction
+
+String[] Function _menPosesNames()
+    String[] a = new String[2]
+    a[0] = "Curated"
+    a[1] = "All poses"
+    Return a
+EndFunction
+
+; A module's own gender value; every change is traced (old and new).
+Int Function _gInt(String asName, Int aiMax, Int aiDef)
+    Return _pClamp(StorageUtil.GetIntValue(None, asName, aiDef), aiMax, aiDef)
+EndFunction
+
+Function _gSet(String asKey, String asName, Int aiValue, Int aiMax, Int aiDef)
+    Int v = _pClamp(aiValue, aiMax, aiDef)
+    Debug.Trace("[DeD] gender: " + asKey + " " + _gInt(asName, aiMax, aiDef) + " -> " + v + " -- S544")
+    StorageUtil.SetIntValue(None, asName, v)
+EndFunction
+
+; The page's three linked lines (Both / Men / Women) over one number.
+String Function _pPair(String asKey, String asLabel, Int aiValue, String asDesc = "")
+    String o = "{\"key\":\"" + asKey + "\",\"type\":\"pair\",\"label\":" + _pQ(asLabel) + ",\"value\":\"" + aiValue + "\""
+    If asDesc != ""
+        o += ",\"desc\":" + _pQ(asDesc)
     EndIf
-    Return "Only female targets"
+    Return o + "}"
 EndFunction
 
 ; S467 Ask level: the row's three places - 0 Off, 1 Ask first, 2 On - over SNBaka.PlayerTargetPolicy 0 / 2 / 1.
@@ -2945,10 +3053,12 @@ EndFunction
 
 ; S453: the struggle game (SNBaka.StruggleMode)
 String[] Function _struggleModeNames()
-    String[] a = new String[3]
+    String[] a = new String[5]
     a[0] = "Auto"
     a[1] = "Flash game"
     a[2] = "Button mash"
+    a[3] = "Off"   ; S529
+    a[4] = "Lazy Escape"   ; S530
     Return a
 EndFunction
 
@@ -2962,10 +3072,21 @@ EndFunction
 
 Int Function _StruggleModeIndex()
     Int m = StorageUtil.GetIntValue(None, "SNBaka.StruggleMode", 0)
-    If m < 0 || m > 2
+    If m < 0 || m > 4
         m = 0
     EndIf
     Return m
+EndFunction
+
+; S529: Off also hides the bound bar of DeD Defeat (its own switch there; DeDDowned.dll listens)
+Function _StruggleModeSet(Int aiMode, String asFrom)
+    StorageUtil.SetIntValue(None, "SNBaka.StruggleMode", aiMode)
+    If aiMode == 3
+        Game.GetPlayer().SendModEvent("DeD_StruggleGame", "off", 0.0)
+    ElseIf aiMode == 4   ; S530
+        Game.GetPlayer().SendModEvent("DeD_StruggleGame", "lazy", 0.0)
+    EndIf
+    Debug.Trace("[SNBaka] " + asFrom + ": struggle game = " + aiMode + " (3 = off, 4 = Lazy Escape; the bound bar follows both) -- S453 / S529 / S530")
 EndFunction
 
 String[] Function _backendNames()
@@ -2974,25 +3095,6 @@ String[] Function _backendNames()
     a[1] = "SexLab"
     a[2] = "OStim"
     Return a
-EndFunction
-
-; REV-85 Phase B — GS Poses page: gender policy mode names (GSAnim.GenderPolicy).
-; The default index is 0 everywhere (female-only = shipped default, no migration).
-String[] Function _gsGenderPolicyNames()
-    String[] a = new String[3]
-    a[0] = "Female only"
-    a[1] = "Curated (men: neutral set)"
-    a[2] = "All poses"
-    Return a
-EndFunction
-
-String Function _gsGenderPolicyName(Int i)
-    If i == 1
-        Return "Curated (men: neutral set)"
-    ElseIf i == 2
-        Return "All poses"
-    EndIf
-    Return "Female only"
 EndFunction
 
 ; [REV-174a A35] the UNIFORM selection vocabularies (both modules -- the
@@ -3685,11 +3787,23 @@ Event OnOptionHighlight(Int option)
         ; 170.1 correction; this line is the 30a source-debt payment).
         SetInfoText("When on, NPCs and creatures may choose you as the target of their autonomous actions (the Baka module's single central gate; your own initiations are never blocked). When off, nothing targets you unless you start it. Ask first: they may choose you, and a box asks you before each action starts - Allow, Refuse (you say no, and they hear it), or Refuse silently.")   ; S467: the Ask sentence DRAFT
     ElseIf option == _ambientSexOID
-        SetInfoText("The three-level target-sex policy for NPC-initiated actions and the ambient modes: only female targets; male and female targets with male aggressors; or anything goes. Anatomically-specific actions always require female bodies regardless. Existing saves started from their old Target Sex setting.")
+        SetInfoText("Who may start something with whom, by sex: actions people start themselves and the two modes. What you do yourself, what the Director is told, and downs from DeD Defeat are not limited. Actions made for one body keep their own rule.")   ; S544 (DRAFT)
+    ElseIf option == _creatureVictimSexOID && option != -1
+        SetInfoText("Whom creatures may go for, by the victim's sex.")
+    ElseIf option == _gsGenderPolicyOID && option != -1
+        SetInfoText("Who the AI and the modes may pose. The poses you pick yourself are never limited.")
+    ElseIf option == _gsMenPosesOID && option != -1
+        SetInfoText("What men may be posed in by the AI and the modes: curated is the neutral set, all poses opens the whole library. Counts only while men may be posed.")
+    ElseIf option == _stPairOID && option != -1
+        SetInfoText("Who may mark you with a tattoo by their own choice, by sex. What you do yourself is never limited.")
+    ElseIf option == _stPlayerTargetOID && option != -1
+        SetInfoText("Whether people may choose to mark you. Off: never unless you start it. Ask first: a box asks you each time. On: they decide.")
     ; REV-146a: the _mephalaOID/_molagBalOID info texts REMOVED with their
     ; toggles (Prisma-only ruling; unbound OIDs never reach this handler).
     ElseIf option == _cooldownOID
         SetInfoText("Minimum real seconds between actions NPCs start on their own. Default 20s.")   ; S522 (DRAFT, register 188)
+    ElseIf option == _downActsOID
+        SetInfoText("How often the AI may lay hands on the same downed person by its own choice before it has to decide their fate: pins, chokes, gropes, kisses, inspections. Scenes have the same limit, counted apart. Default 2. The AI Action Cooldown applies between them. What you do or direct, Baka's modes and DeD Defeat's encounters are not affected.")
     ElseIf option == _compPairsOID
         SetInfoText("What companions may do to each other on their own (the AI and Baka's modes). Affection only: hugs, kisses and sitting on laps. Never: nothing. What you start or direct, Dirty Talk approaches, helping up and Execute are not affected.")
     ElseIf option == _execGateOID
@@ -3709,7 +3823,7 @@ Event OnOptionHighlight(Int option)
     ElseIf option == _resistDifficultyOID
         SetInfoText("How easy it is to escape the main QTE. 70 = default. Higher = easier. Lower = harder.")
     ElseIf option == _struggleModeOID   ; S453 (draft, register 141)
-        SetInfoText("Which struggle game you play when someone grabs you or you grab someone. Auto (default): the button mash when you play on a gamepad or in VR, the flash game on keyboard and mouse. Button mash: alternate LT and RT (A and D on the keyboard, the triggers in VR) to break the chain before time runs out.")
+        SetInfoText("Which struggle game you play when someone grabs you or you grab someone. Auto (default): the button mash when you play on a gamepad or in VR, the flash game on keyboard and mouse. Button mash: alternate LT and RT (A and D on the keyboard, the triggers in VR) to break the chain before time runs out. Lazy Escape: the same chain with a single button, one press for each of its four breaks. Off: no bar at all, chance decides. The bound bar of DeD Defeat follows Lazy Escape and Off.")
     ElseIf option == _struggleLevelOID
         SetInfoText("How much a level gap changes a struggle. A stronger opponent makes yours harder (a harder flash game; more presses and a steady pull in the button mash) and an NPC victim's escape less likely; a weaker one makes it easier. 0 = off. Default 100%.")
     ElseIf option == _npcEscapeChanceOID
@@ -3830,10 +3944,6 @@ Event OnOptionHighlight(Int option)
         ; REV-109 length audit (class (b) split): the full sentence moved here
         ; from the (over-length) label.
         SetInfoText("Sets are chosen in the in-game Tattoo Menu; this section only decides WHICH events fire them automatically.")
-    ElseIf option == _gsIntroOID
-        ; REV-109 length audit (class (b) split): the full explanation moved
-        ; here from the (over-length) label.
-        SetInfoText("Who may be posed, by body: female-only keeps the shipped behavior; curated admits men to the neutral set; all-poses opens the whole library.")
     EndIf
 EndEvent
 
@@ -4089,8 +4199,9 @@ String Function _PanelBakaGroups()
     String r = ""
 
     r = _pC("bi.playertarget", "NPCs May Target You", _PlayerTargetLevel(), _PlayerTargetLevelNames(), "When on, NPCs and creatures may choose you as the target of their autonomous actions (the Baka module's single central gate; your own initiations are never blocked). When off, nothing targets you unless you start it. Ask first: they may choose you, and a box asks you before each action starts - Allow, Refuse (you say no, and they hear it), or Refuse silently.")   ; S467 Ask level
-    r += "," + _pC("bi.targetsex", "Ambient Target Policy", Main._TargetSexLevel() - 1, _targetSexLevelNames(), "The three-level target-sex policy for NPC-initiated actions and the ambient modes: only female targets; male and female targets with male aggressors; or anything goes. Anatomically-specific actions always require female bodies regardless. Existing saves started from their old Target Sex setting.")
+    r += "," + _pPair("bi.pair", "Who with whom", Main._Pair(), "Who may start something with whom, by sex: actions people start themselves and the two modes. What you do yourself, what the Director is told, and downs from DeD Defeat are not limited. Actions made for one body keep their own rule.")   ; S544
     r += "," + _pC("bi.companionpairs", "Companions on Companions", _compPairLevel(), _compPairNames(), "What companions may do to each other on their own (the AI and Baka's modes). Affection only: hugs, kisses and sitting on laps. Never: nothing. What you start or direct, Dirty Talk approaches, helping up and Execute are not affected.")   ; S522
+    r += "," + _pC("bi.downacts", "Acts on the Downed", _downActsLevel(), _downActsNames(), "How often the AI may lay hands on the same downed person by its own choice before it has to decide their fate: pins, chokes, gropes, kisses, inspections. Scenes have the same limit, counted apart. Default 2. The AI Action Cooldown applies between them. What you do or direct, Baka's modes and DeD Defeat's encounters are not affected.")   ; S528
     r += "," + _pT("bi.tears", "Animated Tears", Main.bAnimatedTearsEnabled, "Apply animated 3D tears to female victims during aggressive scenes. Requires Emotional Tears Effect SE (EmoTears4NPCs.esp). Has no effect if that mod is not installed.")
     r += "," + _pT("bi.slhold", "Hold SexLab Starts", StorageUtil.GetIntValue(None, "DeD.SLHold.On", 1) == 1, "When on (default), for 15 seconds after a Baka action starts, its two actors cannot choose a SkyrimNet_SexLab sex start (or its punish, comfort or undress actions), so a reaction to the action does not open a SexLab request in the middle of it. Turn off if it causes problems. Needs SkyrimNet_SexLab; does nothing without it.")   ; S470 draft (register 149)
     g = _pG("General", r, False)
@@ -4170,7 +4281,7 @@ String Function _PanelBakaGroups()
 
     r = _pT("es.resist", "Enable Resist Minigame", Main.bResistEnabled, "When enabled, the Flash Games QTE overlay appears during forced animations. Player can fight back using the configured keys.")
     r += "," + _pS("es.resistdiff", "Escape Difficulty", Main.fResistDifficulty, 10.0, 95.0, 5.0, "%", "How easy it is to escape the main QTE. 70 = default. Higher = easier. Lower = harder.")
-    r += "," + _pC("es.struggle", "Struggle Game", _StruggleModeIndex(), _struggleModeNames(), "Which struggle game you play when someone grabs you or you grab someone. Auto (default): the button mash when you play on a gamepad or in VR, the flash game on keyboard and mouse. Button mash: alternate LT and RT (A and D on the keyboard, the triggers in VR) to break the chain before time runs out.")   ; S453
+    r += "," + _pC("es.struggle", "Struggle Game", _StruggleModeIndex(), _struggleModeNames(), "Which struggle game you play when someone grabs you or you grab someone. Auto (default): the button mash when you play on a gamepad or in VR, the flash game on keyboard and mouse. Button mash: alternate LT and RT (A and D on the keyboard, the triggers in VR) to break the chain before time runs out. Lazy Escape: the same chain with a single button, one press for each of its four breaks. Off: no bar at all, chance decides. The bound bar of DeD Defeat follows Lazy Escape and Off.")   ; S453
     r += "," + _pS("es.levelscale", "Level Scaling", StorageUtil.GetFloatValue(None, "SNBaka.StruggleLevelScale", 100.0), 0.0, 200.0, 10.0, "%", "How much a level gap changes a struggle. A stronger opponent makes yours harder (a harder flash game; more presses and a steady pull in the button mash) and an NPC victim's escape less likely; a weaker one makes it easier. 0 = off. Default 100%.")
     r += "," + _pX("es.qtekeys", "QTE Keys", "Flash Games - Struggling QTE", "Struggle QTE keys: WASD / d-pad. Not configured here - set them in the 'Flash Games' mod's Struggling QTE section.")
     g += "," + _pG("Struggle QTE", r)
@@ -4196,6 +4307,7 @@ String Function _PanelBakaGroups()
     g += "," + _pG("Scenes & FX", r)
 
     r = _pT("cr.enable", "Enable Creature Escalation", Main.bCreatureEscalation, "Master switch for creatures forcing themselves on downed/losing humans. On by default: creatures act only when you have scenes installed for them.")
+    r += "," + _pC("cr.victims", "Creatures may go for", _gInt("SNBaka.CreatureVictims", 2, 0), _whoNames(), "Whom creatures may go for, by the victim's sex.")   ; S544
     r += "," + _pT("cr.onpc", "Can Target the Player", Main.bCreatureOnPlayer, "Allow creatures to target the PLAYER (not just NPCs). Requires Creature Escalation to be on.")
     r += "," + _pT("cr.combat", "Allow Mid-Combat", Main.bCreatureCombatAllowed, "Allow a creature to STRUGGLE a victim down mid-combat. The creature's sex scene itself still waits until combat is fully over.")
     r += "," + _pT("cr.onhit", "Escalate on Hit Mid-Combat (followers + player)", Main.bCreatureEscalateFollowersOnHit, "A creature's own melee hit on a follower or the player can attempt the struggle directly, mid-combat, without waiting for them to go down first. Player also needs 'Can Target the Player' on. Requires Allow Mid-Combat and Creature Escalation too.")
@@ -4227,8 +4339,9 @@ EndFunction
 String Function _PanelGSGroups()
     String g = ""
     String r = ""
-    r = _pC("gs.gender", "Pose Gender Policy", StorageUtil.GetIntValue(None, "GSAnim.GenderPolicy", 0), _gsGenderPolicyNames())
-    g = _pG("Pose Gender Policy", r, False)
+    r = _pC("gs.who", "Who may be posed", _gInt("GSAnim.Who", 2, 1), _whoNames(), "Who the AI and the modes may pose. The poses you pick yourself are never limited.")   ; S544
+    r += "," + _pC("gs.menposes", "Poses for men", _gInt("GSAnim.MenPoses", 1, 0), _menPosesNames(), "What men may be posed in by the AI and the modes: curated is the neutral set, all poses opens the whole library. Counts only while men may be posed.")
+    g = _pG("Who may be posed", r, False)
     r = _pT("gs.narrem", "Emergent Pose Reactions", StorageUtil.GetIntValue(None, "GSAnim.PoseNarrEmergent", 1) == 1)
     r += "," + _pT("gs.narrpl", "Player Initiated Pose Reactions", StorageUtil.GetIntValue(None, "GSAnim.PoseNarrPlayer", 1) == 1)
     g += "," + _pG("General Pose Reactions", r, False)
@@ -4275,6 +4388,9 @@ String Function _PanelCumGroups()
     String r = _pT("cum.enable", "Cum Cues Module Toggle", _S457B("DeD.Cum.Detection", 1), "Enable/disable the SkyrimNet cum detection cues created by this module.")
     r += "," + _pC("cum.decal", "Decal Source Selection", _decalSourceMenuIndex(_S457I("DeD.Cum.DecalSource", 0)), _decalSourceNames(), "Pick the cum decal source for this module to apply and track.")
     r += "," + _pC("cum.extra", "Extra Decal Source", StorageUtil.GetIntValue(None, "SNBaka.CumExtraSource", -1) + 1, _cumExtraNames(), "Draws the places the main decal source cannot (belly, thighs, butt, face) from a second source.")
+    If StorageUtil.GetIntValue(None, "DeD.Cum.Has3DCumFX", 0) == 1 || StorageUtil.GetIntValue(None, "DeD.Cum.HasOStrands", 0) == 1   ; S521 (text DRAFT, register 186)
+        r += "," + _pC("cum.climaxfx", "Climax Visuals", _pClamp(_S457I("DeD.Cum.ClimaxFX", 0), 4, 0), _climaxFXNames(), "Which mods show the cum when someone climaxes. DeD holds the others back. Legacy: SexLab Cumshot in SexLab scenes, on its own, and OCum in OStim scenes. All But Cumshot: everything else you have, together.")
+    EndIf
     r += "," + _pT("cum.more", "More Cum", _S457B("DeD.Cum.MoreCum", 0), "Adds additional location friendly cum decals on orgasm events.")
     r += "," + _pT("cum.followup", "Follow-up Prompt", _S457B("DeD.Cum.FollowUp", 0), "Additional direct narration for cum application events")
     r += "," + _pS("cum.ambcad", "Ambient Cue Interval", StorageUtil.GetFloatValue(None, "SNBaka.CumAmbientCadence", 240.0), 60.0, 600.0, 15.0, "s")
@@ -4339,12 +4455,10 @@ Bool Function _PanelApply(String k, String v)
     EndIf
     ; ---- GS Poses (StorageUtil, None key) ----
     If StringUtil.Find(k, "gs.") == 0
-        If k == "gs.gender"
-            If i < 0 || i > 2
-                i = 0
-            EndIf
-            StorageUtil.SetIntValue(None, "GSAnim.GenderPolicy", i)
-            SendModEvent("SNAnimGS_RingConfig")   ; S438
+        If k == "gs.who"   ; S544
+            _gSet(k, "GSAnim.Who", i, 2, 1)
+        ElseIf k == "gs.menposes"
+            _gSet(k, "GSAnim.MenPoses", i, 1, 0)
         ElseIf k == "gs.narrem"
             StorageUtil.SetIntValue(None, "GSAnim.PoseNarrEmergent", b as Int)
         ElseIf k == "gs.narrpl"
@@ -4399,7 +4513,7 @@ Bool Function _PanelApply(String k, String v)
         Return True
     EndIf
     ; S457: the framework switches and the Cum settings are not Baka's - they apply without it
-    If k == "fw.enabled" || k == "fw.debuglog" || k == "fw.debugnotify" || StringUtil.Find(k, "cum.") == 0
+    If k == "fw.enabled" || k == "fw.debuglog" || k == "fw.debugnotify" || k == "fw.gender" || k == "fw.futa" || StringUtil.Find(k, "cum.") == 0
         Return _PanelApplyModules(k, v, b, f, i)
     EndIf
     If !Main
@@ -4417,8 +4531,12 @@ Bool Function _PanelApply(String k, String v)
     ; ---- Baka Interactions ----
     ElseIf k == "bi.playertarget"   ; S467 Ask level: the row is a choice now (0 Off, 1 Ask first, 2 On)
         _SetPlayerTargetLevel(_pClamp(i, 2, 0))
-    ElseIf k == "bi.targetsex"
-        StorageUtil.SetIntValue(None, "SNBaka.TargetSexLevel", _pClamp(i, 2, 0) + 1)
+    ElseIf k == "bi.pair"   ; S544
+        _gSet(k, "SNBaka.Pair", i, 14, 1)
+    ElseIf k == "cr.victims"
+        _gSet(k, "SNBaka.CreatureVictims", i, 2, 0)
+    ElseIf k == "bi.downacts"   ; S528
+        _SetDownActsLevel(i)
     ElseIf k == "bi.companionpairs"   ; S522
         _SetCompPairLevel(i)
     ElseIf k == "bi.tears"
@@ -4526,9 +4644,8 @@ Bool Function _PanelApply(String k, String v)
     ElseIf k == "es.resistdiff"
         Main.fResistDifficulty = f
     ElseIf k == "es.struggle"   ; S453
-        If i >= 0 && i <= 2
-            StorageUtil.SetIntValue(None, "SNBaka.StruggleMode", i)
-            Debug.Trace("[SNBaka] panel: struggle game = " + i + " -- S453")
+        If i >= 0 && i <= 4
+            _StruggleModeSet(i, "panel")
         EndIf
     ElseIf k == "es.levelscale"
         StorageUtil.SetFloatValue(None, "SNBaka.StruggleLevelScale", f)
@@ -4553,6 +4670,7 @@ Bool Function _PanelApply(String k, String v)
         Main.ApplyFadeSettings()
     ElseIf k == "es.backend"
         Main.iSexBackend = i
+        StorageUtil.SetIntValue(None, "SNBaka.SexBackend", i)   ; S534
     ElseIf k == "es.handoff"   ; S333
         StorageUtil.SetIntValue(None, "SNBaka.SceneHandoff", b as Int)
     ElseIf k == "es.expr"
@@ -4625,6 +4743,17 @@ String[] Function _cumExtraNames()
     Return xs
 EndFunction
 
+; S521 Climax Visuals (text DRAFT, register 186): DeD.Cum.ClimaxFX 0 - 4 (S521c).
+String[] Function _climaxFXNames()
+    String[] xs = New String[5]
+    xs[0] = "3D CumFX + OStrands"
+    xs[1] = "3D CumFX Only"
+    xs[2] = "OStrands Only"
+    xs[3] = "Legacy: Cumshot (SexLab)"   ; S534 (the user: "leave it as a legacy option for only sexlab, and only on it's own")
+    xs[4] = "All But Cumshot"
+    Return xs
+EndFunction
+
 Int Function _pClamp(Int aiIndex, Int aiMax, Int aiDefault)
     If aiIndex < 0 || aiIndex > aiMax
         Return aiDefault
@@ -4674,7 +4803,14 @@ String Function _PanelFrameworkGroups()
     ; S519f My settings (DeDService MySettings.cpp answers both rows; text: DRAFT, register 185)
     String ms = _pBtn("fw.myset.apply", "Apply my settings", "APPLY", "Every setting you change on this Settings page, in any module, is also kept outside your saves, in SKSE\\Plugins\\DeD_MySettings.ini (with MO2: in the overwrite folder). A new game, or a save that never had them, gets them once, shortly after it loads. This applies them to this game now.")
     ms += "," + _pBtn("fw.myset.forget", "Forget my settings", "FORGET", "Empties that file. This game keeps its settings; new games start from DeD's own defaults again.")
-    Return _pG("Framework", r, False) + "," + _pG("My settings", ms, False) + "," + _pG("Hotkeys", k, False) + "," + _pG("Director", d, False) + "," + _pG("Dominance", _DomRows(), True)
+    ; S544: the global gender filter. The page draws it (Gender.tsx): the three lines, Apply to all modules, one line per module.
+    String[] fu = new String[3]
+    fu[0] = "Women"
+    fu[1] = "Men"
+    fu[2] = "Either"
+    String gn = "{\"key\":\"fw.gender\",\"type\":\"gender\",\"label\":\"Who with whom\",\"value\":\"" + DeDService.GenderGet("choice", -1) + "\"}"
+    gn += "," + _pC("fw.futa", "Futa characters count as", _pClamp(DeDService.GenderGet("futa", 0), 2, 0), fu, "How every gender setting reads a woman with a penis. A gender you set in SexLab counts first.")
+    Return _pG("Who with whom", gn, False) + "," + _pG("Framework", r, False) + "," + _pG("My settings", ms, False) + "," + _pG("Hotkeys", k, False) + "," + _pG("Director", d, False) + "," + _pG("Dominance", _DomRows(), True)
 EndFunction
 
 ; ---- S478: dominance (docs/specs/ded-dominance-spec.md section 6; wording draft, pending-approvals 156) ----
@@ -4830,6 +4966,12 @@ Bool Function _PanelApplyModules(String k, String v, Bool b, Float f, Int i)
         _S457Set("DeD.fw.enabled", (b) as Int, "fw|enabled")
     ElseIf k == "fw.debuglog"
         _S457Set("DeD.fw.debuglog", (b) as Int, "fw|debuglog")
+    ElseIf k == "fw.gender"   ; S544: only the choice is kept here; the page writes each module's own setting, no module reads this
+        Debug.Trace("[DeD] gender: the choice for every module " + DeDService.GenderGet("choice", -1) + " -> " + i + " (" + DeDService.PairWords(_pClamp(i, 14, 0)) + ") -- S544")
+        DeDService.GenderSet("choice", _pClamp(i, 14, -1))
+    ElseIf k == "fw.futa"
+        Debug.Trace("[DeD] gender: futa characters count as " + DeDService.GenderGet("futa", 0) + " -> " + i + " (0 women, 1 men, 2 either) -- S544")
+        DeDService.GenderSet("futa", _pClamp(i, 2, 0))
     ElseIf k == "fw.debugnotify"
         StorageUtil.SetIntValue(None, "GSAnim.DebugNotify", b as Int)
     ElseIf k == "cum.enable"
@@ -4845,6 +4987,11 @@ Bool Function _PanelApplyModules(String k, String v, Bool b, Float f, Int i)
             Return False
         EndIf
         StorageUtil.SetIntValue(None, "SNBaka.CumExtraSource", i - 1)
+    ElseIf k == "cum.climaxfx"    ; S521: the Cum host re-arms the 3D CumFX bridge (CumFXArm)
+        If i < 0 || i > 4
+            Return False
+        EndIf
+        _S457Set("DeD.Cum.ClimaxFX", i, "cum|climaxfx")
     ElseIf k == "cum.more"
         _S457Set("DeD.Cum.MoreCum", (b) as Int, "cum|morecum")
     ElseIf k == "cum.hold"    ; S413

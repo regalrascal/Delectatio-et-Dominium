@@ -19,9 +19,11 @@ namespace DT
 	{
 		bool                       truthy = false;   // Bool
 		int                        number = 0;       // Int
+		bool                       isInt = false;    // S534: the answer was an Int (an empty answer is not the number 0)
 		float                      real = 0.0f;      // Float
 		bool                       isReal = false;
 		std::string                text;             // String
+		bool                       isText = false;   // S534: the answer was a String (an empty one too)
 		bool                       isArray = false;
 		std::vector<std::string>   lines;            // String[]
 		std::vector<int>           numbers;          // Int[]
@@ -44,9 +46,9 @@ namespace DT
 		{
 			Answer ans;
 			if (r.IsBool()) ans.truthy = r.GetBool();
-			else if (r.IsInt()) ans.number = r.GetSInt();
+			else if (r.IsInt()) { ans.number = r.GetSInt(); ans.isInt = true; }
 			else if (r.IsFloat()) { ans.real = r.GetFloat(); ans.isReal = true; }
-			else if (r.IsString()) ans.text = std::string(r.GetString());
+			else if (r.IsString()) { ans.text = std::string(r.GetString()); ans.isText = true; }
 			else if (r.IsNoneArray()) ans.isArray = true;   // an empty array comes back like this
 			else if (r.IsLiteralArray() || r.IsObjectArray()) {
 				ans.isArray = true;

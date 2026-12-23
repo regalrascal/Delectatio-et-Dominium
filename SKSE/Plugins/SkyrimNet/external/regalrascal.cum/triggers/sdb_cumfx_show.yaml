@@ -1,0 +1,20 @@
+name: "sdb_cumfx_show"
+description: "3D CumFX: someone opens their mouth to show the cum they are holding (DRAFT - S537, register 198)"
+
+# S537: emitted by SNBaka_CumDetectionModule.HandleCumFXMouthMoment from the 3D CumFX bridge's
+# DeD_CumFX_Shown / DeD_CumFX_Swallowed. The narration below is a DRAFT for the user to pen in testing.
+
+eventCriteria:
+  eventType: "sdb_cumfx_show"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ originator }} holds their mouth open, showing off the cum resting on their tongue before deciding what to do
+    with it.
+
+audience: "nearby_npcs"
+enabled: true
+probability: 1
+cooldownSeconds: 20
+priority: 7

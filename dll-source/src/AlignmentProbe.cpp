@@ -49,9 +49,12 @@ namespace {
         "NPC L Foot [Lft ]", "NPC R Foot [Rft ]", "NPC L Hand [LHnd]", "NPC R Hand [RHnd]",
         // S512 DEFEAT-ALIGN-1: the struggle / chokedown contact bones (appended: indices 0-6 keep their meaning)
         "NPC Neck [Neck]", "NPC L Forearm [LLar]", "NPC R Forearm [RLar]", "NPC L UpperArm [LUar]", "NPC R UpperArm [RUar]",
+        // S524: the legs (knee bend, tiptoe)
+        "NPC L Thigh [LThg]", "NPC R Thigh [RThg]", "NPC L Calf [LClf]", "NPC R Calf [RClf]", "NPC L Toe0 [LToe]", "NPC R Toe0 [RToe]",
     };
     const char* const kBoneTags[] = { "pelv", "spn2", "head", "lfoot", "rfoot", "lhand", "rhand",
-                                      "neck", "lfarm", "rfarm", "luarm", "ruarm" };
+                                      "neck", "lfarm", "rfarm", "luarm", "ruarm",
+                                      "lthigh", "rthigh", "lcalf", "rcalf", "ltoe", "rtoe" };
     enum BoneIdx : std::size_t { kPelv = 0, kSpn2 = 1, kLHand = 5, kRHand = 6, kNeck = 7, kLFarm = 8, kRFarm = 9, kLUarm = 10, kRUarm = 11 };
     constexpr std::size_t kBoneCount = sizeof(kBones) / sizeof(kBones[0]);
 
@@ -440,7 +443,9 @@ void AlignmentProbe::OnAnimEvent(RE::Actor* a_actor, const char* a_event, bool a
     try {
         std::string ev;
         for (const char* c = a_event; *c; ++c) ev += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
-        if (ev.rfind("babo_struggle_", 0) != 0 && ev.rfind("babo_defeatresist_", 0) != 0) return;
+        // S524: every Investigate / Inspect stage too
+        if (ev.rfind("babo_struggle_", 0) != 0 && ev.rfind("babo_defeatresist_", 0) != 0 &&
+            ev.rfind("babo_investigation_", 0) != 0 && ev.rfind("babo_captured", 0) != 0) return;
         const auto id = a_actor->GetFormID();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - g_probeT0).count();
         std::uint32_t pairId = 0;

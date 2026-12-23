@@ -7,18 +7,8 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} has just stepped in and forced the scene involving {{ target }} to end.
-    The animation has stopped. Everyone freezes for a beat.
-
-    The fallout unfolds in the open. {{ originator }}'s manner in the moment of
-    intervention -- authoritative and cold, angry, quietly firm, disgusted. The
-    stopped initiator's -- defiant and dangerous, shrinking back, calculating
-    their next move. {{ target }}'s, freed -- relief, shock, dissociation, immediate
-    tears, silent gratitude. Each follows its owner: a guard reads differently
-    than a companion, a cowardly bandit differently than a proud warlord.
-
-    This is the raw moment: intervention complete, scene over, everyone
-    responding. Further consequences wait for the follow-up dialogue.
+    {{ originator }} has just stepped in and stopped what was being done to {{ target }}. The hands are
+    off {{ target }}, and for a moment everyone stands frozen.
 
 audience: "nearby_npcs"
 

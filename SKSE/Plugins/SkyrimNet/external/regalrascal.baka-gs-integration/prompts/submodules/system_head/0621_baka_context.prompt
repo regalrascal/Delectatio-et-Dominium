@@ -1,5 +1,9 @@
 {# SkyrimNet_BakaIntegration — Baka Motion ambient context injected into system head. #}
 {% set baka = get_baka_state(npc.UUID) %}
 {% if baka and baka.in_baka_animation %}
-[{{ npc.name }} is currently held in a Baka Motion animation with {{ baka.last_baka_partner }} — they cannot move, speak freely, or take other actions until it ends.]
+{% if baka.last_baka_did %}
+[{{ npc.name }} has taken hold of {{ baka.last_baka_partner }} — busy with it, they take no other action until it ends.]
+{% else %}
+[{{ npc.name }} is currently in {{ baka.last_baka_partner }}'s hold — they cannot move, speak freely, or take other actions until it ends.]
+{% endif %}
 {% endif %}

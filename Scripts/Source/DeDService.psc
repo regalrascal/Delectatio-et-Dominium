@@ -121,6 +121,20 @@ bool function IsRoleDecoratorNative() global native
 bool function DefeatPairAllowed(string asLane, Actor akDoer, Actor akReceiver) global native
 bool function DefeatLaneOpen(Actor akDoer, string asLane) global native
 bool function IsPairDecoratorNative() global native
+; S544: the gender filter - one check for every module. PersonSex: 0 a man, 1 a woman, 2 either (a futa character while "Futa
+; characters count as" is on Either), -1 no answer (a creature); SexLab's own setting for a character wins. aiPair is one number
+; 0 - 14 (docs/specs/global-gender-filter-plan.md section 4: 0 anyone, 1 both with women, 3 men only as the doers ...).
+; PairAllowed: may akDoer do it to akReceiver (True when one of them is a creature). PairOpen: may akDoer do it to anyone at all.
+; WhoAllowed: a one-body filter (0 anyone, 1 women, 2 men). PairName / PairWords: for menus / for prompts and notices.
+; GenderGet / GenderSet: the filter's own values, kept in the save: "choice" (-1 = never used), "futa" (0 women, 1 men, 2 either).
+int function PersonSex(Actor akActor) global native
+bool function PairAllowed(int aiPair, Actor akDoer, Actor akReceiver) global native
+bool function PairOpen(int aiPair, Actor akDoer) global native
+bool function WhoAllowed(int aiWho, Actor akActor) global native
+string function PairName(int aiPair) global native
+string function PairWords(int aiPair) global native
+int function GenderGet(string asKey, int aiDefault) global native
+function GenderSet(string asKey, int aiValue) global native
 function ScenePacifyBegin(Actor akActor) global native
 function ScenePacifyEnd(Actor akActor) global native
 function SetRestrained(Actor akActor, bool abOn, string asSource) global native
@@ -204,7 +218,7 @@ Function STCacheBuilt() Global Native
 Actor[] Function STCellPeers(Actor akSubject) Global Native
 ; S499: living adults among the loaded actors within afRadius of akCenter (akCenter excluded)
 Actor[] Function STNearPeers(Actor akCenter, Float afRadius) Global Native
-String Function STSettingsJson(String[] akOffForced, String[] akOffVoluntary, String[] akStyleMakeup, String[] akStyleTattoo, Bool abObserve, Int aiPct, Bool abNarr, Bool abEnabled, Int aiColorIndex, Bool abRelease, Float afAmbientFloor, Bool abAskDesc, Bool abAutoDesc) Global Native
+String Function STSettingsJson(String[] akOffForced, String[] akOffVoluntary, String[] akStyleMakeup, String[] akStyleTattoo, Bool abObserve, Int aiPct, Bool abNarr, Bool abEnabled, Int aiColorIndex, Bool abRelease, Float afAmbientFloor, Bool abAskDesc, Bool abAutoDesc, Int aiPair, Int aiPlayerTarget) Global Native
 String Function STPackItemsJson(String asStyle, String[] akOff, String[] akStyleMakeup, String[] akStyleTattoo) Global Native
 String Function STDescription(String asSection, String asName) Global Native
 String Function STCustomDescription(String asSection, String asName) Global Native
@@ -265,3 +279,37 @@ Function DomSetTrait(Actor akActor, Int aiKind) Global Native
 ; Returns how many, -1 = nothing to read.
 Function WatchItemGiven(Form akItem, String asEvent, Float afNum) Global Native
 Int Function AliasJobs(Quest akQuest, String asScript, String asVars, String asEvent) Global Native
+; S520 (body charts leg 1b, BodyChart.cpp): the per-actor chart ledger, saved with the game. asChannel = the module's
+; lane ("cum", "fhu"); afStamp = the module's own clock. ChartClear: asZone "" = the whole channel. ChartExpired: the zones
+; marked at least afLifetime ago. ChartJson: the panel page's "chart" object from the ledger + the module's spec ("" = bad spec).
+Function ChartMark(Actor akTarget, String asChannel, String asZone, Actor akSource, Float afAmount, Float afStamp) Global Native
+Function ChartClear(Actor akTarget, String asChannel, String asZone) Global Native
+String[] Function ChartExpired(Actor akTarget, String asChannel, Float afNow, Float afLifetime) Global Native
+String Function ChartJson(Actor akTarget, String asChannel, String asSpecJson) Global Native
+; S535: who left what is in a zone, as JSON: {"names": "troll, wolf", "mixed": 1} (names = creature classes, "" = none;
+; mixed = people left some too). "" = the ledger holds nobody for it. Needs no frame: safe in prompt decorators.
+String Function ChartSources(Actor akTarget, String asChannel, String asZone) Global Native
+
+; S538 (the user: followers held in "ongoing scenes" while they just stand there, so Fill Her Up refuses their animations).
+; May DeD stop the scene this actor is held in? 0 = no playing scene, 1 = ambient NPC small talk DeD may stop, 2 = keep it
+; (a story, guild, DLC or main quest scene, or one the player is in). Logs SCENE-FREE / SCENE-KEEP.
+Int Function AmbientSceneVerdict(Actor akActor, String asWhy) Global Native
+
+; S538, S547: frees a person from small talk for a DeD event. Returns the verdict above; 1 means the scene was stopped.
+Int Function FreeForDeD(Actor akActor, String asWhy) Global
+    If !akActor || akActor == Game.GetPlayer()
+        Return 0
+    EndIf
+    Int v = FreeFromSmallTalk(akActor, asWhy)   ; S547: one rule for every module, the stop is DeDService's
+    If v == 1
+        Debug.Trace("[DeDService] S538 SCENE-STOPPED: " + akActor + " freed for " + asWhy + " -- S547")
+    EndIf
+    Return v
+EndFunction
+
+; S547 (the user: "I want smalltalk kicked out completely as something that can interrupt DeD").
+; FreeFromSmallTalk: takes this person out of NPC small talk now. 0 = in no playing scene, 1 = small talk, stopped, 2 = another
+; scene, left alone. HoldFromSmallTalk: while on, any small talk that takes this person is stopped within half a second; asWho
+; names the holder, each holder lets go of its own. Never saved, empty after a load.
+Int Function FreeFromSmallTalk(Actor akActor, String asWhy) Global Native
+Function HoldFromSmallTalk(Actor akActor, Bool abOn, String asWho) Global Native

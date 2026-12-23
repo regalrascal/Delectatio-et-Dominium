@@ -26,6 +26,9 @@ namespace PA
                 d.gate.maxDist = g.value("maxDist", d.gate.maxDist);
                 d.gate.noOverlap = g.value("noOverlap", d.gate.noOverlap);
                 d.gate.shiftShare = std::clamp(g.value("shiftShare", d.gate.shiftShare), 0.0f, 1.0f);
+                if (g.contains("rel") && g["rel"].is_array() && g["rel"].size() == 3)  // S524
+                    d.gate.rel = { g["rel"][0].get<float>(), g["rel"][1].get<float>(), 0.0f }, d.gate.relRot = g["rel"][2].get<float>();
+                d.gate.maxErr = g.value("maxErr", d.gate.maxErr);
             }
             if (!p.contains("contacts") || !p["contacts"].is_array())
                 return;

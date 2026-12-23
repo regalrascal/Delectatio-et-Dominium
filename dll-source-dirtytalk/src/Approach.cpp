@@ -22,7 +22,9 @@
 // default, it voices what the popup picked); the popups are a Dirty Talk Magelight page (the game's message box only
 // without Magelight); the timers stop while the game is paused; the busy refusal names the reason; the self-test hooks.
 #include "PCH.h"
+#include "Checks.h"
 #include "Approach.h"
+#include "Cues.h"
 #include "Kinks.h"
 #include "Module.h"
 #include "Scene.h"
@@ -43,6 +45,7 @@
 #include <nlohmann/json.hpp>
 
 #include "PublicAPI.h"
+#include "DeDPairing.h"   // S544: who with whom
 #include "DeDUI_API.h"
 
 namespace DT
@@ -156,6 +159,12 @@ namespace DT
 			// S494g (AG-1, spec 8.9): the aggressive approach: closing in, the seize, the struggle decides
 			bool          aggr = false;
 			std::string   seizeId;                      // the seize method (Baka's forced set)
+			std::string   mannerFrom, mannerTo;         // S543: the decision's words for how each goes about it (keys)
+			std::string   why, ties;                    // S542: kept for the ordinary question after a no to force
+			// S534: the one-time test order ("<target id>|own|<1 or 2>[|forced]"): Dirty Talk's own start on this framework
+			int           ownFw = 0;                    // 0 no order, 1 SexLab, 2 OStim
+			bool          ownForced = false;
+			double        sceneSeen = 0.0;              // a scene took one of them while waiting; its type is still being read
 		};
 
 		std::list<Flight> g_flights;   // stable addresses
@@ -199,17 +208,20 @@ namespace DT
 		}
 
 		// manual starts from the Director's ModEvent (any thread)
-		std::deque<std::pair<std::uint32_t, std::uint32_t>> g_starts;
+		struct Order { std::uint32_t from = 0, to = 0; int ownFw = 0; bool ownForced = false; };   // S534: ownFw / ownForced = the test order
+		std::deque<Order> g_starts;
 		std::atomic<bool> g_testHeard{ false };   // S490: the self-test's ModEvent came back
 		double            g_lastTick = 0.0;       // S490: a gap between ticks = the game was paused
 		bool              g_pausedLogged = false; // S493e: one line per pause
 
 		// S494: every line heard, for the approach's turn count (g_lx)
-		struct Said { double t = 0.0; std::uint32_t who = 0; std::string text; };
+		struct Said { double t = 0.0; std::uint32_t who = 0; std::string text; std::uint32_t to = 0; };   // S542: to (0 = not named)
 		std::deque<Said> g_said;
 		// S494 (the user): NPCs follow GS Poses' and Baka's own filters (read from their StorageUtil keys)
-		std::atomic<int> g_gsPolicy{ 0 };    // GSAnim.GenderPolicy: 0 female only, 1 curated, 2 all
-		std::atomic<int> g_bakaLevel{ 1 };   // SNBaka.TargetSexLevel: 1 female targets, 2 male aggressors, 3 anything
+		std::atomic<int> g_gsWho{ 1 };       // S544 GSAnim.Who: 0 anyone, 1 women, 2 men
+		std::atomic<int> g_gsMen{ 0 };       // S544 GSAnim.MenPoses: 0 curated, 1 all poses
+		std::atomic<int> g_bakaPair{ 1 };    // S544 SNBaka.Pair: a pairing number (DeDPairing.h), 1 women as targets
+		std::atomic<int> g_bakaFw{ 0 };      // S534: Baka's Scene Framework (SNBaka.SexBackend): 0 Auto, 1 SexLab, 2 OStim
 		double           g_nextFilter = 0.0;
 		// S494 (8.8.5): the approach cards, the cool-off notes and the scene's "how it began" lines (any thread reads)
 		std::mutex g_cx;
@@ -220,6 +232,11 @@ namespace DT
 		// S494g (AG-1): Baka's player-target policy (SNBaka.PlayerTargetPolicy: 0 off, 1 on, 2 ask) and who feels stronger (DeDService)
 		std::atomic<int> g_bakaPolicy{ 0 };
 		std::unordered_map<std::uint64_t, bool> g_stronger;   // g_cx
+		// S542: DeDService's dominance score split up: without the trait, and in all (g_cx); its switch and "Stronger by" (DeD General)
+		struct Might { float own = 0.0f, total = 0.0f; };
+		std::unordered_map<std::uint32_t, Might> g_might;
+		std::atomic<bool>  g_domOn{ true };
+		std::atomic<float> g_domBy{ 10.0f };
 
 		std::mt19937& Rng()
 		{
@@ -265,6 +282,32 @@ namespace DT
 		{
 			for (const auto& s : Scenes())
 				if (s.Has(id)) return true;
+			bool sexlab = false;
+			return InSceneFaction(id, sexlab);   // S534: the frameworks' own factions (the thread number comes a second or two later)
+		}
+
+		// S534: what is known about the scene an actor is in. unread = in one, but its type is not known yet
+		struct SceneLook { bool in = false, unread = false, soft = false; std::string type; };
+		SceneLook LookAt(std::uint32_t id)
+		{
+			for (const auto& s : Scenes())
+				if (s.Has(id)) {
+					if (s.sexlab) return { true, false, false, "sexual" };
+					return { true, !s.typeKnown, s.typeKnown && !s.sex, !s.typeKnown ? "unread" : s.type.empty() ? "none" : s.type };
+				}
+			bool sexlab = false;
+			if (!InSceneFaction(id, sexlab)) return {};
+			return { true, !sexlab, false, sexlab ? "sexual" : "unread" };
+		}
+
+		// S534: one of the two is in a scene already (a hug and a dance too): logged by name; true = nothing may start
+		bool SceneHas(std::uint32_t a_from, std::uint32_t a_to)
+		{
+			for (const auto id : { a_from, a_to })
+				if (const auto l = LookAt(id); l.in) {
+					SKSE::log::info("{} approach: {} is in a {} scene, not started -- S534", kTag, NameOf(id), l.type);
+					return true;
+				}
 			return false;
 		}
 
@@ -299,21 +342,43 @@ namespace DT
 		{
 			const std::string p = std::string("appr.") + a_side + ".";
 			if (a->IsPlayerRef()) return std::string_view(a_side) == "to" ? Setting("appr.pc") >= 0.5f : false;
-			if (Setting(p + (IsFemale(a) ? "women" : "men")) < 0.5f) return false;
+			const int s = PersonSex(a);   // S544; 2 = either
+			if (!((s != 0 && Setting(p + "women") >= 0.5f) || (s != 1 && Setting(p + "men") >= 0.5f))) return false;
 			return a->IsPlayerTeammate() ? Setting(p + "companions") >= 0.5f : Setting(p + "npcs") >= 0.5f;
 		}
 
-		// S486 (D-DT101): who with whom: 0 anything goes, 1 opposite sex, 2 same sex, 3 only women approached, 4 only men approach
+		// S486 (D-DT101): who with whom; S544: a pairing number (men and women each their own choice), as in every module
 		bool PairOk(RE::Actor* a, RE::Actor* t)
 		{
-			const bool af = IsFemale(a), tf = IsFemale(t);
-			switch (static_cast<int>(Setting("appr.pair"))) {
-			case 1: return af != tf;
-			case 2: return af == tf;
-			case 3: return tf;
-			case 4: return !af;
-			default: return true;
+			return DeDPairing::Allowed(static_cast<int>(Setting("appr.pairing") + 0.5f), PersonSex(a), PersonSex(t));
+		}
+
+		// S536 (the user: Saadia and Sigrid "held by quests" in a quiet field, no name in the log): only a scene that is
+		// playing holds an approach, and the log names the scene and its quest (once a minute per actor and scene).
+		// S547 (the user: Sigrid "had no excuse to suddenly stop"; a follower mod's gesture scene took her at her opener): small
+		// talk never holds or ends an approach. a_act: the running pair is taken out of it.
+		bool InQuestScene(RE::Actor* a, bool a_act = false)
+		{
+			auto* sc = a->GetCurrentScene();
+			if (!sc) return false;
+			if (SmallTalk(a, "an approach", a_act) == 1) return false;
+			const bool playing = sc->isPlaying && !sc->isShuttingDown;
+			static std::mutex lk;
+			static std::map<std::pair<std::uint32_t, std::uint32_t>, std::chrono::steady_clock::time_point> said;
+			std::lock_guard g(lk);
+			const auto now = std::chrono::steady_clock::now();
+			auto& last = said[{ a->GetFormID(), sc->GetFormID() }];
+			if (last.time_since_epoch().count() == 0 || now - last > std::chrono::seconds(60)) {
+				last = now;
+				auto* q = sc->parentQuest;
+				const auto file = [](const RE::TESForm* f) { const auto* x = f ? f->GetFile(0) : nullptr; return std::string(x ? x->GetFilename() : "?"); };
+				const auto str = [](const char* s) { return std::string(s && *s ? s : "-"); };
+				SKSE::log::info("{} SCENE-HOLD {}: scene {:08X} '{}' ({}) of quest {:08X} '{}' \"{}\" ({}), playing {}, shutting down {}, phase {} -> {} -- S536", kTag,
+					NameOf(a->GetFormID()), sc->GetFormID(), str(sc->GetFormEditorID()), file(sc), q ? q->GetFormID() : 0, q ? str(q->GetFormEditorID()) : "-",
+					q ? str(q->GetName()) : "-", file(q), sc->isPlaying, sc->isShuttingDown, static_cast<std::int32_t>(sc->currentPhaseIndex),
+					playing ? "an approach waits" : "not playing, ignored");
 			}
+			return playing;
 		}
 
 		// S490: why an actor cannot take part now ("" = free). a_busy: SkyrimNet's busy mark counts (an order skips it)
@@ -347,7 +412,7 @@ namespace DT
 			}
 			if (a->IsInRagdollState() || a->IsInKillMove()) return "knocked down or in a kill move";
 			if (a->IsInMidair()) return "in the air";
-			if (a->GetCurrentScene()) return "in a quest scene";
+			if (InQuestScene(a)) return "in a quest scene";
 			if (a_busy && PublicIsActorBusy && !a->IsPlayerRef() && PublicIsActorBusy(a->GetFormID())) return "marked busy in SkyrimNet";
 			return {};
 		}
@@ -418,7 +483,8 @@ namespace DT
 			if (std::string_view(a_use) == "forced" && !a_seize && Setting("appr.forced") < 0.5f) return out;
 			const bool opener = std::string_view(a_use) == "opener";
 			const bool player = a->IsPlayerRef();
-			const int gs = g_gsPolicy.load(), baka = g_bakaLevel.load();
+			const int gsWho = g_gsWho.load(), gsMen = g_gsMen.load(), baka = g_bakaPair.load();   // S544
+			const int as = player ? 0 : PersonSex(a), ts = player ? 0 : PersonSex(t);
 			std::lock_guard lk(g_mx);
 			for (const auto& m : g_methods) {
 				if (m.use != a_use || !MethodOn(m)) continue;
@@ -432,10 +498,10 @@ namespace DT
 				if (!player) {
 					bool ok = true;
 					if (m.owner == "gs-poses") {   // the one who poses: the target for 't' methods, else the approacher
-						RE::Actor* poser = m.flags.find('t') != std::string::npos ? t : a;
-						ok = gs == 2 || IsFemale(poser) || (gs == 1 && m.sexes.find_first_of("Mm") != std::string::npos);
+						const int poser = m.flags.find('t') != std::string::npos ? ts : as;
+						ok = DeDPairing::WhoAllowed(gsWho, poser) && (poser != 0 || gsMen == 1 || m.sexes.find_first_of("Mm") != std::string::npos);
 					} else if (m.owner == "baka") {
-						ok = baka == 3 || (baka == 1 && IsFemale(t)) || (baka == 2 && !IsFemale(a));
+						ok = DeDPairing::Allowed(baka, as, ts);
 					} else {
 						ok = IsFemale(a) ? m.sexes.find('F') != std::string::npos : m.sexes.find_first_of("Mm") != std::string::npos;
 					}
@@ -484,6 +550,51 @@ namespace DT
 			return out;
 		}
 
+		// S542 (the user): who is never taken by force by an NPC: a setting per tie, all on by default. Either one's tie counts;
+		// exes are no partners
+		std::string TieForbids(RE::Actor* a, RE::Actor* t)
+		{
+			const auto look = [](const std::vector<Tie>& a_ties, RE::Actor* a_other) -> std::string {
+				for (const auto* x : TiesTo(a_ties, a_other)) {
+					if (x->role == Role::Friend && Setting("aggr.tie.friend") >= 0.5f) return "friends";
+					if (x->role == Role::Ally && Setting("aggr.tie.ally") >= 0.5f) return "allies";
+					if (IsPartner(x->role) && Setting("aggr.tie.partner") >= 0.5f) return "partners";
+					if (CategoryOf(x->role) == Category::Family && Setting("aggr.tie.family") >= 0.5f) return "family";
+				}
+				return {};
+			};
+			if (auto w = look(TiesOf(a), t); !w.empty()) return w;
+			return look(TiesOf(t), a);
+		}
+
+		// S542 (the user): never out of a conversation: a line between the two in the last 2 minutes, or a line of the player's to
+		// nobody named in the last 20 s (the one it was meant for may still be thinking of an answer)
+		bool TalkingWithPlayer(std::uint32_t a_npc)
+		{
+			const double now = ProbeNow();
+			std::lock_guard lk(g_lx);
+			return std::any_of(g_said.begin(), g_said.end(), [&](const Said& x) {
+				const double ago = now - x.t;
+				if (x.who == kPlayer) return (x.to == a_npc && ago <= 120.0) || (x.to == 0 && ago <= 20.0);
+				return x.who == a_npc && x.to == kPlayer && ago <= 120.0;
+			});
+		}
+
+		// S542: what the two said to each other lately, for the force question
+		std::string LatelySaid(std::uint32_t a, std::uint32_t t)
+		{
+			std::vector<Said> got;
+			{
+				std::lock_guard lk(g_lx);
+				for (const auto& x : g_said)
+					if (!x.text.empty() && ((x.who == a && (x.to == t || x.to == 0)) || (x.who == t && (x.to == a || x.to == 0)))) got.push_back(x);
+			}
+			std::string s;
+			for (std::size_t i = got.size() > 8 ? got.size() - 8 : 0; i < got.size(); ++i)
+				s += std::format("{}{}: {}", s.empty() ? "" : "\n", NameOf(got[i].who), got[i].text);
+			return s;
+		}
+
 		RE::Actor* GuardNear(RE::Actor* a, float r)
 		{
 			if (auto* pl = RE::ProcessLists::GetSingleton(); pl && a)
@@ -519,14 +630,39 @@ namespace DT
 		std::string TargetKinkHint(std::uint32_t a_to, bool a_force)
 		{
 			std::string h;
-			if (a_force && HasKink(a_to, "cnc")) h += " They have a taste for consensual non-consent: they fight it, but part of them is thrilled.";
-			if (HasKink(a_to, "submissive")) h += " They are submissive by nature: part of them wants to give in.";
+			if (a_force && HasKink(a_to, "cnc")) h += " You have a taste for consensual non-consent: you fight it, but part of you is thrilled.";
+			if (HasKink(a_to, "submissive")) h += " You are submissive by nature: part of you wants to give in.";
 			return h;
 		}
 
-		bool Stronger(RE::Actor* a, RE::Actor* t)   // D-DT130: the Dominant kink, or DeDService's "feels stronger" (asked, then cached)
+		// S542: DomDescribe's text ("70 (trait 35, rank 0, level 5.0, combat 3.0, gender 0, extra 3.0)") read into a score without
+		// the trait and the total; asked each time, the answer is there from the next poll on
+		std::optional<Might> MightOf(RE::Actor* a)
 		{
-			if (HasKink(a->GetFormID(), "dominant")) return true;
+			const auto id = a->GetFormID();
+			VmCall("DeDService", "DomDescribe", [id](const Answer& r) {
+				if (r.text.find("(trait ") == std::string::npos) return;
+				Might m;
+				m.total = std::strtof(r.text.c_str(), nullptr);
+				for (const char* k : { "rank ", "level ", "combat ", "gender ", "extra " })
+					if (const auto p = r.text.find(k); p != std::string::npos) m.own += std::strtof(r.text.c_str() + p + std::string_view(k).size(), nullptr);
+				std::lock_guard lk(g_cx);
+				g_might[id] = m;
+			}, a);
+			std::lock_guard lk(g_cx);
+			const auto it = g_might.find(id);
+			return it == g_might.end() ? std::nullopt : std::optional<Might>(it->second);
+		}
+
+		// D-DT130; S542 (the user): the Dominant kink alone is not enough: such an NPC must be ahead by "Stronger by" with the
+		// trait's own points left out. With the dominance score switched off the kink lets the question be asked; the AI judges
+		bool Stronger(RE::Actor* a, RE::Actor* t)
+		{
+			if (HasKink(a->GetFormID(), "dominant")) {
+				if (!g_domOn.load()) return true;
+				const auto ma = MightOf(a), mt = MightOf(t);
+				return ma && mt && ma->own - mt->total >= g_domBy.load();
+			}
 			const auto key = (static_cast<std::uint64_t>(a->GetFormID()) << 32) | t->GetFormID();
 			VmCall("DeDService", "DomFeelsStronger", [key](const Answer& r) {
 				std::lock_guard lk(g_cx);
@@ -559,8 +695,10 @@ namespace DT
 			SKSE::log::info("{} approach: the LLM voices the player toward {} -- S490", kTag, NameOf(a_to));
 		}
 
-		void Say(std::uint32_t a_from, std::uint32_t a_to, const std::string& a_cue)
+		// S543: a_cue is stored and replayed by SkyrimNet: what happened, as a story fact. a_note is for the speaker's card only
+		void Say(std::uint32_t a_from, std::uint32_t a_to, const std::string& a_cue, const std::string& a_note = {})
 		{
+			CueNote(a_from, "What you say now is short, in your own words and voice." + a_note);
 			if (a_from == kPlayer) return SayPlayer(a_to, a_cue);   // S490: only with the setting; else the player speaks for themself
 			VmCall("SkyrimNetApi", "DirectNarration", [](const Answer&) {}, RE::BSFixedString(a_cue), Get(a_from), Get(a_to));
 		}
@@ -746,8 +884,8 @@ namespace DT
 			// S486 (D-DT99): with the owners' own cues held back, the approach says what happens, in the pair's voices
 			if (quiet && (m.use == "yes" || m.use == "forced") && !m.label.empty()) {   // S494c (F1): said once the action is seen to start
 				F->voice = F->aggr ?   // S494g (8.9.3 G1): a threat, an order or a taunt (draft)
-					std::format("{} {}. {} snarls something as they do it - a threat, an order or a taunt - in their own voice, short.", NameOf(F->from), m.label, NameOf(F->from)) :
-					std::format("{} {}. {} says something as they do it, in their own voice, short and in the moment.", NameOf(F->from), m.label, NameOf(F->from));
+					std::format("{} {}, with a threat on their lips.", NameOf(F->from), m.label) :
+					std::format("{} {}, with words to match{}.", NameOf(F->from), m.label, MannerClause(MannerFor::Approach, F->mannerFrom, F->from));   // S543
 				F->voiceAt = now + 2.0;
 				F->voiceTicket = F->mticket;
 			}
@@ -792,9 +930,19 @@ namespace DT
 						t = std::stoi(str);
 					} catch (...) {
 					}
+					Order o{ s ? s->GetFormID() : 0, static_cast<std::uint32_t>(t) };
+					if (const auto f = Split(str, '|'); f.size() >= 2 && Lower(Trim(f[1])) == "own") {   // S534: the test order
+						const auto fw = f.size() >= 3 ? Trim(f[2]) : std::string{};
+						o.ownFw = fw == "1" ? 1 : fw == "2" ? 2 : 0;
+						o.ownForced = f.size() >= 4 && Lower(Trim(f[3])) == "forced";
+						if (!o.ownFw) {
+							SKSE::log::info("{} approach test order not understood: '{}' -- S534", kTag, str);
+							t = 0;
+						}
+					}
 					if (s && t) {
 						std::lock_guard lk(g_ax);
-						g_starts.emplace_back(s->GetFormID(), static_cast<std::uint32_t>(t));
+						g_starts.push_back(o);
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -992,12 +1140,22 @@ namespace DT
 				if (cat == Category::Family) {
 					score += 20;
 					why.push_back("a forbidden pull toward family");
+				} else if (IsEx(x->role)) {   // S540: an ex is no partner, but no stranger either (draft text)
+					score += 10;
+					why.push_back("they used to be together");
 				} else if (cat == Category::Romance) {
 					score += 30;
 					why.push_back("they are together");
 				} else if (x->role == Role::Friend || x->role == Role::Ally) {
 					score += 15;
 				}
+			}
+			// S540: Lovers Ledger: past partners find their way back more easily (read now, used from the next poll on)
+			LedgerAsk(a->GetFormID(), t->GetFormID(), "");
+			if (const auto h = LedgerSays(a->GetFormID(), t->GetFormID()); h.known && h.times > 0) {
+				score += h.times > 5 ? 10 : 5;
+				if (std::none_of(ties.begin(), ties.end(), [](const Tie* x) { return CategoryOf(x->role) == Category::Romance; }))
+					why.push_back("they have slept together before");   // draft text
 			}
 			FactsRead(t);   // the target's tattoo and cum (read now, used from the next poll on)
 			const auto& f = FactsOf(t->GetFormID());
@@ -1065,6 +1223,18 @@ namespace DT
 		{
 			F->stage = s;
 			F->since = now;
+		}
+
+		// S543: one question's answer by its id (a decision with two questions); a_bare = the single answer, the fallback
+		std::string Picked(const Reply& r, const char* a_id, const std::string& a_bare = {})
+		{
+			try {
+				const auto j = nlohmann::json::parse(r.json.empty() ? "{}" : r.json);
+				if (j.is_object() && j.contains("answers") && j["answers"].is_object() && j["answers"].contains(a_id) && j["answers"][a_id].is_object())
+					if (auto s = Trim(j["answers"][a_id].value("choice", std::string{})); !s.empty()) return s;   // rule 9
+			} catch (...) {
+			}
+			return a_bare;
 		}
 
 		bool Ask(const char* a_template, const nlohmann::json& a_ctx, const char* a_kind)
@@ -1149,8 +1319,8 @@ namespace DT
 				Score(a, t, why, ties, false);
 				const std::string an = NameOf(a), tn = NameOf(t);
 				std::string cue = F->attempt <= 1 ?
-					std::format("{} has walked up to {} because {} wants {} right now. {} makes that plain, in their own voice, as bold and lewd as fits them.", an, tn, an, tn, an) :
-					std::format("{} does not give up on {} yet and tries once more, another way, in their own voice.", an, tn);
+					std::format("{} has walked up to {}, wanting {} right now, and makes that plain{}.", an, tn, tn, MannerClause(MannerFor::Approach, F->mannerFrom, F->from)) :   // S543
+					std::format("{} does not give up on {} yet and tries once more, another way.", an, tn);
 				if (!why.empty()) cue += std::format(" On their mind: {}.", why);
 				// S485 (DT-6b): the method starts with the words, so the words and the body agree (8.3)
 				if (m && !m->label.empty()) cue += std::format(" As they speak, {} {}.", an, m->label);
@@ -1249,7 +1419,8 @@ namespace DT
 		}
 
 		std::string PlaceText(RE::Actor* a);
-		void OwnScene();
+		void OwnScene(const char* a_reason);
+		bool OwnBarred(std::uint32_t a_from, std::uint32_t a_to);   // S534
 		void Walk();
 		void Teleport(const char* a_why);
 		void Arrive(double now);
@@ -1261,6 +1432,7 @@ namespace DT
 			auto* a = Get(F->from);
 			auto* t = Get(F->to);
 			if (!a || !t || a->IsChild() || t->IsChild()) return Clear("an actor is gone");   // R0
+			if (SceneHas(F->from, F->to)) return Clear("one of them is already in a scene");   // S534: before Baka's hand-off too
 			if (!F->scenePicked) F->tag = PickSceneTag();   // S494
 			// S494c (the user, F6): with the player in it, the scene of the type, or the usual scene popup
 			if ((F->from == kPlayer || F->to == kPlayer) && !F->tag.empty() && !F->scenePicked) {
@@ -1275,6 +1447,11 @@ namespace DT
 					return Stage_(Stage::Popup, now);
 				}
 			}
+			// S534: Baka's hand-off, or why not
+			auto hand = Find("scene", "scene");
+			if (hand && !MethodOn(*hand)) hand.reset();
+			const char* own = F->ownFw ? "test" : F->direct ? "popup" : !hand ? "no Baka" : nullptr;
+			if (own && OwnBarred(F->from, F->to)) return Clear("the own start was refused");   // before anyone is told of the scene
 			AStage(6, now);
 			StageEvent(std::format("{} and {} go further: the approach turns into sex.", NameOf(a), NameOf(t)));
 			if (F->focus) {   // 8.8.5: the approach's queued lines are dropped (no repeats in the scene)
@@ -1290,12 +1467,12 @@ namespace DT
 			}
 			UnholdAll();   // S489: the frameworks place the actors themselves
 			Unlock("the approach's own scene starts");   // S490
-			if (auto m = Find("scene", "scene"); m && MethodOn(*m) && !F->direct) {
-				RunMethod(*m, now);
+			if (!own) {
+				RunMethod(*hand, now);
 				Stage_(Stage::Handoff, now);
 				return;
 			}
-			OwnScene();
+			OwnScene(own);
 		}
 
 		// ---- S486 (D-DT97): Dirty Talk's own start: SkyrimNet-SexLab / OStimNet first, SexLab / OStim directly last ----
@@ -1305,49 +1482,132 @@ namespace DT
 			std::string   tag, tags;
 			bool          forced = false;
 			int           fw = 1;
+			std::uint32_t ticket = 0;   // S534: the flight, for an answer that ends it
 		};
+
+		// S534 (part C): may Dirty Talk start a scene itself now? Asked before every own start, SexLab too: the popup's choice,
+		// a silent Baka and a game without Baka never ask Baka's guards.
+		constexpr float kFightNear = 3000.0f;   // Baka's fCombatOverRadius
+
+		bool LiveFight(RE::Actor* x)   // Baka's _HasLiveCombatTarget: the combat flag alone lingers
+		{
+			if (!x || x->IsDead() || !x->IsInCombat()) return false;
+			const auto foe = x->GetActorRuntimeData().currentCombatTarget.get();
+			if (!foe || foe->IsDead() || foe->IsDisabled() || DeDDownedNow(foe->GetFormID()) || FactsOf(foe->GetFormID()).onGround) return false;
+			auto* st = foe->AsActorState();
+			return !(st && st->IsBleedingOut());
+		}
+
+		std::uint32_t FightNearPlayer()   // who fights, 0 = nobody
+		{
+			auto* pc = RE::PlayerCharacter::GetSingleton();
+			if (!pc) return 0;
+			if (LiveFight(pc)) return kPlayer;
+			if (auto* pl = RE::ProcessLists::GetSingleton())
+				for (auto& h : pl->highActorHandles) {
+					auto o = h.get();
+					if (o && o.get() != pc && o->GetPosition().GetDistance(pc->GetPosition()) < kFightNear && LiveFight(o.get())) return o->GetFormID();
+				}
+			return 0;
+		}
+
+		bool OwnBarred(std::uint32_t a_from, std::uint32_t a_to)   // true = logged, nothing may start
+		{
+			auto* a = Get(a_from);
+			auto* t = Get(a_to);
+			std::string guard, more;
+			if (!a || !t) guard = "a missing actor";
+			else if (a->IsChild() || t->IsChild()) guard = "child";   // R0
+			else if (SceneHas(a_from, a_to)) guard = "scene";
+			else if (a_from == kPlayer || a_to == kPlayer) {
+				if (const auto who = FightNearPlayer()) {
+					guard = "fight";
+					more = std::format(" ({} has a living combat target)", NameOf(who));
+				}
+			}
+			if (guard.empty()) return false;
+			SKSE::log::info("{} approach own start: refused by {}, nothing started{} -- S534", kTag, guard, more);
+			return true;
+		}
+
+		// the same for a start that comes later (after another script's answer): the flight ends with it
+		bool JobBarred(const SceneJob& j)
+		{
+			if (!OwnBarred(j.from, j.to)) return false;
+			Post({ j.ticket, "own", "refused", {}, true, {} });
+			return true;
+		}
+
+		void OStimQuick(const SceneJob& j);
+
+		// S534 (part B): the shared OStim start in the core (DeD_OStimStart.psc) works out the victim, the order, the scene and
+		// OStimNet's claim. Not there, or an answer that is no number: OThread.QuickStart
+		void OStimPair(const SceneJob& j)
+		{
+			const auto fallback = [j] {
+				SKSE::log::info("{} approach own start: shared script not reachable -> OThread.QuickStart -- S534", kTag);
+				OStimQuick(j);
+			};
+			const bool sent = VmCall("DeD_OStimStart", "StartPair", [j, fallback](const Answer& r) {
+				if (!r.isInt) return fallback();
+				if (r.number < 0) {
+					SKSE::log::info("{} approach own start: OStim started nothing ({}) acting={} other={} forced={} type='{}' -- S534", kTag, r.number, NameOf(j.from), NameOf(j.to),
+						j.forced ? 1 : 0, j.tag);
+					return Post({ j.ticket, "own", "none", {}, true, {} });
+				}
+				SKSE::log::info("{} approach own start: OStim thread {} acting={} other={} forced={} type='{}' -- S534", kTag, r.number, NameOf(j.from), NameOf(j.to), j.forced ? 1 : 0, j.tag);
+			}, Get(j.from), Get(j.to), static_cast<bool>(j.forced), RE::BSFixedString(j.tag.c_str()));
+			if (!sent) fallback();
+		}
 
 		void DirectScene(const SceneJob& j)
 		{
 			auto* a = Get(j.from);
 			auto* t = Get(j.to);
 			if (!a || !t) return;
-			if (j.fw == 1) {
-				VmCall("SexLabUtil", "GetAPI", [j](const Answer& r) {
-					auto* a = Get(j.from);
-					auto* t = Get(j.to);
-					if (!r.object || !a || !t) {
-						SKSE::log::info("{} approach scene -> SexLab failed (no API) -- S486", kTag);
-						return;
-					}
-					VmCallOn(r.object, "QuickStart", [j](const Answer& q) {
-						SKSE::log::info("{} approach scene {} + {} -> SexLab directly {} -- S486", kTag, NameOf(j.from), NameOf(j.to), q.forms.empty() || !q.forms[0] ? "failed" : "started");
-					}, a, t, static_cast<RE::Actor*>(nullptr), static_cast<RE::Actor*>(nullptr), static_cast<RE::Actor*>(nullptr), j.forced ? t : static_cast<RE::Actor*>(nullptr),
-						RE::BSFixedString("DeDDirtyTalk"), RE::BSFixedString(j.tags.c_str()));
-				});
-			} else {
-				std::vector<RE::Actor*> actors{ a, t };
-				if (IsFemale(a) && !IsFemale(t)) actors = { t, a };   // OStim's first actor is the man
-				const auto quick = [j](std::vector<RE::Actor*> a_actors, std::string a_scene) {
-					VmCall("OThread", "QuickStart", [j, a_scene](const Answer& q) {
-						SKSE::log::info("{} approach scene {} + {} -> OStim directly {} (thread {}, scene '{}') -- S494", kTag, NameOf(j.from), NameOf(j.to),
-							q.number >= 0 ? "started" : "failed", q.number, a_scene);
-					}, a_actors, RE::BSFixedString(a_scene.c_str()), static_cast<RE::TESObjectREFR*>(nullptr));
-				};
-				if (j.tag.empty()) return quick(actors, "");
-				// S494 (the user): the scene of that type: OStim's scene tags for cowgirl, its actions for the rest
-				const auto done = [j, actors, quick](const Answer& r) {
-					SKSE::log::info("{} approach scene: OStim scene for '{}': '{}' -- S494", kTag, j.tag, r.text.empty() ? std::string("none, any scene") : r.text);
-					quick(actors, r.text);
-				};
-				if (j.tag == "cowgirl")
-					VmCall("OLibrary", "GetRandomSceneWithAnySceneTagCSV", done, actors, RE::BSFixedString("cowgirl,reversecowgirl"));
-				else if (j.tag == "doggy")   // S518
-					VmCall("OLibrary", "GetRandomSceneWithAnySceneTagCSV", done, actors, RE::BSFixedString("doggystyle,doggy"));
-				else {
-					const std::string act = j.tag == "vaginal" ? "vaginalsex" : j.tag == "anal" ? "analsex" : j.tag == "boobjob" ? "boobjob" : IsFemale(t) ? "cunnilingus" : "blowjob";
-					VmCall("OLibrary", "GetRandomSceneWithAction", done, actors, RE::BSFixedString(act.c_str()));
+			if (j.fw == 2) return OStimPair(j);
+			if (JobBarred(j)) return;   // S534
+			VmCall("SexLabUtil", "GetAPI", [j](const Answer& r) {
+				auto* a = Get(j.from);
+				auto* t = Get(j.to);
+				if (!r.object || !a || !t) {
+					SKSE::log::info("{} approach scene -> SexLab failed (no API) -- S486", kTag);
+					return;
 				}
+				VmCallOn(r.object, "QuickStart", [j](const Answer& q) {
+					SKSE::log::info("{} approach scene {} + {} -> SexLab directly {} -- S486", kTag, NameOf(j.from), NameOf(j.to), q.forms.empty() || !q.forms[0] ? "failed" : "started");
+				}, a, t, static_cast<RE::Actor*>(nullptr), static_cast<RE::Actor*>(nullptr), static_cast<RE::Actor*>(nullptr), j.forced ? t : static_cast<RE::Actor*>(nullptr),
+					RE::BSFixedString("DeDDirtyTalk"), RE::BSFixedString(j.tags.c_str()));
+			});
+		}
+
+		// OStim without the shared script (S486 / S494): ordered by sex only, no claim
+		void OStimQuick(const SceneJob& j)
+		{
+			auto* a = Get(j.from);
+			auto* t = Get(j.to);
+			if (!a || !t || JobBarred(j)) return;   // S534
+			std::vector<RE::Actor*> actors{ a, t };
+			if (IsFemale(a) && !IsFemale(t)) actors = { t, a };   // OStim's first actor is the man
+			const auto quick = [j](std::vector<RE::Actor*> a_actors, std::string a_scene) {
+				VmCall("OThread", "QuickStart", [j, a_scene](const Answer& q) {
+					SKSE::log::info("{} approach scene {} + {} -> OStim directly {} (thread {}, scene '{}') -- S494", kTag, NameOf(j.from), NameOf(j.to),
+						q.isInt && q.number >= 0 ? "started" : "failed", q.isInt ? q.number : -1, a_scene);
+				}, a_actors, RE::BSFixedString(a_scene.c_str()), static_cast<RE::TESObjectREFR*>(nullptr));
+			};
+			if (j.tag.empty()) return quick(actors, "");
+			// S494 (the user): the scene of that type: OStim's scene tags for cowgirl, its actions for the rest
+			const auto done = [j, actors, quick](const Answer& r) {
+				SKSE::log::info("{} approach scene: OStim scene for '{}': '{}' -- S494", kTag, j.tag, r.text.empty() ? std::string("none, any scene") : r.text);
+				quick(actors, r.text);
+			};
+			if (j.tag == "cowgirl")
+				VmCall("OLibrary", "GetRandomSceneWithAnySceneTagCSV", done, actors, RE::BSFixedString("cowgirl,reversecowgirl"));
+			else if (j.tag == "doggy")   // S518
+				VmCall("OLibrary", "GetRandomSceneWithAnySceneTagCSV", done, actors, RE::BSFixedString("doggystyle,doggy"));
+			else {
+				const std::string act = j.tag == "vaginal" ? "vaginalsex" : j.tag == "anal" ? "analsex" : j.tag == "boobjob" ? "boobjob" : IsFemale(t) ? "cunnilingus" : "blowjob";
+				VmCall("OLibrary", "GetRandomSceneWithAction", done, actors, RE::BSFixedString(act.c_str()));
 			}
 		}
 
@@ -1370,7 +1630,7 @@ namespace DT
 		{
 			auto* a = Get(j.from);
 			auto* t = Get(j.to);
-			if (!a || !t) return;
+			if (!a || !t || JobBarred(j)) return;   // S534
 			const std::string intent = j.forced ? "sexual assault" : "sexual activities";
 			const std::string style = j.forced ? "forcefully" : "normally";
 			auto* victim = j.forced ? t : nullptr;
@@ -1396,19 +1656,51 @@ namespace DT
 			}, RE::BSFixedString("SkyrimNet_SexLab_Action_Start"));
 		}
 
-		void OwnScene()
+		// S534 (part D): which framework: the test order, Dirty Talk's own setting, Baka's Scene Framework (while Baka is there),
+		// SkyrimNet-SexLab's player-scene switch, SexLab first. What is not installed is skipped. 0 = none installed
+		int PickFramework(std::string& a_from)
+		{
+			const bool sl = HasPlugin("SexLab.esm"), os = HasPlugin("OStim.esp");
+			const auto has = [&](int fw) { return (fw == 1 && sl) || (fw == 2 && os); };
+			if (has(F->ownFw)) {
+				a_from = "test order";
+				return F->ownFw;
+			}
+			if (const int fw = static_cast<int>(Setting("appr.fw")); has(fw)) {
+				a_from = "own setting";
+				return fw;
+			}
+			// the stored value outlives Baka in a save: it counts only while Baka registered its scene method
+			if (const auto m = Find("scene", "scene"); m && m->owner == "baka" && has(g_bakaFw.load())) {
+				a_from = "Baka";
+				return g_bakaFw.load();
+			}
+			if ((F->from == kPlayer || F->to == kPlayer) && HasPlugin("SkyrimNet_SexLab.esp")) {   // as Baka's _PlayerSceneOwner: 0 SexLab, 1 OStim
+				auto* d = RE::TESDataHandler::GetSingleton();
+				if (auto* g = d ? d->LookupForm<RE::TESGlobal>(0x808, "SkyrimNet_SexLab.esp") : nullptr) {
+					const int owner = static_cast<int>(g->value);
+					const int fw = owner == 0 ? 1 : owner == 1 ? 2 : 0;
+					if (has(fw)) {
+						a_from = "player switch";
+						return fw;
+					}
+				}
+			}
+			a_from = "default";
+			return sl ? 1 : os ? 2 : 0;
+		}
+
+		void OwnScene(const char* a_reason)
 		{
 			Release();
 			UnholdAll();   // S489
-			SceneJob j{ F->from, F->to, F->tag, SexLabTags(F->tag, F->forced, Get(F->to) && !IsFemale(Get(F->to))), F->forced, 1 };
-			auto* a = Get(j.from);
-			auto* t = Get(j.to);
-			if (!a || !t || a->IsChild() || t->IsChild()) return Clear("an actor is gone");   // R0
-			const bool sl = HasPlugin("SexLab.esm"), os = HasPlugin("OStim.esp");
-			int fw = static_cast<int>(Setting("appr.fw"));
-			if (fw == 0) fw = sl ? 1 : os ? 2 : 0;
-			if (fw == 1 && !sl) fw = os ? 2 : 0;
-			if (fw == 2 && !os) fw = sl ? 1 : 0;
+			if (OwnBarred(F->from, F->to)) return Clear("the own start was refused");   // S534 (R0 in it)
+			if (F->ownForced) F->forced = true;   // S534: the test order's forced start
+			SceneJob j{ F->from, F->to, F->tag, SexLabTags(F->tag, F->forced, Get(F->to) && !IsFemale(Get(F->to))), F->forced, 1, F->ticket };
+			std::string source;
+			const int fw = PickFramework(source);
+			if (fw != 0)
+				SKSE::log::info("{} approach own start: framework {} from {}, reason {} -- S534", kTag, fw == 1 ? "SexLab" : "OStim", source, a_reason);
 			if (fw == 0) {
 				SKSE::log::info("{} approach scene: neither SexLab nor OStim is installed -- S484", kTag);
 				return Clear("no framework");
@@ -1417,10 +1709,12 @@ namespace DT
 			if (PublicClearActorBusy && j.from != kPlayer) PublicClearActorBusy(j.from);
 			if (PublicClearActorBusy && j.to != kPlayer) PublicClearActorBusy(j.to);
 			const std::string pos = j.tag;   // S494: cowgirl asked for as itself (no match -> SexLab directly with the Cowgirl tag)
-			if (F->direct) {   // S494c (F6): the player picked the scene of the type: straight to SexLab / OStim, no integration popup
+			if (fw == 2) {   // S534: always the shared start; OStimNet's StartOstimSex is not used (its parameters change by version)
+				OStimPair(j);
+			} else if (F->direct) {   // S494c (F6): the player picked the scene of the type: straight to SexLab, no integration popup
 				SKSE::log::info("{} approach scene: the player picked '{}': started directly -- S494c", kTag, j.tag);
 				DirectScene(j);
-			} else if (fw == 1 && HasPlugin("SkyrimNet_SexLab.esp")) {
+			} else if (HasPlugin("SkyrimNet_SexLab.esp")) {
 				if (pos.empty()) {
 					SexLabIntegration(j, "");
 				} else {
@@ -1432,15 +1726,6 @@ namespace DT
 						SexLabIntegration(j, r.text);
 					}, RE::BSFixedString(pos.c_str()), 2);
 				}
-			} else if (fw == 2 && HasPlugin("TT_OStimNet.esp") && pos != "cowgirl") {   // S494: cowgirl through OStim's own scene tags
-				std::string act = pos == "vaginal" || pos == "doggy" ? "vaginalsex" : pos == "anal" ? "analsex" : pos == "oral" ? (IsFemale(t) ? "cunnilingus" : "blowjob")
-				                : pos == "boobjob" ? "boobjob" : "";   // S518
-				const std::string intent = j.forced ? "aggressive" : "lustful";
-				std::vector<RE::Actor*> dom{ a }, subs{ t };
-				VmCall("TTON_OStimIntegration", "StartOstimSex", [j](const Answer& r) {
-					SKSE::log::info("{} approach scene {} + {} -> OStimNet thread {} -- S486", kTag, NameOf(j.from), NameOf(j.to), r.number);
-					if (r.number < 0) DirectScene(j);
-				}, dom, subs, RE::BSFixedString(act.c_str()), RE::BSFixedString(""), RE::BSFixedString(intent.c_str()));
 			} else {
 				DirectScene(j);
 			}
@@ -1547,19 +1832,20 @@ namespace DT
 			AStage(5, now);
 			if (!a_unclear) StageEvent(std::format("{} turns {} down.", NameOf(F->to), NameOf(F->from)));
 			if (auto* o = Setting("appr.onlookers") >= 0.5f && !a_unclear ? StakeOnlooker() : nullptr) {   // R3: a refusal in public is worth a reaction
-				Say(o->GetFormID(), F->from, std::format("{} saw {} turn {} down and reacts to it, briefly, in their own voice.", NameOf(o), NameOf(F->to), NameOf(F->from)));
+				Say(o->GetFormID(), F->from, std::format("{} saw {} turn {} down and has something to say about it.", NameOf(o), NameOf(F->to), NameOf(F->from)));
 				SKSE::log::info("{} approach turn -> {} (onlooker with a stake) at the refusal -- S494", kTag, NameOf(o));
 			}
 			if (F->from == kPlayer) return PlayerPickReaction(now);   // S486: the player decides with a popup
 			if (F->attempt >= cap) {
 				SKSE::log::info("{} approach refused -> accept (attempt cap {}) -- S484", kTag, cap);
-				Say(F->from, F->to, std::format("{} takes the no in their own way - graceful, sulky or teasing, as fits who they are - and lets it go.", NameOf(F->from)));
+				Say(F->from, F->to, std::format("{} takes the no and lets it go{}.", NameOf(F->from), MannerClause(MannerFor::LetGo, {}, F->from)));
 				return Clear("refused, cap reached");
 			}
 			json ctx{ { "approacherId", F->from }, { "approacherName", NameOf(F->from) }, { "targetName", NameOf(F->to) }, { "opener", F->opener },
 				{ "reply", F->reply }, { "unclear", a_unclear }, { "attempt", F->attempt }, { "attemptsLeft", cap - F->attempt }, { "forced", json::array() } };
 			for (const auto& m : Eligible("forced", Get(F->from), Get(F->to)))   // S485 (DT-6b): Baka's forced methods, when on
 				ctx["forced"].push_back({ { "key", m.id }, { "text", m.label } });
+			ctx["nature"] = NatureText(F->from, false);   // S543
 			if (!Ask("ded_dirty_talk/approach_refused", ctx, "refused")) return Clear("the refusal decision was not sent");
 			Stage_(Stage::Refused, now);
 		}
@@ -1596,12 +1882,10 @@ namespace DT
 				SKSE::log::info("{} approach G0 closing in: {} -> {} (aggressive, seize {}) -- S494g", kTag, NameOf(a), NameOf(t), F->seizeId.empty() ? std::string("-") : F->seizeId);
 				StageEvent(std::format("{} drops what they were doing and closes in on {} with a hard, hungry look.", NameOf(a), NameOf(t)));
 				if (Setting("appr.narrate") >= 0.5f)
-					TurnsNarrate(std::format("The narrator describes, in one or two present-tense sentences with no dialogue, {} closing in on {} with menace - no flirting, only intent - and {} sensing it too late.",
+					TurnsNarrate(std::format("{} closes in on {} with menace, no flirting, only intent; {} senses it too late.",
 						NameOf(a), NameOf(t), NameOf(t)));
 			} else if (Setting("appr.narrate") >= 0.5f) {   // D-DT121 / D-DT123: one dedicated narrator line
-				const auto place = PlaceText(a);
-				const bool told = TurnsNarrate(std::format("The narrator describes, in one or two present-tense sentences with no dialogue, {} crossing{} toward {} with unmistakable intent, and {} noticing.",
-					NameOf(a), place.empty() ? "" : " the room " + place, NameOf(t), NameOf(t)));
+				const bool told = TurnsNarrate(std::format("{} heads toward {} with unmistakable intent, and {} notices.", NameOf(a), NameOf(t), NameOf(t)));
 				SKSE::log::info("{} approach walk-over narration {} -- S494", kTag, told ? "sent" : "skipped (no narrator yet)");
 			}
 			F->walkStart = now;
@@ -1646,7 +1930,6 @@ namespace DT
 			SKSE::log::info("{} approach walk {} -> {}: {} (after {:.0f} s); teleported in front of them -- S489 S494i", kTag, NameOf(a), NameOf(t), a_why, walked);
 		}
 
-		void OwnScene();
 		void StartScene(double now);
 
 		// ---- S494g (AG-1, 8.9.3): G1 the seize, G2 the struggle, G3 the outcome ----
@@ -1676,7 +1959,7 @@ namespace DT
 			RE::Actor* guard = GuardNear(t, 1500.0f);
 			if (Setting("aggr.witness") >= 0.5f) {   // D-DT134: a witness with a stake, or a guard, steps in (a setting, off by default)
 				if (auto* w = StakeOnlooker() ? StakeOnlooker() : guard) {
-					Say(w->GetFormID(), F->from, std::format("{} sees {} grab {} by force and steps in to stop it, in their own voice.", NameOf(w), NameOf(a), NameOf(t)));
+					Say(w->GetFormID(), F->from, std::format("{} sees {} grab {} by force and steps in to stop it.", NameOf(w), NameOf(a), NameOf(t)));
 					SKSE::log::info("{} approach seize: {} steps in -- S494g", kTag, NameOf(w));
 				}
 			}
@@ -1687,7 +1970,7 @@ namespace DT
 						SKSE::log::info("{} approach seize: {} saw it: a bounty of 40 for assault -- S494g", kTag, NameOf(guard));
 					}
 				} else {
-					Say(guard->GetFormID(), F->from, std::format("{}, a guard, saw {} attack {} and confronts {} about it, in their own voice.", NameOf(guard), NameOf(a), NameOf(t), NameOf(a)));
+					Say(guard->GetFormID(), F->from, std::format("{}, a guard, saw {} attack {} and confronts {} about it.", NameOf(guard), NameOf(a), NameOf(t), NameOf(a)));
 					SKSE::log::info("{} approach seize: {} saw it and confronts {} -- S494g", kTag, NameOf(guard), NameOf(a));
 				}
 			}
@@ -1705,10 +1988,11 @@ namespace DT
 			AStage(5, now);
 			StageEvent(std::format("{} breaks free of {}.", NameOf(F->to), NameOf(F->from)));
 			if (Setting("appr.narrate") >= 0.5f)
-				TurnsNarrate(std::format("The narrator describes, in one present-tense sentence with no dialogue, {} tearing free of {}'s grip.", NameOf(F->to), NameOf(F->from)));
+				TurnsNarrate(std::format("{} tears free of {}'s grip.", NameOf(F->to), NameOf(F->from)));
 			if (F->to != kPlayer || PlayerVoiced())
-				Say(F->to, F->from, std::format("{} has just broken free of {}, who tried to take them by force. {} answers it in their own voice, as fits who they are - fleeing, fighting back, scolding or calling for help.{}",
-					NameOf(F->to), NameOf(F->from), NameOf(F->to), F->aggr && HasKink(F->to, "cnc") ? " Part of them was thrilled, which they may or may not let show." : ""));   // S494k
+				Say(F->to, F->from, std::format("{} has just broken free of {}, who tried to take them by force.", NameOf(F->to), NameOf(F->from)),
+					std::string(" Flee, fight back, scold or call for help, as fits who you are.") +
+						(F->aggr && HasKink(F->to, "cnc") ? " Part of you was thrilled, which you may or may not let show." : ""));   // S494k
 			SKSE::log::info("{} approach G3 escaped: {} broke free of {} -- S494g", kTag, NameOf(F->to), NameOf(F->from));
 			Clear("the target broke free of the seize");
 		}
@@ -1717,7 +2001,7 @@ namespace DT
 		{
 			StageEvent(std::format("{} overpowers {}.", NameOf(F->from), NameOf(F->to)));
 			if (Setting("appr.narrate") >= 0.5f)
-				TurnsNarrate(std::format("The narrator describes, in one present-tense sentence with no dialogue, {} overpowering {}.", NameOf(F->from), NameOf(F->to)));
+				TurnsNarrate(std::format("{} overpowers {}.", NameOf(F->from), NameOf(F->to)));
 			SKSE::log::info("{} approach G3 won: {} overpowered {}; Baka's escalate window follows -- S494g", kTag, NameOf(F->from), NameOf(F->to));
 			Clear("the seize won (Baka's escalate window)");
 		}
@@ -1770,6 +2054,7 @@ namespace DT
 				{ "arousal", arousal }, { "ties", a_ties }, { "kinks", KinkText(F->from) }, { "place", PlaceText(a) }, { "public", PublicHere(a) },
 				{ "timeOfDay", TimeText() }, { "nearby", Nearby(a, t) }, { "targetState", "" }, { "reasons", a_why }, { "ordered", F->manual } };
 			// S494m (D-DT150): committed elsewhere is context, never a filter (draft text)
+			ctx["nature"] = NatureText(F->from, false);   // S543: for the manner question
 			ctx["standing"] = CommitStanding(a, t);
 			ctx["targetStanding"] = CommitStanding(t, a);
 			const auto& f = FactsOf(F->to);
@@ -1808,6 +2093,19 @@ namespace DT
 		{
 			auto* a = Get(F->from);
 			auto* t = Get(F->to);
+			F->why = a_why;
+			F->ties = a_ties;
+			if (F->aggr) {   // S542 (AG-2's question): force is asked as force; a no goes on to the ordinary question
+				int arousal = 0;
+				ArousalColumn(a->GetFormID(), arousal);
+				const auto talk = LatelySaid(F->from, F->to);
+				const json ctx{ { "approacherId", F->from }, { "targetId", F->to }, { "targetName", NameOf(t) }, { "targetIsPlayer", t->IsPlayerRef() },
+					{ "arousal", arousal }, { "ties", a_ties }, { "kinks", KinkText(F->from) }, { "place", PlaceText(a) }, { "public", PublicHere(a) },
+					{ "timeOfDay", TimeText() }, { "nearby", Nearby(a, t) }, { "standing", CommitStanding(a, t) }, { "talk", talk } };
+				SKSE::log::info("{} approach force question: {} -> {} (ties '{}', {} characters of talk) -- S542", kTag, NameOf(a), NameOf(t), a_ties, talk.size());
+				if (!Ask("ded_dirty_talk/approach_force", ctx, "force")) return Clear("the force decision was not sent");
+				return Stage_(Stage::Deciding, now);
+			}
 			if (!Ask("ded_dirty_talk/approach", DecisionCtx(a, t, a_why, a_ties), "approach")) return Clear("the decision was not sent");
 			Stage_(Stage::Deciding, now);
 		}
@@ -1826,12 +2124,12 @@ namespace DT
 			if (what == "answer") {   // the player's answer by popup (D-DT102)
 				if (b == 0) {
 					F->reply = "(accepts the attentions)";
-					Say(F->to, F->from, std::format("{} accepts {}'s advance, in their own voice.", NameOf(F->to), NameOf(F->from)));   // S490: appr.pcvoiceto
+					Say(F->to, F->from, std::format("{} accepts {}'s advance.", NameOf(F->to), NameOf(F->from)));   // S490: appr.pcvoiceto
 					return Accepted(now);
 				}
 				if (b == 1) {
 					F->reply = "(rejects the imprudent advance)";
-					Say(F->to, F->from, std::format("{} turns down {}'s advance, in their own voice.", NameOf(F->to), NameOf(F->from)));   // S490: appr.pcvoiceto
+					Say(F->to, F->from, std::format("{} turns down {}'s advance.", NameOf(F->to), NameOf(F->from)));   // S490: appr.pcvoiceto
 					Say(F->from, F->to, std::format("{} turns down {}'s advance.", NameOf(F->to), NameOf(F->from)));
 					return OnRefused(now, false);
 				}
@@ -1948,8 +2246,36 @@ namespace DT
 				}
 				return Clear("decision failed");
 			}
-			const std::string ans = Lower(Trim(r.answer));   // rule 9
+			const std::string bare = r.kind == "reply" ? Picked(r, "answer", Trim(r.answer)) : r.kind == "refused" ? Picked(r, "next", Trim(r.answer)) : Trim(r.answer);
+			const std::string ans = Lower(bare);   // rule 9; S543: two questions, read by id
 			if (r.kind == "popup") return Popup_(r, now);
+			if (r.kind == "force" && F->stage == Stage::Deciding) {   // S542
+				bool yes = ans == "true" || ans == "yes";
+				try {
+					const auto j = json::parse(r.json.empty() ? "{}" : r.json);
+					if (j.is_object() && j.contains("answers") && j["answers"].is_object() && j["answers"].contains("force") && j["answers"]["force"].is_object()) {
+						const auto& q = j["answers"]["force"];
+						if (q.contains("noul") && q["noul"].is_number()) yes = q["noul"].get<float>() >= 0.5f;
+						else if (q.contains("noul") && q["noul"].is_boolean()) yes = q["noul"].get<bool>();
+						else if (q.contains("choice") && q["choice"].is_string()) yes = Lower(Trim(q["choice"].get<std::string>())) == "yes";
+					}
+				} catch (...) {
+				}
+				auto* a = Get(F->from);
+				auto* t = Get(F->to);
+				if (!a || !t || !FreeWhy(a).empty()) return Clear("no longer free");
+				std::string held = yes ? TieForbids(a, t) : std::string{};   // asked again: things may have changed meanwhile
+				if (yes && held.empty() && F->to == kPlayer && TalkingWithPlayer(F->from)) held = "talking with the player";
+				const auto ss = yes && held.empty() ? Seizes(a, t) : std::vector<Method>{};
+				SKSE::log::info("{} approach force decision {} -> {}: {}{} -- S542", kTag, NameOf(a), NameOf(t), yes ? "yes" : "no",
+					!held.empty() ? ", held back (" + held + ")" : yes && ss.empty() ? ", no seize method" : "");
+				if (ss.empty()) {
+					F->aggr = false;
+					return Decide(now, std::string(F->why), std::string(F->ties));
+				}
+				F->seizeId = ss[std::uniform_int_distribution<std::size_t>(0, ss.size() - 1)(Rng())].id;
+				return StartWalk(now);
+			}
 			if (r.kind == "approach" && F->stage == Stage::Deciding) {
 				// S485: read by question id (the method question makes two); the bare answer stays the fallback
 				bool yes = ans == "true" || ans == "yes";
@@ -1968,6 +2294,9 @@ namespace DT
 					}
 				} catch (...) {
 				}
+				F->mannerFrom = Lower(Picked(r, "manner"));
+				SKSE::log::info("{} approach manner of {}: {}{} -- S543", kTag, NameOf(F->from), F->mannerFrom.empty() ? std::string("no answer") : F->mannerFrom,
+					MannerClause(MannerFor::Approach, F->mannerFrom, F->from));
 				const auto m = method.empty() || Lower(method) == "words" ? std::nullopt : Find(method, "opener");
 				F->method = m ? m->id : std::string{};
 				F->muse = "opener";
@@ -1978,11 +2307,6 @@ namespace DT
 					SKSE::log::info("{} approach opener {} picked (scene type '{}'); last openers kept back -- S518", kTag, m->id, F->tag);
 				}
 				if (F->manual) yes = true;   // S486 (D-DT96): ordered; the decision picks only the method
-				if (yes && F->aggr) {   // S494g (AG-1): the seize by place (AG-2 brings its own decision prompt)
-					const auto ss = Seizes(Get(F->from), Get(F->to));
-					if (ss.empty()) F->aggr = false;
-					else F->seizeId = ss[std::uniform_int_distribution<std::size_t>(0, ss.size() - 1)(Rng())].id;
-				}
 				SKSE::log::info("{} approach {} -> {} score={} -> decision {} method={}{} -- S486", kTag, NameOf(F->from), NameOf(F->to), F->score, yes ? "yes" : "no",
 					m ? m->id : std::string("words"), F->manual ? " (manual)" : "");
 				if (!yes) return Clear("decided not to");
@@ -2008,13 +2332,18 @@ namespace DT
 				return Walk();   // the target moved on: follow
 			}
 			if (r.kind == "reply" && F->stage == Stage::Judging) {
-				SKSE::log::info("{} approach reply {} attempt={} -- S484", kTag, ans, F->attempt);
+				F->mannerTo = Lower(Picked(r, "manner"));
+				SKSE::log::info("{} approach reply {} attempt={} manner={} -- S484 S543", kTag, ans, F->attempt, F->mannerTo.empty() ? std::string("-") : F->mannerTo);
 				if (ans == "accepted") {
-					if (F->to != kPlayer) Say(F->to, F->from, std::format("{} answers {}'s advance: {} is willing.", NameOf(F->to), NameOf(F->from), NameOf(F->to)));
+					if (F->to != kPlayer) Say(F->to, F->from, std::format("{} says yes to {}'s advance{}.", NameOf(F->to), NameOf(F->from), MannerClause(MannerFor::Yes, F->mannerTo, F->to)));
 					return Accepted(now);
 				}
-				if (F->to != kPlayer && ans == "refused") Say(F->to, F->from, std::format("{} turns {}'s advance down.", NameOf(F->to), NameOf(F->from)));
+				if (F->to != kPlayer && ans == "refused") Say(F->to, F->from, std::format("{} turns {}'s advance down{}.", NameOf(F->to), NameOf(F->from), MannerClause(MannerFor::No, F->mannerTo, F->to)));
 				return OnRefused(now, ans != "refused");
+			}
+			if (r.kind == "own") {   // S534: the own start came back: "none" = nothing started, "refused" = a guard
+				if (F->stage == Stage::Confirm) Clear(ans == "refused" ? "the own start was refused" : "the own start started nothing");
+				return;
 			}
 			if (r.kind == "method") {   // S485 (DT-6b): an owner's answer
 				F->mpending = false;
@@ -2025,12 +2354,16 @@ namespace DT
 					SKSE::log::info("{} approach method {} did not play; its line is not said -- S494c", kTag, F->method);
 				}
 				if (ans == "scene_started") return Stage_(Stage::Confirm, now);   // S489: Baka started it; wait for it to show
-				if (F->stage == Stage::Handoff) return OwnScene();   // Baka's hand-off did not start one
+				if (F->stage == Stage::Handoff && ans == "refused") {   // S534 (part C): a guard of Baka's said no: it must not start
+					SKSE::log::info("{} approach own start: refused by Baka, nothing started -- S534", kTag);
+					return Clear("Baka refused the scene");
+				}
+				if (F->stage == Stage::Handoff) return OwnScene("Baka failed");   // Baka's hand-off did not start one
 				// S486 (D-DT99): the one on the receiving end reacts, in their own voice
 				if (Setting("appr.quiet") >= 0.5f && (F->muse == "yes" || F->muse == "forced") && F->to != kPlayer && ans != "failed")
 					if (auto m = Find(F->method, F->muse.c_str()))
-						Say(F->to, F->from, std::format("{} reacts to how {} {}, in their own voice, short and in the moment.{}", NameOf(F->to), NameOf(F->from), m->label,
-							TargetKinkHint(F->to, F->aggr || F->forced)));   // S494k
+						Say(F->to, F->from, std::format("{} {}, and {} answers it out loud.", NameOf(F->from), m->label, NameOf(F->to)),
+							TargetKinkHint(F->to, F->aggr || F->forced));   // S494k
 				if (F->aggr && F->stage == Stage::Forced) {   // S494g (8.9.3 G2..G3)
 					if (ans == "won") return SeizeWon(now);
 					if (ans == "escaped") return SeizeEscaped(now);
@@ -2051,8 +2384,8 @@ namespace DT
 					}
 					SKSE::log::info("{} approach forced issue: {} ({}); their response -- S494e", kTag, ans == "escaped" ? "the target shook the player off" : "the struggle did not run", NameOf(F->to));
 					if (ans == "escaped")
-						Say(F->to, F->from, std::format("{} has just shaken {} off after {} tried to force themself on them, having already said no. {} answers it in their own voice, as fits who they are - angry, scornful, shaken or threatening.",
-							NameOf(F->to), NameOf(F->from), NameOf(F->from), NameOf(F->to)));
+						Say(F->to, F->from, std::format("{} had already said no to {}, who tried force, and has just shaken them off.", NameOf(F->to), NameOf(F->from)),
+							" Be angry, scornful, shaken or threatening, as fits who you are.");
 					return Clear(ans == "escaped" ? "the target shook the player off" : "the forced struggle did not run");
 				}
 				if (ans == "won") {   // a struggle / choke / drug won: only the scene follows (D-DT48)
@@ -2072,7 +2405,8 @@ namespace DT
 				return;
 			}
 			if (r.kind == "refused" && F->stage == Stage::Refused) {
-				SKSE::log::info("{} approach refused -> {} -- S485", kTag, ans);
+				const auto letGo = Lower(Picked(r, "manner"));   // S543
+				SKSE::log::info("{} approach refused -> {} (takes it: {}) -- S485 S543", kTag, ans, letGo.empty() ? std::string("-") : letGo);
 				if (ans == "retry") {
 					++F->attempt;
 					F->refused = false;
@@ -2080,7 +2414,7 @@ namespace DT
 					PickRetry();   // S485: another way
 					return SendOpener(now);
 				}
-				if (auto m = ans == "accept" ? std::nullopt : Find(Trim(r.answer), "forced"); m && MethodOn(*m) && Setting("appr.forced") >= 0.5f) {   // S485: a forced method
+				if (auto m = ans == "accept" ? std::nullopt : Find(bare, "forced"); m && MethodOn(*m) && Setting("appr.forced") >= 0.5f) {   // S485: a forced method
 					++F->attempt;
 					F->refused = false;
 					F->reply.clear();
@@ -2088,7 +2422,7 @@ namespace DT
 					Stage_(Stage::Forced, now);
 					return RunMethod(*m, now);
 				}
-				Say(F->from, F->to, std::format("{} takes the no in their own way - graceful, sulky or teasing, as fits who they are - and lets it go.", NameOf(F->from)));
+				Say(F->from, F->to, std::format("{} takes the no and lets it go{}.", NameOf(F->from), MannerClause(MannerFor::LetGo, letGo, F->from)));
 				return Clear("refusal accepted");
 			}
 		}
@@ -2102,7 +2436,7 @@ namespace DT
 			return f;
 		}
 
-		struct Pair { RE::Actor* a; RE::Actor* t; int score; std::string why, ties; bool aggr = false; };
+		struct Pair { RE::Actor* a; RE::Actor* t; int score; std::string why, ties; bool aggr = false; std::string held; };
 
 		// S489: the drift check: after arriving, the two stay within 6 m, loaded and in the same cell (no doors)
 		bool Apart(RE::Actor* a, RE::Actor* t)
@@ -2120,7 +2454,7 @@ namespace DT
 		std::string AreaWhy(RE::PlayerCharacter* pc, float a_radius)
 		{
 			if (auto d = DeDStateWhy(kPlayer); !d.empty()) return "you are " + d;
-			if (pc->GetCurrentScene()) return "you are in a quest scene";
+			if (InQuestScene(pc)) return "you are in a quest scene";
 			if (auto* st = pc->AsActorState()) {
 				if (st->IsBleedingOut()) return "you are bleeding out";
 				if (st->IsSwimming()) return "you are swimming";
@@ -2177,12 +2511,18 @@ namespace DT
 					std::string why, ties;
 					if (const auto s = Score(a, t, why, ties)) {
 						bool aggr = false;   // S494g (D-DT130, D-DT131, D-DT134): very aroused, stronger, a place it may happen, a seize to hand
+						std::string held;   // S542
 						if (Setting("aggr.on") >= 0.5f && (!t->IsPlayerRef() || g_bakaPolicy.load() != 0)) {
 							int ar = 0;
 							ArousalColumn(a->GetFormID(), ar);
-							aggr = ar >= static_cast<int>(Setting("aggr.arousal")) && AggrPlaceOk(a) && Stronger(a, t) && !Seizes(a, t).empty();
+							if (ar >= static_cast<int>(Setting("aggr.arousal")) && AggrPlaceOk(a)) {   // S542: the ties, the talk, then the strength
+								held = TieForbids(a, t);
+								if (held.empty() && t->IsPlayerRef() && TalkingWithPlayer(a->GetFormID())) held = "talking with the player";
+								if (held.empty() && !Stronger(a, t)) held = "does not feel stronger";
+								aggr = held.empty() && !Seizes(a, t).empty();
+							}
 						}
-						pairs.push_back({ a, t, *s, why, ties, aggr });
+						pairs.push_back({ a, t, *s, why, ties, aggr, held });
 					}
 				}
 			}
@@ -2201,6 +2541,7 @@ namespace DT
 			F->score = pick.score;
 			F->aggr = pick.aggr;
 			if (F->aggr) SKSE::log::info("{} approach candidate {} -> {}: the aggressive flavor (very aroused, stronger, the place allows it) -- S494g", kTag, NameOf(pick.a), NameOf(pick.t));
+			if (!pick.held.empty()) SKSE::log::info("{} approach candidate {} -> {}: no force ({}) -- S542", kTag, NameOf(pick.a), NameOf(pick.t), pick.held);
 			SKSE::log::info("{} approach candidate {} -> {} score={} drawn from [{}]{} -- S486", kTag, NameOf(pick.a), NameOf(pick.t), pick.score, top,
 				pick.why.empty() ? "" : "; " + pick.why);
 			if (Setting("appr.pc") < 0.5f && F->to == kPlayer) return Clear("the player may not be approached");
@@ -2214,6 +2555,16 @@ namespace DT
 			auto* t = Get(F->to);
 			if (!a || !t || a->IsDead() || t->IsDead() || a->IsInCombat() || t->IsInCombat() || InScene(F->from) || InScene(F->to)) {
 				if ((F->stage == Stage::Scene || F->stage == Stage::Confirm || F->stage == Stage::Handoff) && (InScene(F->from) || InScene(F->to))) {
+					// S534: a hug or a dance is someone else's scene, not the one waited for. Its type is read a moment after the start
+					const auto lf = LookAt(F->from), lt = LookAt(F->to);
+					if (lf.soft || lt.soft) {
+						SceneHas(lf.soft ? F->from : F->to, lf.soft ? F->from : F->to);
+						return Clear("another scene took them");
+					}
+					if (lf.unread || lt.unread) {
+						if (F->sceneSeen <= 0.0) F->sceneSeen = now;
+						if (now - F->sceneSeen < 8.0) return;
+					}
 					SKSE::log::info("{} approach scene confirmed: {} + {} -- S489", kTag, NameOf(F->from), NameOf(F->to));
 					return Clear("scene");
 				}
@@ -2229,7 +2580,7 @@ namespace DT
 				std::string why;
 				for (auto* x : { a, t }) {
 					if (why.empty()) why = DeDDefeatWhy(x->GetFormID());
-					if (why.empty() && x->GetCurrentScene()) why = "in a quest scene";
+					if (why.empty() && InQuestScene(x, true)) why = "in a quest scene";   // S547: small talk is stopped, the approach goes on
 					if (!why.empty()) {
 						why = NameOf(x->GetFormID()) + " is " + why;
 						break;
@@ -2306,11 +2657,11 @@ namespace DT
 					RE::Actor* who = nullptr;
 					if (F->nudges == 0 && (F->to != kPlayer || PlayerVoiced())) {
 						who = t;
-						Say(F->to, F->from, std::format("{} reacts to what {} is doing to them right now, in their own voice, short and in the moment.{}", NameOf(t), NameOf(a),
-							TargetKinkHint(F->to, F->aggr || F->forced)));   // S494k
+						Say(F->to, F->from, std::format("{} is still at it, and {} answers it out loud.", NameOf(a), NameOf(t)),
+							TargetKinkHint(F->to, F->aggr || F->forced));   // S494k
 					} else if (Setting("appr.onlookers") >= 0.5f) {
 						if ((who = StakeOnlooker()))
-							Say(who->GetFormID(), F->from, std::format("{} sees what {} is doing with {} and reacts, briefly, in their own voice.", NameOf(who), NameOf(a), NameOf(t)));
+							Say(who->GetFormID(), F->from, std::format("{} sees what {} is doing with {} and has something to say about it.", NameOf(who), NameOf(a), NameOf(t)));
 					}
 					++F->nudges;
 					F->lastHeard = now;
@@ -2349,7 +2700,7 @@ namespace DT
 				if (in > 90.0) {
 					F->mpending = false;
 					SKSE::log::info("{} approach method {} gave no answer in 90 s -- S485", kTag, F->method);
-					if (F->stage == Stage::Handoff) return OwnScene();
+					if (F->stage == Stage::Handoff) return OwnScene("Baka silent");
 					if (F->aggr) return Clear("the seize gave no answer");   // S494g
 					Stage_(Stage::Reply, now);
 					F->listenFrom = now;
@@ -2452,7 +2803,7 @@ namespace DT
 					F->pcAsked = true;
 					F->listenFrom = now;
 					F->since = now;
-					SayPlayer(F->from, std::format("{} has just made a pass at {}. {} answers them, yes or no, in their own voice.", NameOf(F->from), NameOf(F->to), NameOf(F->to)));
+					SayPlayer(F->from, std::format("{} has just made a pass at {} and waits for a yes or a no.", NameOf(F->from), NameOf(F->to)));
 					break;
 				}
 				// the player's voice: the opener's audio (about 15 characters a second) plus the pause (D-DT38)
@@ -2471,8 +2822,8 @@ namespace DT
 					if (!F->reprompted) {   // S486 (D-DT102): asked once, out loud
 						F->reprompted = true;
 						F->since = now;
-						Say(F->from, F->to, std::format("{} waits for {}'s answer, then asks for it, in their own voice, something like: well, what do you say?", NameOf(F->from),
-							NameOf(F->to)));
+						Say(F->from, F->to, std::format("{} is still waiting for {}'s answer and asks for it.", NameOf(F->from), NameOf(F->to)),
+							" Something like: well, what do you say?");
 						SKSE::log::info("{} approach reply: no answer in {:.0f} s, asked again -- S486", kTag, wait);
 						break;
 					}
@@ -2492,10 +2843,11 @@ namespace DT
 				if (TurnsAudioBusy(now)) break;
 				if (F->lastPc > F->lastT && F->tAnswered < F->lastPc && now - F->lastPc > 8.0) {   // the target answers the player
 					F->tAnswered = F->lastPc;
-					Say(F->to, kPlayer, std::format("{} answers {}'s flirting, in their own voice, true to how they feel about it so far.", NameOf(t), NameOf(a)));
+					Say(F->to, kPlayer, std::format("{} answers {}'s flirting.", NameOf(t), NameOf(a)),
+						" Be true to how you feel about it so far.");
 				} else if (PlayerVoiced() && F->pcLines < n && F->pcPrompted < std::max(F->lastT, F->since) && now - std::max(F->lastT, F->since) > 6.0) {
 					F->pcPrompted = now;
-					SayPlayer(F->to, std::format("{} keeps flirting with {}, answering what they just said, in their own voice.", NameOf(a), NameOf(t)));
+					SayPlayer(F->to, std::format("{} keeps flirting with {}, picking up what they just said.", NameOf(a), NameOf(t)));
 				}
 				break;
 			}
@@ -2559,7 +2911,7 @@ namespace DT
 					{ "tender", HasKink(a_id, "submissive") ? 4 : 2, { "a soft word about how they look", "a shy smile, then a bolder one", "asking rather than taking" } } };
 			} else {
 				bool close = false;
-				for (const auto* x : TiesTo(TiesOf(me), other)) close = close || CategoryOf(x->role) == Category::Romance || x->role == Role::Friend;
+				for (const auto* x : TiesTo(TiesOf(me), other)) close = close || IsPartner(x->role) || x->role == Role::Friend;   // S540: not an ex
 				pools = { { "welcome", 1 + arousal / 25 + (close ? 3 : 0), { "a warm smile that lets them go on", "leaning in a little", "a flirty answer in kind" } },
 					{ "wary", 2 + (PublicHere(me) ? 1 : 0) + (ties.empty() ? 1 : 0), { "a glance around at who might be watching", "a step back to think", "asking what they really want" } },
 					{ "cool", 2 + (arousal < 34 ? 2 : 0), { "a polite, flat no", "an unimpressed look", "turning back to what you were doing" } },
@@ -2572,7 +2924,9 @@ namespace DT
 			int i2 = pick(Rng());
 			for (int n = 0; i2 == i1 && n < 8; ++n) i2 = pick(Rng());
 			const auto line = [&](int i) { return pools[i].lines[std::uniform_int_distribution<int>(0, 2)(Rng())]; };
-			out += std::format("\nWays you might {} (or none of them): {} ({}); {} ({}).", mine ? "play it" : "react", line(i1), pools[i1].what, line(i2), pools[i2].what);
+			if (const auto how = mine ? MannerClause(MannerFor::Approach, F->mannerFrom, 0) : std::string{}; !how.empty())   // S543
+				out += "\nHow you are going about it: " + how.substr(2) + ".";
+			else out += std::format("\nWays you might {} (or none of them): {} ({}); {} ({}).", mine ? "play it" : "react", line(i1), pools[i1].what, line(i2), pools[i2].what);
 			if (!mine) out += " A no is as true an answer as a yes; nothing here decides for you.";
 			out += "\nKeep it suggestive, not explicit, unless more starts. Say it in your own words and voice; never read the card aloud or name its headings.";
 			for (auto& c : out)
@@ -2581,12 +2935,13 @@ namespace DT
 			return out;
 		}
 
-		std::string StartManual(std::uint32_t a_from, std::uint32_t a_to, const char* a_why, double now)
+		std::string StartManual(std::uint32_t a_from, std::uint32_t a_to, const char* a_why, double now, int a_ownFw = 0, bool a_ownForced = false)
 		{
 			auto* a = Get(a_from);
 			auto* t = Get(a_to);
 			if (!a || !t || a == t) return "Pick two different people.";
 			if (a->IsChild() || t->IsChild()) return "Dirty Talk never applies to a child.";   // R0
+			SceneHas(a_from, a_to);   // S534: the trace names the scene; FreeWhy below refuses
 			for (auto* x : { a, t }) {   // S490: the reason, named
 				if (const auto why = FreeWhy(x, false); !why.empty()) return std::format("{} is {} right now.", NameOf(x), why);
 				if (const auto busy = FreeWhy(x, true); !busy.empty())
@@ -2609,6 +2964,10 @@ namespace DT
 			auto& f = NewFlight(a_from, a_to);
 			Use u(f);
 			F->manual = true;
+			F->ownFw = a_ownFw;   // S534: the test order, for this approach only
+			F->ownForced = a_ownFw != 0 && a_ownForced;
+			if (F->ownFw)
+				SKSE::log::info("{} approach test order: own start on {}, forced {} (this approach only) -- S534", kTag, F->ownFw == 1 ? "SexLab" : "OStim", F->ownForced ? 1 : 0);
 			Lock(now);   // S490: from the order on
 			SKSE::log::info("{} approach ordered ({}): {} -> {} -- S486", kTag, a_why, NameOf(a), NameOf(t));
 			if (a_from == kPlayer) {
@@ -2630,7 +2989,7 @@ namespace DT
 		SKSE::log::info("{} Baka's player-target setting set from Dirty Talk's panel: {} -- S494g", kTag, g_bakaPolicy.load());
 	}
 
-	void ApproachOnSpeech(const std::string& a_type, std::uint32_t a_from, const std::string& a_data)
+	void ApproachOnSpeech(const std::string& a_type, std::uint32_t a_from, std::uint32_t a_to, const std::string& a_data)
 	{
 		const bool player = a_type == "dialogue_player_text" || a_type == "dialogue_player_stt";
 		if (!player && a_type != "dialogue") return;
@@ -2638,7 +2997,7 @@ namespace DT
 		const double t = ProbeNow();
 		const auto text = Trim(LineText(a_data));
 		g_lines[player ? kPlayer : a_from] = { t, text };
-		g_said.push_back({ t, player ? kPlayer : a_from, text });   // S494
+		g_said.push_back({ t, player ? kPlayer : a_from, text, a_to });   // S494
 		while (g_said.size() > 64 || (!g_said.empty() && t - g_said.front().t > 300.0)) g_said.pop_front();
 	}
 
@@ -2652,7 +3011,7 @@ namespace DT
 		if (a->IsChild() || t->IsChild()) return "Dirty Talk never applies to a child.";   // R0
 		SKSE::log::info("{} approach ordered ({}): {} -> {} queued -- S486", kTag, a_why, NameOf(a), NameOf(t));
 		std::lock_guard lk(g_ax);
-		g_starts.emplace_back(a_from, a_to);
+		g_starts.push_back({ a_from, a_to });
 		return {};
 	}
 
@@ -2682,6 +3041,7 @@ namespace DT
 					f.lockAt += gap;
 					f.lastHeard += gap;   // S494
 					if (f.holdFrom > 0.0) f.holdFrom += gap;
+					if (f.sceneSeen > 0.0) f.sceneSeen += gap;   // S534
 					moved = true;
 				}
 				if (moved && !g_pausedLogged) {
@@ -2694,22 +3054,32 @@ namespace DT
 		g_lastTick = now;
 		if (now >= g_nextFilter) {   // S494: GS Poses' and Baka's own filters, read again every 15 s
 			g_nextFilter = now + 15.0;
-			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) { g_gsPolicy = std::clamp(r.number, 0, 2); }, static_cast<RE::TESForm*>(nullptr),
-				RE::BSFixedString("GSAnim.GenderPolicy"), static_cast<std::int32_t>(0));
-			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) { g_bakaLevel = r.number < 1 || r.number > 3 ? 1 : r.number; }, static_cast<RE::TESForm*>(nullptr),
-				RE::BSFixedString("SNBaka.TargetSexLevel"), static_cast<std::int32_t>(1));
+			VmCall("StorageUtil", "GetFloatValue", [](const Answer& r) { if (r.isReal) g_domOn = r.real >= 0.5f; }, static_cast<RE::TESForm*>(nullptr),   // S542
+				RE::BSFixedString("DeD.fw.Dom.on"), 1.0f);
+			VmCall("StorageUtil", "GetFloatValue", [](const Answer& r) { if (r.isReal) g_domBy = r.real; }, static_cast<RE::TESForm*>(nullptr),
+				RE::BSFixedString("DeD.fw.Dom.stronger"), 10.0f);
+			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) { g_gsWho = r.number < 0 || r.number > 2 ? 1 : r.number; }, static_cast<RE::TESForm*>(nullptr),   // S544
+				RE::BSFixedString("GSAnim.Who"), static_cast<std::int32_t>(1));
+			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) { g_gsMen = r.number == 1 ? 1 : 0; }, static_cast<RE::TESForm*>(nullptr),
+				RE::BSFixedString("GSAnim.MenPoses"), static_cast<std::int32_t>(0));
+			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) { g_bakaPair = r.number < 0 || r.number >= DeDPairing::kCount ? 1 : r.number; }, static_cast<RE::TESForm*>(nullptr),
+				RE::BSFixedString("SNBaka.Pair"), static_cast<std::int32_t>(1));
+			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) {   // S534: Baka's Scene Framework
+				const int fw = r.number == 1 || r.number == 2 ? r.number : 0;
+				if (g_bakaFw.exchange(fw) != fw) SKSE::log::info("{} Baka's Scene Framework: {} -- S534", kTag, fw == 1 ? "SexLab" : fw == 2 ? "OStim" : "Auto");
+			}, static_cast<RE::TESForm*>(nullptr), RE::BSFixedString("SNBaka.SexBackend"), static_cast<std::int32_t>(0));
 			VmCall("StorageUtil", "GetIntValue", [](const Answer& r) { g_bakaPolicy = std::clamp(r.number, 0, 2); }, static_cast<RE::TESForm*>(Get(kPlayer)),   // S494g
 				RE::BSFixedString("SNBaka.PlayerTargetPolicy"), static_cast<std::int32_t>(0));
 		}
 		std::deque<Reply> got;
-		std::deque<std::pair<std::uint32_t, std::uint32_t>> starts;
+		std::deque<Order> starts;
 		{
 			std::lock_guard lk(g_ax);
 			got.swap(g_answers);
 			if (!Menus()) starts.swap(g_starts);   // S490: an order waits until the panel and menus are closed
 		}
-		for (const auto& [s, t] : starts)
-			if (const auto no = Setting("dt.on") < 0.5f ? std::string("Dirty Talk is off.") : StartManual(s, t, "ordered", now); !no.empty()) {
+		for (const auto& o : starts)
+			if (const auto no = Setting("dt.on") < 0.5f ? std::string("Dirty Talk is off.") : StartManual(o.from, o.to, "ordered", now, o.ownFw, o.ownForced); !no.empty()) {
 				SKSE::log::info("{} ordered approach refused: {} -- S486", kTag, no);
 				RE::SendHUDMessage::ShowHUDMessage(no.c_str());
 			}
@@ -2821,6 +3191,7 @@ namespace DT
 			g_cool.clear();
 		}
 		g_nextFilter = 0.0;
+		g_bakaFw = 0;   // S534: read again from this save
 		g_lastTick = 0.0;
 		g_pairUntil.clear();
 		g_fromUntil.clear();

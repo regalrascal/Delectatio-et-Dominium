@@ -83,7 +83,11 @@ Function _RunCum(DeD_CumHost h, Actor p, Actor npc) Global
         SNBaka_CumDetectionModule._WriteCumState(h, npc, "face", "ocum")
         DeD_SelfTest.Check("C09.two", SNBaka_CumDetectionModule._IsTracked(p) && SNBaka_CumDetectionModule._IsTracked(npc), "player and " + npc.GetDisplayName() + " tracked together")
         DeD_SelfTest.Check("C10.deco-self", StringUtil.Find(SNBaka_CumDetectionModule.GetDedCum(npc), "\"self\": true") >= 0, "get_ded_cum on the NPC reports self")
-        DeD_SelfTest.Check("C11.deco-any", StringUtil.Find(SNBaka_CumDetectionModule.GetDedCumAny(npc), "\"any\": true") >= 0, "get_ded_cum_any is TRUE")
+        ; S535b: player and NPC are both marked here: each must be told of the other, never of themselves
+        Bool both = p.GetParentCell() == npc.GetParentCell()
+        String anyN = SNBaka_CumDetectionModule.GetDedCumAny(npc)
+        DeD_SelfTest.Check("C11.deco-any", !both || StringUtil.Find(anyN, "\"any\": true") >= 0, "get_ded_cum_any is TRUE beside another marked actor")
+        DeD_SelfTest.Check("C11b.not-self", StringUtil.Find(anyN, "\"" + npc.GetDisplayName() + "\"") < 0, "a marked actor is never their own bystander")
         SNBaka_CumDetectionModule._ClearActor(npc, "self-test")
     Else
         DeD_SelfTest.Skip("C09-C11", "no NPC within 1000 units")

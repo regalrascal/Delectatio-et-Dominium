@@ -29,7 +29,7 @@ namespace PA
         std::string a;     // initiator clip (DeD akA1)
         std::string b;     // target clip (DeD akA2)
         float       rot{}; // target facing minus initiator facing, degrees
-        std::string kind;  // kiss / fronthug / backhug / hold / contact (S507); empty = not aligned (size fix only)
+        std::string kind;  // kiss / fronthug / backhug / hold / contact (S507) / shared (S524); empty = not aligned (size fix only)
         S::ContactGate          gate;      // S507
         std::vector<ContactDef> contacts;  // S507
     };

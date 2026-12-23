@@ -82,5 +82,6 @@ namespace DT
 	// ---- DT-0 scene / speech log kept for the OStim test (Probe.cpp) ----
 	void ProbeInit();
 	void ProbeOnLoad(const char* a_why);
+	bool InSceneFaction(std::uint32_t a_actor, bool& a_sexlab);   // S534: SexLab's / OStim's own scene faction on the actor, read now
 	double ProbeNow();   // seconds on a steady clock; any thread
 }

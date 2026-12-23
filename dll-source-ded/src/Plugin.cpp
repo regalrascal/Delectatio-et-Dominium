@@ -1,4 +1,6 @@
 #include "PCH.h"
+#include "SmallTalk.h"   // S538
+#include "Belly.h"       // S545
 #include "ServiceState.h"
 #include "Scheduler.h"
 #include "EventPump.h"
@@ -17,6 +19,7 @@
 #include "Director.h"       // S457 Director Mode
 #include "Dominance.h"      // S478
 #include "Choice.h"         // S491
+#include "BodyChart.h"      // S520 body charts
 
 #include <atomic>
 #include <filesystem>
@@ -194,6 +197,14 @@ static void OnSaveCallback(SKSE::SerializationInterface* a_intfc)
             SKSE::log::error("[DeDService] MYST save failed.");
         }
     }
+    {
+        // S520: the body charts ledger (BCHT); BodyChart::Save takes its own lock.
+        const auto buf = DeD::BodyChart::GetSingleton().Save();
+        if (!a_intfc->WriteRecord(DeD::BodyChart::kRecordType, DeD::BodyChart::kSchemaVersion,
+                                  buf.data(), static_cast<std::uint32_t>(buf.size()))) {
+            SKSE::log::error("[DeDService] BCHT save failed.");
+        }
+    }
 }
 
 static void OnLoadCallback(SKSE::SerializationInterface* a_intfc)
@@ -249,6 +260,20 @@ static void OnLoadCallback(SKSE::SerializationInterface* a_intfc)
             } else {
                 ++loaded;
             }
+        } else if (type == DeD::BodyChart::kRecordType) {
+            // S520: the body charts ledger
+            if (version != DeD::BodyChart::kSchemaVersion) {
+                SKSE::log::warn("[DeDService] BCHT version {} unsupported -- rejected.", version);
+                ++rejected;
+                continue;
+            }
+            if (!DeD::BodyChart::GetSingleton().Load(a_intfc, length, data.data())) {
+                SKSE::log::warn("[DeDService] BCHT malformed -- body charts reset.");
+                DeD::BodyChart::GetSingleton().Revert();
+                ++malformed;
+            } else {
+                ++loaded;
+            }
         } else if (type == DeD::MySettings::kRecordType) {
             // S519f My settings: this save has had the kept settings
             DeD::MySettings::SetApplied(length >= 1 && data[0] != 0);
@@ -273,6 +298,7 @@ static void OnRevertCallback(SKSE::SerializationInterface*)
     DeD::Scheduler::GetSingleton().Revert();
     DeD::ActorContextStore::GetSingleton().Revert(); // REV-170 Leg 3: in-memory only, dropped wholesale
     DeD::PanelFlags::GetSingleton().Revert();
+    DeD::BodyChart::GetSingleton().Revert();         // S520: BCHT rows reload from the cosave
     DeD::MySettings::Revert();                       // S519f: MYST reloads from the cosave (none = a new game)
     DeD::Downed::GetSingleton().Revert();            // A3b leg 1: DWND rows reload from the cosave        // Phase 2: modules re-publish their flags after load
     SKSE::log::info("[DeDService] reverted (new game / cosave discard).");
@@ -364,6 +390,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
 
     SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* msg) {
         switch (msg->type) {
+        case SKSE::MessagingInterface::kPostPostLoad:
+            DeD::BodyChart::GetSingleton().QuerySkee();   // S520: RaceMenu body morphs (soft dependency)
+            break;
         case SKSE::MessagingInterface::kDataLoaded:
             RE::BSInputDeviceManager::GetSingleton()->AddEventSink(ServiceDriveSink::GetSingleton());
             SKSE::log::info("[DeDService] scheduler drive registered (input sink).");
@@ -402,9 +431,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
                         DeD::ActorContextStore::GetSingleton().PublicFormIDToUUID ? "LIVE" : "MISS-only");
                     DeD::RegisterRoleDecorator(hSN, snVer);   // S409
                     DeD::RegisterPairDecorators(hSN, snVer);  // S451
+                    DeD::Belly::Init(hSN, snVer);             // S545: the belly numbers, answered at once
                     DeD::Dominance::Init(hSN, snVer);         // S478
                 } else {
                     SKSE::log::info("[DeDService] SkyrimNet not loaded -- ActorContext MISS-only.");
+                    DeD::Belly::Init(nullptr, 0);   // S545
                     DeD::Dominance::Init(nullptr, 0);   // S478
                 }
             }
@@ -425,6 +456,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             break;
         case SKSE::MessagingInterface::kPreLoadGame:
             DeD::Struggle::OnPreLoad();   // S453
+            DeD::Belly::OnPreLoad();       // S545
+            DeD::SmallTalk::OnPreLoad();   // S538
             DeD::Registry::GetSingleton().Clear();   // S457: the hosts register again from their OnPlayerLoadGame
             DeD::Dominance::OnPreLoad();             // S478: Dirty Talk pushes the traits again
             break;
@@ -435,6 +468,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
             DeD::ModuleBridge::OnGameLoaded();   // S457 L4
             DeD::Director::OnGameLoaded();       // S457 Director Mode
             DeD::MySettings::OnGameLoaded(msg->type == SKSE::MessagingInterface::kNewGame);   // S519f
+            DeD::SmallTalk::OnGameLoaded();   // S538: companions freed once from NPC small talk
             SyncPanelPower();
             break;
         }

@@ -12,8 +12,8 @@ description: "Follow-up Prompt (MCM-gated, REV-153): optional direct narration f
 # narration surface (how to respond) is the gated second surface. The guidance
 # text is a sec.7 DRAFT (rev-153, register entry 33, the user's pen), adapted
 # from the approved entry-32 inflation cue family to the narration register.
-# No template variables per the D8/sec.137 binding rule (RegisterEvent carries
-# no extraData; documented-variable table only) -- plain text throughout.
+# S535: it names the filled actor ({{ originator }}, which the event carries) --
+# unnamed, the filled actor read it as being about somebody else.
 
 eventCriteria:
   eventType: "sdb_fhu_inflate_narr"
@@ -21,10 +21,11 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    The recently filled character's belly swells with warmth. Nearby people
-    start to notice. Their reactions differ -- a comment, a tease, concern,
-    envy, shock, amusement -- but they all notice, and the most affected feel
-    compelled to speak.
+    {{ originator }}'s belly swells with warmth. The others nearby start to
+    notice. Their reactions differ -- a comment, a tease, concern, envy,
+    shock, amusement -- but they all notice, and the most affected feel
+    compelled to speak. {{ originator }} is the one it happens to: it is
+    their own belly, and if they speak, they speak as the one who feels it.
 
     The source of the swelling is not apparent; the visible moment speaks
     for itself.

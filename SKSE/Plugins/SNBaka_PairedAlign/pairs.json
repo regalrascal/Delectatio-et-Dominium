@@ -334,6 +334,12 @@
           "maxMove": 45
         }
       ]
-    }
+    },
+{"scene": "Babo_Investigation_S01_A02", "a": "Babo_Investigation_S01_A02", "b": "Babo_Investigation_S01_A01", "rot": 180, "kind": "shared", "gate": {"rel": [0, 45, 180]}},
+{"scene": "Babo_Investigation_S02_A02", "a": "Babo_Investigation_S02_A02", "b": "Babo_Investigation_S02_A01", "rot": 0, "kind": "shared", "gate": {"rel": [0, 0, 0]}},
+{"scene": "Babo_Investigation_S03_A02", "a": "Babo_Investigation_S03_A02", "b": "Babo_Investigation_S03_A01", "rot": 0, "kind": "shared", "gate": {"rel": [0, 0, 0]}},
+{"scene": "Babo_Captured_A2", "a": "Babo_Captured_A2", "b": "Babo_Captured_A1", "rot": 0, "kind": "shared", "gate": {"rel": [0, 0, 0]}},
+{"scene": "Babo_CapturedBoob_A2", "a": "Babo_CapturedBoob_A2", "b": "Babo_CapturedBoob_A1", "rot": 0, "kind": "shared", "gate": {"rel": [0, 0, 0]}},
+{"scene": "Babo_CapturedPussy_A2", "a": "Babo_CapturedPussy_A2", "b": "Babo_CapturedPussy_A1", "rot": 0, "kind": "shared", "gate": {"rel": [0, 0, 0]}}
   ]
 }

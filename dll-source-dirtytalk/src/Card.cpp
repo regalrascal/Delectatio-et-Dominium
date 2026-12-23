@@ -4,6 +4,8 @@
 // player's edits on top (Data/SKSE/Plugins/DeD/DirtyTalkReactions.json, never shipped). Other wording here is draft text
 // (register Entry 92). ASCII only.
 #include "PCH.h"
+#include "Checks.h"
+#include "Cues.h"
 #include "Approach.h"
 #include "Kinks.h"
 #include "Module.h"
@@ -159,7 +161,7 @@ namespace DT
 			for (const auto& x : v) s += (s.empty() ? "" : sep) + x;
 			return s;
 		}
-		bool Partner(Role r) { return r == Role::Lover || r == Role::Husband || r == Role::Wife; }
+		bool Partner(Role r) { return IsPartner(r); }   // S540: an ex is no partner
 		std::string Lower(std::string v)   // S494m
 		{
 			for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -254,6 +256,7 @@ namespace DT
 			};
 			const Tie* loversWith = nullptr;
 			bool partnerHere = false, partnerAway = false;
+			bool fertileNow = false, eager = false, kinkOnly = false;   // S540: she ovulates / wants a baby by her bio / the Breeding kink without a fertile day
 			std::vector<const Tie*> awayTies;                          // S494m: closed partners not in the scene
 			std::vector<std::pair<const Tie*, RE::Actor*>> hereTies;   // S494m: partners in the scene
 
@@ -383,6 +386,11 @@ namespace DT
 				int mc = -1;
 				for (auto* a : others)
 					if (const int v = MarasCheating(id, a->GetFormID()); v >= 0) mc = std::max(mc, v);
+				// S540: the player's tag overrides a MARAS partner of someone here: MARAS's own test no longer fits, the ties decide
+				const auto overridden = [](const std::vector<Tie>& v) {
+					return std::any_of(v.begin(), v.end(), [](const Tie& t) { return t.source == Source::Maras && t.hidden && Partner(t.role); });
+				};
+				if (mc >= 0 && (overridden(ties) || std::any_of(inScene.begin(), inScene.end(), [&](const Who& w) { return w.actor != me && overridden(w.ties); }))) mc = -1;
 				const bool cheat = !partnerHere && !others.empty() && (dtAway || (mc < 0 ? mAway : mc == 1));
 				set(Cheating, !victim && !forced && cheat, mc == 1 ? "MARAS" : "tie");
 				set(ForceCheat, !victim && forced && !partnerHere && !others.empty() && (dtAway || mAway), "forced, partner away");
@@ -397,8 +405,23 @@ namespace DT
 				set(Submissive, victim && HasKink(kinks, "submissive"), "kink");   // S494k (the user): a submissive victim's kink shows
 				const bool maleHere = std::any_of(others.begin(), others.end(), [](RE::Actor* a) { return Male(a) && IsHumanoid(a); });
 				const bool fertileHere = std::any_of(others.begin(), others.end(), [](RE::Actor* a) { return Fertile(a); });
-				set(Ovulation, Fertile(me) && maleHere, "cycle");
-				set(Ovulation, Male(me) && fertileHere && HasKink(kinks, "breeding"), "partner's cycle");
+				// S540 (the user): only when she is really ovulating, or with the Breeding kink alone. Without the kink her bio decides
+				// between wanting a baby, fearing one and no word about it; what is forced keeps the worry
+				const bool breeding = HasKink(kinks, "breeding");
+				fertileNow = Fertile(me) && maleHere;
+				if (fertileNow && !breeding && !victim && !forced && !s.nonConsent && Setting("bio.check") >= 0.5f) {
+					if (!a_sample) BabyAsk(me);
+					const auto b = BabySays(id);
+					eager = b == Baby::Wants;
+					if (b == Baby::Wants || b == Baby::Fears || (b == Baby::Unknown && !BioChecksOn())) set(Ovulation, true, eager ? "cycle, wants a baby" : "cycle");
+				} else {
+					set(Ovulation, fertileNow, "cycle");
+				}
+				set(Ovulation, Male(me) && fertileHere && breeding, "partner's cycle");
+				if (!on[Ovulation] && breeding && !victim && (IsFemale(me) ? maleHere : std::any_of(others.begin(), others.end(), [](RE::Actor* a) { return IsFemale(a) && IsHumanoid(a); }))) {
+					set(Ovulation, true, "Breeding kink");
+					kinkOnly = true;
+				}
 
 				if (!victim) {   // D-DT62: the victim of a forced scene keeps to the planner's rows
 					const bool winner = f.role == "victor" || std::any_of(others.begin(), others.end(), [&](RE::Actor* a) {
@@ -540,9 +563,9 @@ namespace DT
 				if (!kink && e.everyday && planner && Setting("card.quiet") >= 0.5f) continue;   // D-DT61
 				rows.push_back({ ElCount + static_cast<int>(i), e.weight, kink, e.kink.c_str() });
 			}
-			const auto rowName = [&](const Row& r) -> std::string { return r.el < ElCount ? kEl[r.el].name : cust[r.el - ElCount].name; };
+			const auto rowName = [&](const Row& r) -> std::string { return r.el == Ovulation && kinkOnly ? "Breeding" : r.el < ElCount ? kEl[r.el].name : cust[r.el - ElCount].name; };
 			const auto rowCell = [&](const Row& r, int c) -> std::string {
-				if (r.el < ElCount) return CueText(kEl[r.el].key, (r.kink ? 3 : 0) + c);
+				if (r.el < ElCount) return CueText(kEl[r.el].key, (r.kink || (r.el == Ovulation && eager) ? 3 : 0) + c);   // S540: eager = the kink's lines, not the kink
 				const auto& cells = cust[r.el - ElCount].cells;
 				for (const int k : { (r.kink ? 3 : 0) + c, c, (r.kink ? 3 : 0) + 1, 1 })   // an empty cell borrows its neighbor
 					if (!cells[k].empty()) return cells[k];
@@ -636,7 +659,7 @@ namespace DT
 					if (o.realDefeat && o.beatenBy == id) fact(std::format("You beat {} in a fight.", NameOf(a)), "victor");
 				}
 				if (f.tied || f.restrained || f.bonds) fact("Your hands are bound.", "bound");
-				if (Swell(f) >= kNotice) fact(f.inflV >= kNotice && on[Ovulation] ? std::string("Your belly is swollen with cum, on a fertile day.") :
+				if (Swell(f) >= kNotice) fact(f.inflV >= kNotice && fertileNow ? std::string("Your belly is swollen with cum, on a fertile day.") :
 				                              f.plug ? std::string("Your belly is swollen with cum and a plug holds it in.") : std::string("Your belly is visibly swollen with cum."), "inflation");
 				if (f.cum) fact(f.cumPlaces.empty() ? std::string("There is cum on you.") : std::format("There is cum on your {}.", Join(f.cumPlaces)), "cum");
 				for (auto* a : others) {
@@ -762,18 +785,23 @@ namespace DT
 					if (!r.empty()) r[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[0])));
 					roles.push_back("your " + r);
 				}
-				for (const auto& m : MarasTiesOf(id)) {   // S494m (D-DT141): MARAS's exes, colour only
-					if (m.other != oid) continue;
-					const bool f = IsFemale(w.actor);
-					if (m.status == "divorced") roles.push_back(f ? "your ex-wife" : "your ex-husband");
-					else if (m.status == "jilted") roles.push_back(f ? "your ex-fiancee" : "your ex-fiance");
-					else if (m.status == "exdating" || m.status == "exlover") roles.push_back("your ex-lover");
-				}
-				(void)oid;
+				// S540: MARAS's exes are ties now (Sources.cpp), named by the loop above
 				(void)obase;
 				if (!roles.empty()) rel.push_back(std::format("{} is {}.", NameOf(w.actor), Join(roles)));
 			}
 			if (!rel.empty()) out += "\nWho is here to you: " + Join(rel, " ");
+			// S540: Lovers Ledger's history with the people in the scene; nothing about it where something is forced
+			if (!onlooker && !forced && !s.nonConsent) {
+				std::vector<std::string> hist;
+				for (auto* a : others) {
+					if (hist.size() >= 2 || !IsHumanoid(a)) continue;
+					const auto oid = a->GetFormID();
+					if (!a_sample) LedgerAsk(id, oid, std::format("{}@{:.0f}", sceneKey, s.start));   // scene numbers are used again: the start tells them apart
+					const bool couple = DynCount(id, oid) > 0 || std::any_of(ties.begin(), ties.end(), [&](const Tie& t) { return CategoryOf(t.role) == Category::Romance && t.otherRef == oid; });
+					if (auto h = HistoryLine(id, oid, couple); !h.empty()) hist.push_back(std::move(h));
+				}
+				if (!hist.empty()) out += "\n" + Join(hist, " ");
+			}
 
 			// S494k (the user): orientation and Sexual Behavior traits as a quiet base, never the focus (draft wording)
 			if (Setting("card.nature") >= 0.5f)
@@ -811,7 +839,7 @@ namespace DT
 
 			// sentinels (spec 11), only when something changed
 			std::string log;
-			for (const auto& r : rows) log += std::format("{}{}/{} via {}", log.empty() ? "" : "; ", kEl[r.el].key, r.kink ? "kink" : "plain", via[r.el]);
+			for (const auto& r : rows) log += std::format("{}{}/{} via {}", log.empty() ? "" : "; ", r.el < ElCount ? std::string(kEl[r.el].key) : rowName(r), r.kink ? "kink" : "plain", r.el < ElCount ? via[r.el] : "custom");   // S540: a custom element is not in kEl
 			log = std::format("style={} elements=[{}] facts=[{}] flavor=[{}] kinks={} cell={} cls={}", factsOnly ? "facts" : "guide", log, Join(factLog), Join(flavors), kinks.size(),
 				col == 0 ? "low" : col == 1 ? "mid" : "high", onlooker ? "onlooker" : victim ? "victim" : "participant");
 			if (g_lastLog[id] != log) {
@@ -836,6 +864,7 @@ namespace DT
 		g_seats.clear();
 		if (Setting("card.on") >= 0.5f && Setting("dt.on") >= 0.5f) {   // S452: the master switch
 			for (const auto& s : Scenes()) {
+				if (!s.sex) continue;   // S534: no cards in a hug or a dance
 				std::vector<Who> in;
 				bool child = false;
 				for (const auto id : s.actors) {
@@ -848,7 +877,15 @@ namespace DT
 					if (child) SKSE::log::warn("{} card: a scene with a child in it gets no card", kTag);
 					continue;
 				}
-				for (auto& w : in) w.ties = TiesOf(w.actor);
+				// S540: a marriage only the game knows of: does the bio still have it?
+				const auto askSpouses = [](RE::Actor* a, const std::vector<Tie>& v) {
+					for (const auto& t : v)
+						if (!t.hidden && (t.source == Source::Bio || (t.source == Source::Game && (t.role == Role::Husband || t.role == Role::Wife)))) SpouseAsk(a, t.otherRef, t.otherBase, t.otherName);
+				};
+				for (auto& w : in) {
+					w.ties = TiesOf(w.actor);
+					askSpouses(w.actor, w.ties);
+				}
 				std::vector<RE::Actor*> watchers;
 				for (auto* o : a_loaded) {
 					if (o->IsChild() || o->IsDead() || !IsHumanoid(o)) continue;
@@ -863,7 +900,9 @@ namespace DT
 				}
 				for (auto* o : watchers) {
 					if (made.contains(o->GetFormID())) continue;
-					Build(s, o, true, in, 0, TiesOf(o), a_now);
+					const auto oTies = TiesOf(o);
+					askSpouses(o, oTies);   // S540
+					Build(s, o, true, in, 0, oTies, a_now);
 					made.insert(o->GetFormID());
 				}
 			}
@@ -968,7 +1007,9 @@ namespace DT
 					if (!a || a->IsChild()) return std::string{};
 					auto c = CardOf(a->GetFormID());
 					if (!c.empty()) MarasOnCardServed(a->GetFormID());   // S494m (DT-M0): the card in MARAS's catch lines
-					return c.empty() ? ApproachCool(a->GetFormID()) : c;   // S494 (D-DT122): the cool-off note, outside scenes and approaches
+					if (c.empty()) c = ApproachCool(a->GetFormID());   // S494 (D-DT122): the cool-off note, outside scenes and approaches
+					if (const auto n = CueNoteOf(a->GetFormID()); !n.empty()) c += (c.empty() ? "" : "\n") + n;   // S543: for the next line only
+					return c;
 				});
 		bool ok2 = false;
 		if (PublicRegisterDecorator)

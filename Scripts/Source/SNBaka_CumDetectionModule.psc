@@ -310,13 +310,14 @@ String Function _MoreCumExtras(String asLocation) Global
     Return ""
 EndFunction
 
-Function _WriteCumState(DeD_CumHost akHost, Actor akTarget, String asLocation, String asSource) Global
+Function _WriteCumState(DeD_CumHost akHost, Actor akTarget, String asLocation, String asSource, Actor akGiver = None) Global
     If !akTarget || !DeD_ServicePresent()
         Return
     EndIf
     DeDService.SetStateBool(akTarget, "cum.present", True)
     DeDService.SetStateString(akTarget, "cum.last_location", asLocation)
     DeDService.SetStateString(akTarget, "cum.last_source", asSource)
+    StorageUtil.SetFormValue(akTarget, "DeD_Cum_LastGiver", akGiver)    ; S521: 3D CumFX compares its landing with the scene's
     ; REV-133 (cum-prompt-spec.md s9, the null contract): the LOCATION SET is
     ; accumulated as a StorageUtil string list (unique append, capped at 6 --
     ; the per-location bio construction's data source; the decorator's
@@ -329,11 +330,15 @@ Function _WriteCumState(DeD_CumHost akHost, Actor akTarget, String asLocation, S
         If StorageUtil.StringListFind(akTarget, "DeD_Cum_Locations", asLocation) >= 0
             StorageUtil.StringListRemove(akTarget, "DeD_Cum_Locations", asLocation, True)
         ElseIf StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations") >= 6
+            DeDService.ChartClear(akTarget, "cum", StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", 0))    ; S520
             StorageUtil.StringListRemoveAt(akTarget, "DeD_Cum_Locations", 0)
         EndIf
         StorageUtil.StringListAdd(akTarget, "DeD_Cum_Locations", asLocation, False)
     EndIf
     Float pcNow = _AdvancePlayClock()    ; S365 leg 2 / R4: stamps are play-clock seconds
+    If asLocation != ""
+        DeDService.ChartMark(akTarget, "cum", asLocation, akGiver, 1.0, pcNow)    ; S520: the body chart ledger (per part)
+    EndIf
     DeDService.SetStateFloat(akTarget, "cum.last_applied_rt", pcNow)
     StorageUtil.SetFloatValue(akTarget, "SNBaka.CumWriteRT", Utility.GetCurrentRealTime())    ; S499: the SL scene-end proxy
     StorageUtil.SetFloatValue(None, "SNBaka.CumAmbCuePC", pcNow)    ; S499b: the next ambient cue one interval after this application
@@ -400,6 +405,7 @@ Function _WriteCumState(DeD_CumHost akHost, Actor akTarget, String asLocation, S
                 If areas[i] != ""
                     _ApplyCumVisual(akTarget, areas[i], lane)
                     _AddLocation(akTarget, areas[i])    ; S365 R1
+                    DeDService.ChartMark(akTarget, "cum", areas[i], akGiver, 1.0, pcNow)    ; S520
                     If extraList != ""
                         extraList = extraList + "+"
                     EndIf
@@ -460,11 +466,12 @@ Function HandleOCumApplied(DeD_CumHost akHost, Form akOrgasmer, Form akTarget, F
     ; non-futa source does not own our cues OR our state -- her application is
     ; SN-SexLab's lane entirely. Validated BEFORE the state write (REV-117's
     ; write-before-cue order is superseded here: her event writes nothing).
-    _WriteCumState(akHost, target, asArea, "ocum")
+    _WriteCumState(akHost, target, asArea, "ocum", orgasmer)
     _FireCumCue(akHost, orgasmer, target, asArea)
     If _SelectedDecalLane(akHost, "ocum") == "ocum"
         _DrawMissingOCum(target, asArea)    ; S413 (player scenes only: OCum always draws in NPC scenes)
     EndIf
+    _HideUnderGooSoon(target)    ; S521c
 EndFunction
 
 ; REV-65: the npc_scene variant carries ThreadID as a 3rd (Int) push, so it needs its
@@ -487,8 +494,9 @@ Function HandleOCumAppliedNPCScene(DeD_CumHost akHost, Form akOrgasmer, Form akT
     ; REV-112: Area reaches the fire path here too (location-variant dispatch).
     ; REV-126: event-level source enforcement BEFORE the state write (same as
     ; the 5-arg handler -- the 6-arg payload is likewise per-event Orgasmer).
-    _WriteCumState(akHost, target, asArea, "ocum")
+    _WriteCumState(akHost, target, asArea, "ocum", orgasmer)
     _FireCumCue(akHost, orgasmer, target, asArea)
+    _HideUnderGooSoon(target)    ; S521c
 EndFunction
 
 ; REV-112: location-variant dispatch (cum-effects v2 item 2, in-script Area
@@ -654,8 +662,9 @@ Bool Function _SLReconcile(DeD_CumHost akHost, Int aiThreadID, Actor[] positions
             String kloc = _SLKeywordLocation(pos)
             If kloc
                 StorageUtil.SetIntValue(pos, "SNBaka.CumSLRecTid", aiThreadID)
-                _WriteCumState(akHost, pos, kloc, "sexlab_vanilla")
-                _FireCumCue(akHost, _ResolveThreadSource(positions), pos, kloc)
+                Actor slSrc = _ResolveThreadSource(positions)
+                _WriteCumState(akHost, pos, kloc, "sexlab_vanilla", slSrc)
+                _FireCumCue(akHost, slSrc, pos, kloc)
                 Debug.Trace("[SNBaka] cum SL " + asWhen + ": thread " + aiThreadID + " " + pos.GetDisplayName() + " keyword-reconciled at " + kloc + " (once per thread, S499)")
                 Return True
             EndIf
@@ -777,8 +786,9 @@ Function HandleSLApplyCumFX(DeD_CumHost akHost, Form akTarget, Form akSource, In
     If !source    ; S365 G3: P+ fires ApplyCumFX only for male / futa sources (sslActorAlias) -- trusted
         Return
     EndIf
-    _WriteCumState(akHost, target, loc, "sexlab_pplus")
+    _WriteCumState(akHost, target, loc, "sexlab_pplus", source)
     _FireCumCue(akHost, source, target, loc)
+    _HideUnderGooSoon(target)    ; S521c
 EndFunction
 
 ; Vanilla keyword reconciliation: returns the SL FX-domain location literal for
@@ -808,6 +818,13 @@ EndFunction
 Function _ApplyCumVisual(Actor akTarget, String asLocation, String asSource) Global
     If !akTarget || !asLocation
         Return    ; state-only degradation (no location -> no overlay claim)
+    EndIf
+    If DeD3DCumFX.Ready() && DeD3DCumFX.GooCount(akTarget) > 0   ; S510: 3D CumFX's goo is the visual while it shows
+        StorageUtil.SetIntValue(akTarget, "DeD_Cum_DecalAfterGoo", 1)
+        StorageUtil.SetStringValue(akTarget, "DeD_Cum_DecalAfterGooLoc", asLocation)
+        StorageUtil.SetStringValue(akTarget, "DeD_Cum_DecalAfterGooSrc", asSource)
+        Debug.Trace("[SNBaka] cum visual: decals held for " + akTarget.GetDisplayName() + " (" + asLocation + ") - 3D CumFX goo shows -- S510")
+        Return
     EndIf
     ; ---- OCum lane: OCum-source scenes (and any OCum re-drive) ----
     If asSource == "ocum"
@@ -890,6 +907,11 @@ Function _ClearCumVisual(Actor akTarget) Global
         Return
     EndIf
     StorageUtil.SetFloatValue(akTarget, "DeD_Cum_SelfClearRT", Utility.GetCurrentRealTime())    ; S365 echo guard
+    StorageUtil.UnsetIntValue(akTarget, "DeD_Cum_DecalAfterGoo")    ; S510
+    If DeD3DCumFX.Ready() && DeD3DCumFX.GooCount(akTarget) > 0   ; S510: 3D CumFX's goo goes with DeD's marking
+        DeD3DCumFX.Clear(akTarget)
+        Debug.Trace("[SNBaka] cum visual: 3D CumFX goo on " + akTarget.GetDisplayName() + " fades with the marking -- S510")
+    EndIf
     If _SLACSPresent()
         ; S365 leg 2 (C9): SLACS clears its own overlays only on its Sexlab_ClearCum event.
         Int hc = ModEvent.Create("Sexlab_ClearCum")
@@ -993,6 +1015,8 @@ Function HandleCumAmbientDue(DeD_CumHost akHost, Float afNumArg, Form akSender) 
                 _ClearActor(a, wash)
             ElseIf pc >= _ExpiresOf(a)
                 _ClearActor(a, "timer ran out")
+            ElseIf _ExpireParts(a, pc)    ; S520: each part clears alone
+                _ClearActor(a, "every part's timer ran out")
             Else
                 _MaintainPass(a, pc, cad, ocSpell, slHold)
                 _AdvanceWindow(a, pc)
@@ -1036,7 +1060,7 @@ Function HandleCumAmbientDue(DeD_CumHost akHost, Float afNumArg, Form akSender) 
     ; REV-134f: the MCM-gated follow-up narration (separate event type; plain marker desc).
     If akHost.bCumFollowUpNarration
         akHost._Log("[SNBaka] sdb_cum_ambient_due: follow-up prompt ON -- narration event fired (REV-134f)")
-        _Emit("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", None, None)
+        _Emit("sdb_cum_ambient_narr", "[sdb_cum_ambient_narr] Follow-up narration moment for the ambient cum cue.", wearer, None)    ; S535b: the yaml names them
     EndIf
 EndFunction
 
@@ -1224,6 +1248,7 @@ Function _ClearActor(Actor a, String asReason) Global
     EndIf
     _ClearCumVisual(a)
     DeDService.ClearActorState(a, "cum")
+    DeDService.ChartClear(a, "cum", "")    ; S520: the body chart ledger
     StorageUtil.UnsetIntValue(a, "DeD_Cum_PromptShow")
     StorageUtil.UnsetFloatValue(a, "DeD_Cum_PromptShowUntil")
     StorageUtil.UnsetFloatValue(a, "DeD_Cum_PromptNextOpenRT")
@@ -1619,33 +1644,13 @@ String Function WipeCum(Actor akWiper, Actor akTarget, String asPart, String asS
             where = part
         EndIf
         StorageUtil.StringListRemove(akTarget, "DeD_Cum_Locations", part, True)
+        DeDService.ChartClear(akTarget, "cum", part)    ; S520
     EndIf
     If part == "all" || StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations") == 0
         _ClearActor(akTarget, "wiped off with a " + cloth.GetName() + " by " + akWiper.GetDisplayName())
     Else
-        ; Neither OCum nor SexLab can clear one place: clear the visual, then redraw what is left.
-        _ClearCumVisual(akTarget)
-        DeD_CumHost host = StorageUtil.GetFormValue(None, "SNBaka.Cum.Host", None) as DeD_CumHost   ; S457: the Cum host
-        String lane = DeDService.GetStateString(akTarget, "cum.last_source", "")
-        If host
-            lane = _SelectedDecalLane(host, lane)
-        EndIf
-        StorageUtil.SetFloatValue(akTarget, "DeD_Cum_RedrawRT", Utility.GetCurrentRealTime())
-        Int i = 0
-        Int n = StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations")
-        Bool slacsLane = lane == "slacs" && _SLACSPresent()
-        While i < n
-            String rl = StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", i)
-            If !(slacsLane && (rl == "chest" || rl == "hands" || rl == "feet"))
-                _ApplyCumVisual(akTarget, rl, lane)
-            EndIf
-            i += 1
-        EndWhile
-        If slacsLane
-            _SLACSRedraw(akTarget)    ; S365 R8
-        EndIf
-        DeDService.SetStateString(akTarget, "cum.last_location", StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", n - 1))
-        Debug.Trace("[SNBaka] cum wipe: " + akTarget.GetDisplayName() + " " + part + " wiped, " + n + " place(s) redrawn via lane " + lane + " (S365 leg 2)")
+        String lane = _RedrawRemaining(akTarget)
+        Debug.Trace("[SNBaka] cum wipe: " + akTarget.GetDisplayName() + " " + part + " wiped, " + StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations") + " place(s) redrawn via lane " + lane + " (S365 leg 2)")
     EndIf
     _SyncSNSexLab(akTarget, part)
     ; Narration (register entry 95, DRAFT -- penned in testing).
@@ -1692,6 +1697,66 @@ EndFunction
 Function _Maintain(Actor a) Global
     _HoldOCumDecal(a)
     _HoldSexLabDecal(a)
+EndFunction
+
+; Neither OCum nor SexLab can clear one place: clear the visual, then redraw what is left (the wipe and the per-part
+; expiry, S520). Returns the lane used.
+String Function _RedrawRemaining(Actor akTarget) Global
+    _ClearCumVisual(akTarget)
+    DeD_CumHost host = StorageUtil.GetFormValue(None, "SNBaka.Cum.Host", None) as DeD_CumHost   ; S457: the Cum host
+    String lane = DeDService.GetStateString(akTarget, "cum.last_source", "")
+    If host
+        lane = _SelectedDecalLane(host, lane)
+    EndIf
+    StorageUtil.SetFloatValue(akTarget, "DeD_Cum_RedrawRT", Utility.GetCurrentRealTime())
+    Int i = 0
+    Int n = StorageUtil.StringListCount(akTarget, "DeD_Cum_Locations")
+    Bool slacsLane = lane == "slacs" && _SLACSPresent()
+    While i < n
+        String rl = StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", i)
+        If !(slacsLane && (rl == "chest" || rl == "hands" || rl == "feet"))
+            _ApplyCumVisual(akTarget, rl, lane)
+        EndIf
+        i += 1
+    EndWhile
+    If slacsLane
+        _SLACSRedraw(akTarget)    ; S365 R8
+    EndIf
+    If n > 0
+        DeDService.SetStateString(akTarget, "cum.last_location", StorageUtil.StringListGet(akTarget, "DeD_Cum_Locations", n - 1))
+    EndIf
+    Return lane
+EndFunction
+
+; S520 (user ruling: each part clears alone): the parts marked a full lifetime ago go, the rest are redrawn. The
+; ledger (DeDService BodyChart) holds one stamp per part; parts from before S520 have none and go with the actor
+; timer as before. Returns True when nothing is left (the caller clears the actor).
+Bool Function _ExpireParts(Actor a, Float afPC) Global
+    String[] gone = DeDService.ChartExpired(a, "cum", afPC, _CumLifetimeSec())
+    If !gone || gone.Length == 0
+        Return False
+    EndIf
+    Int removed = 0
+    String names = ""
+    Int i = 0
+    While i < gone.Length
+        DeDService.ChartClear(a, "cum", gone[i])
+        If StorageUtil.StringListFind(a, "DeD_Cum_Locations", gone[i]) >= 0
+            StorageUtil.StringListRemove(a, "DeD_Cum_Locations", gone[i], True)
+            removed += 1
+            names += " " + gone[i]
+        EndIf
+        i += 1
+    EndWhile
+    If StorageUtil.StringListCount(a, "DeD_Cum_Locations") == 0
+        Debug.Trace("[SNBaka] cum part expiry: " + a.GetDisplayName() + " -" + names + " ran out, nothing left (S520)")
+        Return True
+    EndIf
+    If removed > 0
+        String lane = _RedrawRemaining(a)
+        Debug.Trace("[SNBaka] cum part expiry: " + a.GetDisplayName() + " -" + names + " ran out, " + StorageUtil.StringListCount(a, "DeD_Cum_Locations") + " place(s) redrawn via lane " + lane + " (S520)")
+    EndIf
+    Return False
 EndFunction
 
 ; S499: the tick's maintenance with the per-pass values resolved once (ocSpell None = OCum hold off / absent).
@@ -1791,11 +1856,12 @@ Function _AdvanceWindow(Actor a, Float afPC) Global
 EndFunction
 
 ; The marked actor nearest akObserver in their cell (akObserver themself when marked); None when nobody.
-Actor Function _NearestMarked(Actor akObserver) Global
+; S535b: abOthersOnly = never the observer themself (the bystander read).
+Actor Function _NearestMarked(Actor akObserver, Bool abOthersOnly = False) Global
     If !akObserver
         Return None
     EndIf
-    If _IsMarked(akObserver)
+    If !abOthersOnly && _IsMarked(akObserver)
         Return akObserver
     EndIf
     Cell c = akObserver.GetParentCell()
@@ -2066,8 +2132,9 @@ String Function GetDedCum(Actor akActor) Global
     Return s
 EndFunction
 
-; get_ded_cum_any(observer): {"any": true, "nearest": "<name>"} when the observer or someone in their cell is
-; marked; {"any": false} otherwise.
+; get_ded_cum_any(observer): {"any": true, "nearest": "<name>"} when someone ELSE in their cell is marked;
+; {"any": false} otherwise. S535b: it used to answer with the observer themself, so a marked actor got the bystander
+; text and talked of their own body as someone else's.
 String Function GetDedCumAny(Actor akObserver) Global
     If StorageUtil.FormListCount(None, "SNBaka.CumMarked") == 0    ; S499
         _S499Note()
@@ -2076,7 +2143,7 @@ String Function GetDedCumAny(Actor akObserver) Global
     If !DeD_ServicePresent()
         Return "{\"any\": false}"
     EndIf
-    Actor wearer = _NearestMarked(akObserver)
+    Actor wearer = _NearestMarked(akObserver, True)
     If !wearer
         Return "{\"any\": false}"
     EndIf
@@ -2087,6 +2154,10 @@ String Function GetDedCumAny(Actor akObserver) Global
     String nearest = wearer.GetDisplayName()
     If nearest == ""
         nearest = "the cum soaked person"
+    EndIf
+    If StorageUtil.GetStringValue(akObserver, "DeD.Cum.WitnessLast", "") != nearest    ; one line per change, not per prompt
+        StorageUtil.SetStringValue(akObserver, "DeD.Cum.WitnessLast", nearest)
+        Debug.Trace("[SNBaka] S535 CUM-WITNESS " + akObserver.GetDisplayName() + " reacts to the cum on " + nearest)
     EndIf
     Return "{\"any\": true, \"nearest\": \"" + nearest + "\"}"
 EndFunction
@@ -2178,6 +2249,73 @@ Actor Function _PanelSubject(Actor akTarget) Global
     Return subj
 EndFunction
 
+; S520 (body charts leg 1b): the skin chart. DeDService fills the time left per part, the creature colours, the
+; givers' cards, the body shape and the hair colour from its ledger; this names the parts and the words (draft text,
+; register entry S520). ASCII.
+String Function _ChartJson(Actor subj, Float afNow) Global
+    String body = "female"
+    If subj.GetLeveledActorBase().GetSex() == 0
+        body = "male"
+    ElseIf _HasSchlong(subj)
+        body = "futa"
+    EndIf
+    String zones = ""
+    Int n = StorageUtil.StringListCount(subj, "DeD_Cum_Locations")
+    Int i = 0
+    While i < n
+        String loc = StorageUtil.StringListGet(subj, "DeD_Cum_Locations", i)
+        String lab = _ChartLabel(loc, body == "male")
+        If lab != ""
+            If zones != ""
+                zones += ","
+            EndIf
+            zones += "{\"id\":" + _CQ(loc) + ",\"label\":" + _CQ(lab) + "}"
+        EndIf
+        i += 1
+    EndWhile
+    String spec = "{\"kind\":\"skin\",\"body\":\"" + body + "\",\"caption\":\"where it landed, and how long it stays\""
+    spec += ",\"now\":" + afNow + ",\"lifetime\":" + _CumLifetimeSec() + ",\"zones\":[" + zones + "]"
+    spec += ",\"valueFmt\":\"{m} min left\",\"note1\":\"1 load, {m} min ago\",\"noteN\":\"{n} loads, {m} min ago\""
+    spec += ",\"palette\":" + _ChartPalette() + "}"
+    Return DeDService.ChartJson(subj, "cum", spec)
+EndFunction
+
+; The creature colours (the plan's palette; keys = DeDService's creature classes). Shared with FHU by value.
+String Function _ChartPalette() Global
+    Return "{\"Dragon\":\"#ff7a1a\",\"Spider\":\"#3d8bff\",\"Troll\":\"#f2d22e\",\"Draugr\":\"#a46bff\",\"Chaurus\":\"#3fd65a\",\"Bear\":\"#e0453a\"}"
+EndFunction
+
+; The chart's part names (draft text). "" = a place the figure does not draw (the whole-body "body" mark).
+String Function _ChartLabel(String asLoc, Bool abMale) Global
+    If asLoc == "vagina"
+        If abMale
+            Return "Groin"
+        EndIf
+        Return "Pussy"
+    ElseIf asLoc == "butt"
+        Return "Ass"
+    ElseIf asLoc == "rectum"
+        Return "Rear"
+    ElseIf asLoc == "face"
+        Return "Face"
+    ElseIf asLoc == "mouth"
+        Return "Mouth"
+    ElseIf asLoc == "throat"
+        Return "Throat"
+    ElseIf asLoc == "chest"
+        Return "Chest"
+    ElseIf asLoc == "belly"
+        Return "Belly"
+    ElseIf asLoc == "thighs"
+        Return "Thighs"
+    ElseIf asLoc == "hands"
+        Return "Hands"
+    ElseIf asLoc == "feet"
+        Return "Feet"
+    EndIf
+    Return ""
+EndFunction
+
 ; Status tab: the subject's state + every tracked actor (tap to view). Clean up tab (S365 leg 2, C11): wipe
 ; tiles for the subject's marked places, dimmed with the reason when the player has no cloth. Placeholder text
 ; (register entry 95). ASCII.
@@ -2264,6 +2402,12 @@ String Function _PanelStatusJson(Actor akTarget) Global
         EndIf
     EndIf
     String out = "{\"module\":\"cum\",\"section\":\"main\",\"tab\":\"" + tab + "\",\"layout\":\"list\",\"tabs\":[{\"id\":\"status\",\"label\":\"Status\"},{\"id\":\"clean\",\"label\":\"Clean up\"}]"
+    If present && tab == "status"
+        String chart = _ChartJson(subj, now)
+        If chart != ""
+            out += ",\"chart\":" + chart
+        EndIf
+    EndIf
     out += ",\"header\":{\"eyebrow\":\"Cum Management\",\"name\":" + _CQ(name) + ",\"status\":" + _CQ(status) + ",\"chips\":[" + chips + "]}"
     out += ",\"items\":[" + items + "]"
     If notice != ""
@@ -2307,6 +2451,319 @@ EndFunction
 ; S468 (the [REV-239] test: an OStim climax in a climax idle - no sex action in that scene - left no mark on the
 ; receiver): OCum marks only from the climax scene's own actions. DeD resolves the receiver from that scene, else the
 ; thread's last sex scene, and when nothing marked them within 3 s marks them itself (state, cue, decal by the lane).
+; ---- S510: 3D CumFX (the DeD3DCumFX bridge; spec docs/specs/ded-3dcumfx-bridge.md) ----
+; Arm (every load): DeD owns the goo's lifetime unless the user turned that off (SNBaka.CumFXOwnLifetime, default 1);
+; actors whose decals were held for goo get them back after a load (3D CumFX drops all goo at a load).
+Function CumFXArm(DeD_CumHost akHost, Bool abLoad) Global
+    StorageUtil.SetIntValue(None, "DeD.Cum.Has3DCumFX", DeD3DCumFX.Ready() as Int)       ; S521: for the settings row
+    StorageUtil.SetIntValue(None, "DeD.Cum.HasOStrands", DeD3DCumFX.HasOStrands() as Int)
+    _ClimaxArm(akHost)   ; S521c: before the Ready() gate - OStrands, OCum and Cumshot do not need 3D CumFX
+    If !DeD3DCumFX.Ready()
+        Debug.Trace("[SNBaka] 3D CumFX bridge: off (" + DeD3DCumFX.Status() + ") -- S510")
+        Return
+    EndIf
+    Bool own = StorageUtil.GetIntValue(None, "SNBaka.CumFXOwnLifetime", 1) == 1
+    DeD3DCumFX.SetExternalLifetime(own)
+    Debug.Trace("[SNBaka] 3D CumFX bridge: ready; DeD owns the goo's lifetime: " + own + " (load " + abLoad + ") -- S510")
+    If !abLoad
+        Return
+    EndIf
+    Int i = StorageUtil.FormListCount(None, "SNBaka.CumMarked")
+    While i > 0
+        i -= 1
+        Actor a = StorageUtil.FormListGet(None, "SNBaka.CumMarked", i) as Actor
+        If a && StorageUtil.GetIntValue(a, "DeD_Cum_DecalAfterGoo", 0) == 1
+            _CumFXDecalsBack(akHost, a, "the goo went with the load")
+        EndIf
+    EndWhile
+EndFunction
+
+; S521c Climax Visuals (DeD.Cum.ClimaxFX): who shows the cum at a climax; DeD holds the others back.
+;   0 3D CumFX + OStrands, 1 3D CumFX only, 2 OStrands only, 3 Legacy: Cumshot in SexLab, OCum in OStim, 4 all but Cumshot
+; S534: SexLab Cumshot plays only with 3, never beside the newer mods (it has no OStim side at all). DeD switched off, or the
+; chosen mod missing: everything is left on, Cumshot too.
+; A choice whose mod is not there leaves everything on, so a climax is never left without its visual.
+; OCum: its own "disable cum shots" (put back only if DeD turned it on). Cumshot: its three orgasm registrations.
+; OCum's decals and P+'s UseCum stay on: DeD reads their events.
+Function _ClimaxArm(DeD_CumHost akHost) Global
+    Int fx = StorageUtil.GetIntValue(None, "DeD.Cum.ClimaxFX", 0)
+    Bool has3d = DeD3DCumFX.Ready()
+    Bool hasOS = DeD3DCumFX.HasOStrands()
+    Bool hasOC = Installed()
+    Bool hasCS = Game.IsPluginInstalled("CumshotSL.esp")
+    Int eff = fx
+    If !akHost.bEnabled || !akHost.bCumDetectionEnabled || (fx == 0 && !has3d && !hasOS) || (fx == 1 && !has3d) \
+        || (fx == 2 && !hasOS) || (fx == 3 && !hasOC && !hasCS)
+        eff = 4
+    EndIf
+    Bool on3d = eff == 0 || eff == 1 || eff == 4
+    Bool onOS = eff == 0 || eff == 2 || eff == 4
+    Bool onOld = eff == 3 || eff == 4
+    Bool live = akHost.bEnabled && akHost.bCumDetectionEnabled
+    Bool onCS = eff == 3 || (eff == 4 && (!live || fx != 4 || (!has3d && !hasOS && !hasOC)))   ; S534
+    DeD3DCumFX.SetClimaxShots(on3d)
+    DeD3DCumFX.SetOStrandsSemen(onOS)
+    If hasOC
+        If !onOld && !SNBaka_OCumBridge.ShotsDisabled()
+            SNBaka_OCumBridge.SetShotsDisabled(True)
+            StorageUtil.SetIntValue(None, "DeD.Cum.OCumShotsHeld", 1)
+        ElseIf onOld && StorageUtil.GetIntValue(None, "DeD.Cum.OCumShotsHeld", 0) == 1
+            SNBaka_OCumBridge.SetShotsDisabled(False)
+            StorageUtil.UnsetIntValue(None, "DeD.Cum.OCumShotsHeld")
+        EndIf
+    EndIf
+    If hasCS
+        _CumshotSet(onCS)
+    EndIf
+    Debug.Trace("[SNBaka] Climax Visuals " + fx + " (in effect " + eff + "): 3D CumFX " + on3d + " (there " + has3d + "), OStrands semen " + onOS + " (there " \
+        + hasOS + ", hooked " + DeD3DCumFX.OStrandsReady() + "), OCum shots " + onOld + " (there " + hasOC + "), Cumshot " + onCS + " (there " + hasCS + ") -- S521c")
+EndFunction
+
+; SexLab Cumshot (CumshotSL.esp, quest CS2SexLabQuest 0x000800, CS2SexLabScript.Initialize): without these three it starts
+; no shot by itself; its clean-up events and its hotkey stay.
+Function _CumshotSet(Bool abOn) Global
+    Quest q = Game.GetFormFromFile(0x000800, "CumshotSL.esp") as Quest
+    If !q
+        Debug.Trace("[SNBaka] Climax Visuals: Cumshot's SexLab quest was not found -- S521c")
+        Return
+    EndIf
+    If !abOn
+        q.UnregisterForModEvent("SexLabOrgasm")
+        q.UnregisterForModEvent("SexLabOrgasmSeparate")
+        q.UnregisterForModEvent("HookOrgasmStart")
+        StorageUtil.SetIntValue(None, "DeD.Cum.CumshotHeld", 1)
+    ElseIf StorageUtil.GetIntValue(None, "DeD.Cum.CumshotHeld", 0) == 1
+        q.RegisterForModEvent("SexLabOrgasm", "OrgasmSL")
+        q.RegisterForModEvent("SexLabOrgasmSeparate", "OrgasmSLSO")
+        q.RegisterForModEvent("HookOrgasmStart", "OrgasmSLAll")
+        StorageUtil.UnsetIntValue(None, "DeD.Cum.CumshotHeld")
+    EndIf
+EndFunction
+
+; A SexLab scene starts: Cumshot registered itself again at this load, maybe after DeD held it back.
+Function CumshotReapply() Global
+    If StorageUtil.GetIntValue(None, "DeD.Cum.CumshotHeld", 0) == 1
+        _CumshotSet(False)
+        Debug.Trace("[SNBaka] Climax Visuals: Cumshot held back for this SexLab scene -- S521c")
+    EndIf
+EndFunction
+
+; S521c: what OCum and SexLab P+ drew themselves goes while 3D CumFX's goo shows on them (DeD's own decals already wait);
+; _CumFXDecalsBack redraws every marked part when the goo goes. Not with Climax Visuals on "Everything".
+Function _HideUnderGoo(Actor a) Global
+    If !a || StorageUtil.GetIntValue(None, "DeD.Cum.ClimaxFX", 0) == 4 || !_IsTracked(a) || !DeD3DCumFX.Ready() || DeD3DCumFX.GooCount(a) <= 0
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(a, "DeD_Cum_RedrawRT", Utility.GetCurrentRealTime())   ; SexLab's clear event is our echo
+    StorageUtil.SetIntValue(a, "DeD_Cum_DecalAfterGoo", 1)
+    If StorageUtil.GetStringValue(a, "DeD_Cum_DecalAfterGooLoc", "") == ""
+        StorageUtil.SetStringValue(a, "DeD_Cum_DecalAfterGooLoc", DeDService.GetStateString(a, "cum.last_location", ""))
+    EndIf
+    If Installed()
+        SNBaka_OCumBridge.Clean(a)
+    EndIf
+    SkyrimNet_BakaSL.ClearCum(a)   ; no-op without SexLab
+    Debug.Trace("[SNBaka] cum visual: OCum / SexLab decals on " + a.GetDisplayName() + " hidden, 3D CumFX goo shows -- S521c")
+EndFunction
+
+; The same for a decal drawn onto someone who already has goo (the event comes before the drawing).
+Function _HideUnderGooSoon(Actor a) Global
+    If a && DeD3DCumFX.Ready() && DeD3DCumFX.GooCount(a) > 0
+        Utility.Wait(3.0)
+        _HideUnderGoo(a)
+    EndIf
+EndFunction
+
+Function _CumFXDecalsBack(DeD_CumHost akHost, Actor a, String asWhy) Global
+    String loc = StorageUtil.GetStringValue(a, "DeD_Cum_DecalAfterGooLoc", "")
+    String src = StorageUtil.GetStringValue(a, "DeD_Cum_DecalAfterGooSrc", "")
+    StorageUtil.UnsetIntValue(a, "DeD_Cum_DecalAfterGoo")
+    If loc == "" || !DeDService.GetStateBool(a, "cum.present", False)
+        Return
+    EndIf
+    If src == "" || src == "cumfx"
+        src = _SelectedDecalLane(akHost, "ocum")
+    EndIf
+    Debug.Trace("[SNBaka] cum visual: DeD decals take over on " + a.GetDisplayName() + " (" + loc + ", " + src + ") - " + asWhy + " -- S510")
+    Int n = StorageUtil.StringListCount(a, "DeD_Cum_Locations")   ; S521c: every marked part, not only the last
+    If n <= 0
+        _ApplyCumVisual(a, loc, src)
+        Return
+    EndIf
+    String[] parts = StorageUtil.StringListToArray(a, "DeD_Cum_Locations")
+    Int i = 0
+    While i < parts.Length
+        _ApplyCumVisual(a, parts[i], src)
+        i += 1
+    EndWhile
+EndFunction
+
+Function HandleCumFXShot(DeD_CumHost akHost, Form akSender) Global
+    StorageUtil.SetFormValue(None, "DeD.CumFX.Shooter", akSender)
+    StorageUtil.SetFloatValue(None, "DeD.CumFX.ShotRT", Utility.GetCurrentRealTime())
+EndFunction
+
+; Goo landed on someone. S521 (3D CumFX 0.6.0): the bridge says which part (strArg "shot|<giver>|<part>" or
+; "other|<giver>|<part>"; giver = a signed FormID). A scene source (OCum, the OStim climax fallback, SexLab) that marked
+; them in the last few seconds keeps its mark when it named the same part; when the goo landed elsewhere, the goo is
+; what the player sees: an inside mark from the same giver (his tip was out when he came) gives way to the goo's part,
+; any other mark stays beside it. Nobody marked them (a facial outside a sex action, the hand spray, the climax
+; timer): DeD marks the part and cues as any cum source does.
+Function HandleCumFXLanded(DeD_CumHost akHost, Form akSender, String asSrc, Float afAmount) Global
+    _CumFXLanded(akHost, akSender, asSrc, afAmount)
+    If akHost.bEnabled && akHost.bCumDetectionEnabled
+        _HideUnderGoo(akSender as Actor)   ; S521c
+    EndIf
+EndFunction
+
+Function _CumFXLanded(DeD_CumHost akHost, Form akSender, String asSrc, Float afAmount) Global
+    Actor a = akSender as Actor
+    If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled
+        Return
+    EndIf
+    String[] f = StringUtil.Split(asSrc, "|")
+    String kind = ""
+    Actor giver = None
+    String area = ""
+    If f.Length > 0
+        kind = f[0]
+    EndIf
+    If f.Length > 1 && f[1] != "0"
+        giver = Game.GetFormEx(f[1] as Int) as Actor
+    EndIf
+    If f.Length > 2
+        area = f[2]
+    EndIf
+    If !giver && kind == "shot" && Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(None, "DeD.CumFX.ShotRT", -100.0) < 30.0
+        giver = StorageUtil.GetFormValue(None, "DeD.CumFX.Shooter", None) as Actor
+    EndIf
+    If giver == a
+        giver = None   ; his own spray fell back on him
+    EndIf
+    If area == ""
+        If kind == "shot" && giver
+            area = "face"   ; 3D CumFX turns automatic spurts toward the face ([Aim] Face, its default)
+        Else
+            area = "chest"
+        EndIf
+    EndIf
+    Utility.Wait(4.0)   ; the scene sources' own marking comes first (the OStim fallback waits 3 s)
+    Float pc = _AdvancePlayClock()
+    Float last = DeDService.GetStateFloat(a, "cum.last_applied_rt", 0.0)
+    If last > 0.0 && pc - last < 12.0
+        String sceneLoc = DeDService.GetStateString(a, "cum.last_location", "")
+        Actor sceneGiver = StorageUtil.GetFormValue(a, "DeD_Cum_LastGiver", None) as Actor
+        StorageUtil.SetIntValue(a, "DeD_Cum_DecalAfterGoo", 1)
+        If sceneLoc == area || area == "mouth"
+            If StorageUtil.GetStringValue(a, "DeD_Cum_DecalAfterGooLoc", "") == ""
+                StorageUtil.SetStringValue(a, "DeD_Cum_DecalAfterGooLoc", sceneLoc)
+            EndIf
+            Debug.Trace("[SNBaka] 3D CumFX: goo on " + a.GetDisplayName() + " (+" + afAmount as Int + ", " + area + ") - already marked by the scene (" + sceneLoc + ") -- S521")
+            Return
+        EndIf
+        Bool inside = sceneLoc == "vagina" || sceneLoc == "rectum" || sceneLoc == "throat"
+        If inside && giver && sceneGiver == giver && area != "vagina" && area != "rectum"
+            StorageUtil.StringListRemove(a, "DeD_Cum_Locations", sceneLoc, True)
+            DeDService.ChartClear(a, "cum", sceneLoc)
+            Debug.Trace("[SNBaka] 3D CumFX: " + giver.GetDisplayName() + " came outside " + a.GetDisplayName() + " - the scene's " + sceneLoc + " gives way to the goo's " + area + " -- S521")
+        Else
+            Debug.Trace("[SNBaka] 3D CumFX: goo on " + a.GetDisplayName() + " (" + area + ") beside the scene's " + sceneLoc + " -- S521")
+        EndIf
+        _WriteCumState(akHost, a, area, "cumfx", giver)   ; no second cue: the scene's cue already spoke for this climax
+        StorageUtil.SetStringValue(a, "DeD_Cum_DecalAfterGooLoc", area)
+        StorageUtil.SetStringValue(a, "DeD_Cum_DecalAfterGooSrc", "cumfx")
+        Return
+    EndIf
+    Debug.Trace("[SNBaka] 3D CumFX: goo on " + a.GetDisplayName() + " (+" + afAmount as Int + ", " + asSrc + ") - marked " + area + " -- S521")
+    _WriteCumState(akHost, a, area, "cumfx", giver)
+    StorageUtil.SetIntValue(a, "DeD_Cum_DecalAfterGoo", 1)
+    StorageUtil.SetStringValue(a, "DeD_Cum_DecalAfterGooLoc", area)
+    StorageUtil.SetStringValue(a, "DeD_Cum_DecalAfterGooSrc", "cumfx")
+    If giver
+        _FireCumCue(akHost, giver, a, area)
+    EndIf
+EndFunction
+
+; S521: 3D CumFX 0.6.0's mouthful - his spurts went into her mouth (strArg = the giver as a signed FormID, numArg = the
+; volume). Marks "mouth" with the giver; cues unless a scene source marked her in the last few seconds. The swallow is
+; Fill Her Up's (its host listens for DeD_CumFX_Swallowed); the Cum module keeps the mouth mark until it expires.
+Function HandleCumFXMouth(DeD_CumHost akHost, Form akSender, String asGiver, Float afVolume) Global
+    Actor a = akSender as Actor
+    If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled
+        Return
+    EndIf
+    Actor giver = None
+    If asGiver != "" && asGiver != "0"
+        giver = Game.GetFormEx(asGiver as Int) as Actor
+    EndIf
+    If giver == a
+        giver = None
+    EndIf
+    Utility.Wait(3.0)   ; the scene sources first
+    Float pc = _AdvancePlayClock()
+    Float last = DeDService.GetStateFloat(a, "cum.last_applied_rt", 0.0)
+    Bool marked = last > 0.0 && pc - last < 12.0
+    String sceneLoc = DeDService.GetStateString(a, "cum.last_location", "")
+    If marked && (sceneLoc == "mouth" || sceneLoc == "throat")
+        Debug.Trace("[SNBaka] 3D CumFX: a mouthful for " + a.GetDisplayName() + " - already marked by the scene (" + sceneLoc + ") -- S521")
+        Return
+    EndIf
+    Debug.Trace("[SNBaka] 3D CumFX: a mouthful for " + a.GetDisplayName() + " (" + afVolume + " u3) - marked mouth (scene mark " + marked + ") -- S521")
+    _WriteCumState(akHost, a, "mouth", "cumfx", giver)
+    If giver && !marked
+        _FireCumCue(akHost, giver, a, "mouth")
+    EndIf
+EndFunction
+
+; S537: 3D CumFX's mouthful moments as SkyrimNet events - she shows it ("show") or swallows it ("swallow").
+; The event's first actor is her, the second the giver (strArg, a signed FormID; may be unknown). DRAFT texts
+; (pending-approvals 198 / 199); the triggers sdb_cumfx_show / sdb_cumfx_swallow narrate the reaction.
+Function HandleCumFXMouthMoment(DeD_CumHost akHost, Form akSender, String asGiver, String asWhat) Global
+    Actor a = akSender as Actor
+    If !a || !akHost.bEnabled || !akHost.bCumDetectionEnabled
+        Debug.Trace("[SNBaka] 3D CumFX " + asWhat + ": no event (no person, or the Cum module is off) -- S537 CUMFX-" + asWhat)
+        Return
+    EndIf
+    Actor giver = None
+    If asGiver != "" && asGiver != "0"
+        giver = Game.GetFormEx(asGiver as Int) as Actor
+    EndIf
+    If giver == a
+        giver = None
+    EndIf
+    String desc
+    String typ
+    If asWhat == "show"
+        typ = "sdb_cumfx_show"
+        If giver
+            desc = a.GetDisplayName() + " opens their mouth to show " + giver.GetDisplayName() + " the cum still held on their tongue."   ; DRAFT (register 198)
+        Else
+            desc = a.GetDisplayName() + " opens their mouth to show the cum still held on their tongue."   ; DRAFT (register 198)
+        EndIf
+    Else
+        typ = "sdb_cumfx_swallow"
+        If giver
+            desc = a.GetDisplayName() + " swallows the mouthful of " + giver.GetDisplayName() + "'s cum."   ; DRAFT (register 199)
+        Else
+            desc = a.GetDisplayName() + " swallows the mouthful of cum."   ; DRAFT (register 199)
+        EndIf
+    EndIf
+    Debug.Trace("[SNBaka] 3D CumFX " + asWhat + ": " + typ + " for " + a.GetDisplayName() + " (giver " + giver + ") -- S537 CUMFX-" + asWhat)
+    _Emit(typ, desc, a, giver)
+EndFunction
+
+; 3D CumFX's own fading, washing or clearing took the goo (not DeD's): DeD's decals carry the marking's remaining time.
+Function HandleCumFXCleared(DeD_CumHost akHost, Form akSender) Global
+    Actor a = akSender as Actor
+    If !a || StorageUtil.GetIntValue(a, "DeD_Cum_DecalAfterGoo", 0) != 1
+        Return
+    EndIf
+    If Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(a, "DeD_Cum_SelfClearRT", -100.0) < 5.0
+        Return   ; DeD's own clear
+    EndIf
+    _CumFXDecalsBack(akHost, a, "3D CumFX's goo is gone")
+EndFunction
+
 Function HandleOStimOrgasm(DeD_CumHost akHost, String asSceneID, Float afThreadID, Form akSender) Global
     If !akHost.bEnabled || !akHost.bCumDetectionEnabled
         Return
@@ -2343,7 +2800,7 @@ Function HandleOStimOrgasm(DeD_CumHost akHost, String asSceneID, Float afThreadI
         Return
     EndIf
     Debug.Trace("[SNBaka] OStim climax FALLBACK: " + cummer.GetDisplayName() + " -> " + cummed.GetDisplayName() + " (" + area + ", scene " + sc + "): nothing marked them -- S468")
-    _WriteCumState(akHost, cummed, area, "ocum")
+    _WriteCumState(akHost, cummed, area, "ocum", cummer)
     _FireCumCue(akHost, cummer, cummed, area)
     _ApplyCumVisual(cummed, area, _SelectedDecalLane(akHost, "ocum"))
 EndFunction

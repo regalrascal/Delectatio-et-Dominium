@@ -5,6 +5,27 @@
   "requiresDll": "DeDDowned.dll",
   "panel": {
     "tagline": "beaten, not dead",
+    "home": [
+      { "tab": "status", "icon": "down", "text": "Who is down, and what to do with them." },
+      { "tab": "robbed", "icon": "purse", "text": "What was taken from you, and by whom." },
+      { "tab": "history", "icon": "book", "text": "Your past defeats." }
+    ],
+    "gender": {"rows": [{"key": "pair.all", "default": 0}], "also": [{"key": "pair.sex", "default": 0}, {"key": "pair.harass", "default": 0}, {"key": "pair.strip", "default": 0}, {"key": "pair.tattoo", "default": 0}, {"key": "pair.makeup", "default": 0}, {"key": "pair.tie", "default": 0}, {"key": "pair.trade", "default": 0}, {"key": "pair.execute", "default": 1}, {"key": "pair.threaten", "default": 1}, {"key": "pair.rob", "default": 1}]},
+    "tour": {
+      "version": 1,
+      "steps": [
+        {"tab": "__home", "title": "DeD Defeat", "text": "A killing blow leaves you, or others, beaten instead of dead. Then those who won decide what happens."},
+        {"tab": "status", "at": "page", "title": "Who is down", "text": "Everyone who is beaten right now. Open the menu on one of them to act."},
+        {"tab": "robbed", "at": "page", "title": "Robbed", "text": "After a robbery, a page here shows what was taken and by whom.", "missing": "say"},
+        {"tab": "history", "at": "page", "title": "Your defeats", "text": "What happened each time you were beaten."},
+        {"tab": "__home", "title": "When you are down", "text": "You can crawl. Hold Jump for ten seconds to get up and end it."},
+        {"tab": "__settings", "at": "set:module.on", "title": "DeD Defeat is on", "text": "The switch for all of it."},
+        {"tab": "__settings", "at": "set:chance.player", "title": "Player", "text": "How often a killing blow downs you instead. The rows below do the same for companions and everyone else."},
+        {"tab": "__settings", "at": "grp:What victors may do", "title": "What victors may do", "text": "One row for each thing they may do to you, from Never to Very often. Set anything you do not want to Never."},
+        {"tab": "__settings", "at": "set:pair.all", "title": "Everyone", "text": "Who may do what to whom, by sex. The rows below can differ for one kind of act."},
+        {"tab": "__settings", "at": "set:after.move", "title": "Where you come to", "text": "Where you wake afterwards: where you fell, somewhere safer, or ask each time."}
+      ]
+    },
     "order": 60,
     "rules": []
   },

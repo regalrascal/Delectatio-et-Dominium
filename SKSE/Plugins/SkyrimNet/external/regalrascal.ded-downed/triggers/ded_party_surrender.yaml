@@ -7,8 +7,7 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    The player has fallen, and the rest of the party gives up the fight: weapons dropped or
-    knocked away, they go down too. Narrate the surrender and how the winners take it.
+    Weapons are dropped or knocked away, and the rest of the party goes down too.
     {{ event_data }}
 
 audience: "nearby_npcs"

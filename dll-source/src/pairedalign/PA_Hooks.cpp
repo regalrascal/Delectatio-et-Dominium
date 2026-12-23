@@ -60,6 +60,9 @@ namespace PA::Hooks
             clock::time_point pairSince{};
             clock::time_point lastSolve{};
             clock::time_point lastApply{};
+            clock::time_point lastGuard{};  // S524
+            int               sizeFixes = 0;   // S534
+            int               held = 0;        // S534
             std::vector<S::JointRot> rots;  // last applied (smoothed) solution, parent-first (also for the fade-out)
             std::map<int, S::M3>     rotS;  // smoothed joint corrections (0.3.1)
         };
@@ -124,7 +127,24 @@ namespace PA::Hooks
         std::unordered_map<std::uint64_t, clock::time_point> g_lastLog;
         std::atomic<int>                                     g_live{ 0 };  // S507: states + applied (lock-free early out)
 
-        void Recount() { g_live.store(static_cast<int>(g_states.size() + g_applied.size()), std::memory_order_release); }
+        // S536 (the user: "NPC mesh juddering and flashing" in the first test): SetVehicle draws an actor at size 1.0 again. The
+        // S534 correction acted only while a clip played, so the body was small from its placing until the clip began (0.5 -
+        // 0.9 s in the log). Held from the moment DeD takes the pair (SetNoCollision) until 3 s after it lets go.
+        struct Hold
+        {
+            clock::time_point until{};
+            int               fixes = 0;
+        };
+        std::unordered_map<RE::FormID, Hold> g_hold;
+        // S536: one scene graph update per frame with the final pose (weapons and armour hang on these nodes). Before, the
+        // skeleton was updated with the unshifted pose, again with the shift and once more per joint, so everything that reads
+        // the nodes saw two places per frame. Off = the old way (SNBaka_Debug.ini bOneMove=0, or the test kit).
+        std::atomic<bool> g_oneMove{ true };
+        std::atomic<bool> g_paLive{ true };   // S537: the kit can pause all of Paired Align's work for an A/B round
+        // S537b: which of its per-frame writes run: 1 the size hold, 2 the body shift, 4 the joint turns (7 = all, as shipped)
+        std::atomic<int>  g_paParts{ 7 };
+
+        void Recount() { g_live.store(static_cast<int>(g_states.size() + g_applied.size() + g_hold.size()), std::memory_order_release); }
 
         RE::NiAVObject* Find(RE::NiAVObject* a_root, std::string_view a_name)
         {
@@ -146,6 +166,44 @@ namespace PA::Hooks
         {
             RE::NiUpdateData ud{};
             a_node->Update(ud);
+        }
+
+        // S536: where a node is, worked out from the parents' locals down from the NPC node, without touching the scene graph.
+        struct Worlds
+        {
+            bool           chain{ false };
+            RE::NiAVObject* npc{};
+            RE::NiTransform npcW{};
+
+            RE::NiTransform Of(RE::NiAVObject* o) const
+            {
+                if (!chain)
+                    return o->world;
+                std::array<RE::NiAVObject*, 64> path;
+                std::size_t n = 0;
+                for (auto* p = o; p && p != npc; p = p->parent) {
+                    if (n == path.size())
+                        return o->world;
+                    path[n++] = p;
+                    if (!p->parent)
+                        return o->world;  // not below the NPC node
+                }
+                RE::NiTransform w = npcW;
+                while (n) w = w * path[--n]->local;
+                return w;
+            }
+        };
+        Worlds MakeWorlds(RE::NiAVObject* a_npc, const RE::NiPoint3& a_translate)
+        {
+            Worlds w;
+            if (!a_npc->parent)
+                return w;
+            w.chain = true;
+            w.npc = a_npc;
+            RE::NiTransform l = a_npc->local;
+            l.translate = a_translate;
+            w.npcW = a_npc->parent->world * l;
+            return w;
         }
 
         bool IsFemale(RE::Actor* a)
@@ -226,7 +284,7 @@ namespace PA::Hooks
         }
 
         // S507: the contact targets from the real skeleton (XPMSSE / 3BA bones), else the body model.
-        void ReadTargets(const Nodes& n, S::Pose& p, const S::Body& a_body)
+        void ReadTargets(const Nodes& n, const Worlds& a_w, S::Pose& p, const S::Body& a_body)
         {
             static const char* const kBones[S::kTargets][2] = {
                 { "NPC L Breast", nullptr }, { "NPC R Breast", nullptr }, { "Clitoral1", "VaginaB1" },
@@ -237,7 +295,7 @@ namespace PA::Hooks
                     if (!name)
                         continue;
                     if (auto o = Find(n.root, name)) {
-                        p.t[t] = V(o->world.translate);
+                        p.t[t] = V(a_w.Of(o).translate);
                         p.hasT[t] = true;
                         p.tBone[t] = true;
                         break;
@@ -247,24 +305,28 @@ namespace PA::Hooks
             S::FallbackTargets(p, a_body);
         }
 
-        S::Pose MakePose(RE::Actor* a, const Nodes& n, std::string_view a_clip, std::array<RE::NiMatrix3, S::kJoints>& a_r0, bool a_targets)
+        S::Pose MakePose(RE::Actor* a, const Nodes& n, const Worlds& a_w, std::string_view a_clip, std::array<RE::NiMatrix3, S::kJoints>& a_r0, bool a_targets)
         {
             S::Pose p;
             for (int i = 0; i < S::kJoints; ++i) {
                 if (auto o = n.j[i]) {
-                    p.p[i] = V(o->world.translate);
+                    const auto w = a_w.Of(o);
+                    p.p[i] = V(w.translate);
                     p.has[i] = true;
-                    a_r0[i] = o->world.rotate;
+                    a_r0[i] = w.rotate;
                 }
             }
             const auto& bodies = Config::Bodies();
             if (auto h = n.j[S::Head]) {
                 const S::V3 mo = IsFemale(a) ? bodies.mouthFemale : bodies.mouthMale;
-                p.mouth = V(h->world.translate + h->world.rotate * (RE::NiPoint3{ mo.x, mo.y, mo.z } * h->world.scale));
+                const auto  w = a_w.Of(h);
+                p.mouth = V(w.translate + w.rotate * (RE::NiPoint3{ mo.x, mo.y, mo.z } * w.scale));
                 p.hasMouth = true;
             }
             p.root = V(n.root->world.translate);
             p.scale = n.root->world.scale;
+            p.size = a_w.Of(n.npc).scale;  // S524: read only by kind shared
+            p.lift = n.npc->local.translate.z * n.root->world.scale;
             const float az = a->GetAngleZ();
             p.fwd = { std::sin(az), std::cos(az), 0.0f };
             p.canMove = !a->IsPlayerRef() || Config::Get().movePlayer;
@@ -272,27 +334,38 @@ namespace PA::Hooks
                 p.calTorso = c->torso, p.hasCalTorso = c->hasTorso, p.calPalm = c->palm, p.hasCalPalm = c->hasPalm;
             }
             if (a_targets)
-                ReadTargets(n, p, IsFemale(a) ? bodies.female : bodies.male);
+                ReadTargets(n, a_w, p, IsFemale(a) ? bodies.female : bodies.male);
             return p;
         }
 
         void Apply(const Nodes& n, Applied& ap, const std::array<RE::NiMatrix3, S::kJoints>& a_r0, const std::vector<S::JointRot>& a_rots, float a_w)
         {
+            const int parts = g_paParts.load(std::memory_order_relaxed);   // S537b
             // NPC node: base + shift (in its parent's space)
-            if (auto par = n.npc->parent) {
+            if (!(parts & 2)) {
+                n.npc->local.translate = ap.npcBase;
+            } else if (auto par = n.npc->parent) {
                 const RE::NiPoint3 sh = N(ap.shift * a_w);
                 n.npc->local.translate = ap.npcBase + par->world.rotate.Transpose() * (sh / (std::max)(0.01f, par->world.scale));
             }
-            UpdateNode(n.npc);
+            const bool   one = g_oneMove.load(std::memory_order_relaxed) && n.npc->parent;
+            const Worlds w = one ? MakeWorlds(n.npc, n.npc->local.translate) : Worlds{};
+            if (!one)
+                UpdateNode(n.npc);
             for (const auto& r : a_rots) {
+                if (!(parts & 4))
+                    break;
                 auto o = n.j[r.idx];
                 if (!o || !o->parent)
                     continue;
                 const RE::NiMatrix3 c = N(a_w >= 0.999f ? r.c : S::Scaled(r.c, a_w));
                 const RE::NiMatrix3 world = c * a_r0[r.idx];
-                o->local.rotate = o->parent->world.rotate.Transpose() * world;
-                UpdateNode(o);
+                o->local.rotate = w.Of(o->parent).rotate.Transpose() * world;
+                if (!one)
+                    UpdateNode(o);
             }
+            if (one)
+                UpdateNode(n.npc);
         }
 
         void Restore(const Nodes& n, Applied& ap)
@@ -387,10 +460,36 @@ namespace PA::Hooks
             return runs;
         }
 
+        void HoldSizeNow(RE::Actor* a_actor)
+        {
+            const auto id = a_actor->GetFormID();
+            std::lock_guard lk(g_lock);
+            const auto it = g_hold.find(id);
+            if (it == g_hold.end())
+                return;
+            if (clock::now() > it->second.until) {
+                logs::info("[PA] SIZE HOLD ends [{:08X}] {}: put right {} time(s) -- S536", id, a_actor->GetDisplayFullName(), it->second.fixes);
+                g_hold.erase(it);
+                Recount();
+                return;
+            }
+            if (!(g_paParts.load(std::memory_order_relaxed) & 1))   // S537b
+                return;
+            auto*       root = a_actor->Get3D(false);
+            const float want = a_actor->GetScale();
+            if (!root || want <= 0.05f || std::fabs(root->local.scale - want) <= 0.005f)
+                return;
+            if (++it->second.fixes <= 3)
+                logs::info("[PA] SIZE HOLD [{:08X}] {}: drawn {:.3f} -> {:.3f} in the same frame -- S536", id, a_actor->GetDisplayFullName(), root->local.scale, want);
+            root->local.scale = want;
+            UpdateNode(root);
+        }
+
         void OnPostAnim(RE::Actor* a_actor)
         {
             if (g_live.load(std::memory_order_acquire) == 0)
                 return;  // S507: nobody is in a known scene - no lock for the common case
+            HoldSizeNow(a_actor);   // S536
             if (!a_actor || !a_actor->Is3DLoaded())
                 return;
             const auto id = a_actor->GetFormID();
@@ -447,11 +546,30 @@ namespace PA::Hooks
                 ap.npcNode = n.npc;
                 ap.haveBase = true;
             }
+            // S534 ("the actors forms flashed slightly while held in the animations"): the game draws the body at size 1.0
+            // again and again; the correction was a queued task at most every 250 ms, so the body was drawn small for a few
+            // frames and then full size. It is put right here, in the same frame, before anything is measured.
+            const float setSize = a_actor->GetScale();
+            if (active && (g_paParts.load(std::memory_order_relaxed) & 1) && setSize > 0.05f && std::fabs(n.root->local.scale - setSize) > 0.005f) {
+                const float was = n.root->local.scale;
+                n.root->local.scale = setSize;
+                UpdateNode(n.root);
+                ++ap.sizeFixes;
+                if (clock::now() - ap.lastGuard >= 5s) {
+                    ap.lastGuard = clock::now();
+                    logs::info("[PA] SCALE HELD [{:08X}] {}: drawn {:.3f} -> {:.3f} in the same frame ({} time(s) so far) -- S534", id,
+                        a_actor->GetDisplayFullName(), was, setSize, ap.sizeFixes);
+                }
+            }
             // measure the animated pose without last frame's shift (the NPC node is not animated, it keeps it)
-            n.npc->local.translate = ap.npcBase;
-            UpdateNode(n.npc);
+            const bool   one = g_oneMove.load(std::memory_order_relaxed) && n.npc->parent;
+            const Worlds where = one ? MakeWorlds(n.npc, ap.npcBase) : Worlds{};
+            if (!one) {
+                n.npc->local.translate = ap.npcBase;
+                UpdateNode(n.npc);
+            }
             std::array<RE::NiMatrix3, S::kJoints> r0{};
-            S::Pose me = MakePose(a_actor, n, myClip, r0, kind == S::Kind::Contact);
+            S::Pose me = MakePose(a_actor, n, where, myClip, r0, kind == S::Kind::Contact);
             const auto now = clock::now();
             // frame-rate independent easing (0.3.1): k = share of the remaining gap closed this frame
             const float dt = ap.lastApply == clock::time_point{} ? (1.0f / 60.0f)
@@ -474,8 +592,15 @@ namespace PA::Hooks
             g_snaps[id] = { me, now };
             auto partner = partnerH.get();
             auto ps = partner ? g_snaps.find(partner->GetFormID()) : g_snaps.end();
-            if (ps == g_snaps.end() || now - ps->second.t > 250ms)
-                return;  // the partner's pose comes next frame
+            if (ps == g_snaps.end() || now - ps->second.t > 250ms) {
+                // the partner's pose comes next frame. S534: keep what was applied - dropping it for one frame showed as a jump
+                if (ap.weight > 0.0f) {
+                    if (++ap.held == 1 || ap.held % 60 == 0)
+                        logs::info("[PA] SHIFT HELD [{:08X}] {}: the partner's pose is late, {} frame(s) so far -- S534", id, a_actor->GetDisplayFullName(), ap.held);
+                    Apply(n, ap, r0, ap.rots, ap.weight);
+                }
+                return;
+            }
 
             // one solve per pair per frame: the second actor of the frame reuses the first one's answer
             const RE::FormID pid = partner->GetFormID();
@@ -494,6 +619,8 @@ namespace PA::Hooks
                     const float elapsed = std::chrono::duration<float>(now - since).count();
                     const auto  runs = ContactRuns(pkey, *pair, A, B, elapsed, dts);
                     pc.res = S::Solve(A, B, bodyA, bodyB, kind, Config::Solver(), &pair->gate, &runs);
+                } else if (kind == S::Kind::Shared) {  // S524
+                    pc.res = S::Solve(A, B, bodyA, bodyB, kind, Config::Solver(), &pair->gate);
                 } else {
                     pc.res = S::Solve(A, B, bodyA, bodyB, kind, Config::Solver());
                 }
@@ -531,6 +658,8 @@ namespace PA::Hooks
                         src += std::format(" {}={}", S::kTargetNames[t], tp.hasT[t] ? (tp.tBone[t] ? "bone" : "model") : "-");
                     notes += "\n      S507 partner targets:" + src;
                 }
+                if (kind == S::Kind::Shared)
+                    notes += std::format("\n      S524 size: drawn {:.3f}, set {:.3f}, height slider {:.3f} (the solver changes none of them)", n.root->local.scale, setSize, n.npc->local.scale);
                 logs::info("[PA] ALIGN {} [{:08X}] {} ({}, {}) w {:.2f} | {} | shift ({:.1f},{:.1f},{:.1f}) | {} joints{}", a_actor->GetDisplayFullName(), id,
                     myClip, pair->kind, meIsA ? "A" : "B", ap.weight, res.summary, ap.shift.x, ap.shift.y, ap.shift.z, out.rots.size(), notes);
             }
@@ -546,7 +675,7 @@ namespace PA::Hooks
                 auto ref = static_cast<RE::TESObjectREFR*>(a_this);
                 if (auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
                     AlignmentProbe::OnAnimEvent(actor, a_event.c_str(), result);   // S512 DEFEAT-ALIGN-1 (DeD, log only)
-                    OnEvent(actor, a_event);
+                    if (g_paLive.load(std::memory_order_relaxed)) OnEvent(actor, a_event);   // S537
                 }
                 return result;
             }
@@ -572,7 +701,7 @@ namespace PA::Hooks
                 std::call_once(once[actor->IsPlayerRef() ? 1 : 0], [&] {
                     logs::info("[PA] post-animation hook live ({}: {})", actor->IsPlayerRef() ? "player" : "NPC", actor->GetDisplayFullName());
                 });
-                OnPostAnim(actor);
+                if (g_paLive.load(std::memory_order_relaxed)) OnPostAnim(actor);   // S537
             }
             static inline REL::Relocation<decltype(thunk)> func;
         };
@@ -606,9 +735,59 @@ namespace PA::Hooks
         }
     }
 
+    void SetLive(bool a_on)
+    {
+        g_paLive = a_on;
+        if (!a_on) {   // nothing held or half-done is left behind for the next scene
+            std::lock_guard lk(g_lock);
+            g_hold.clear();
+            g_states.clear();
+            g_applied.clear();
+            g_pairs.clear();
+            g_contact.clear();
+            Recount();
+        }
+        logs::info("[PA] Paired Align work: {} -- S537 PA-LIVE", a_on ? "ON" : "paused (the kit's A/B round)");
+    }
+
+    void SetParts(int a_mask)   // S537b
+    {
+        g_paParts = a_mask & 7;
+        logs::info("[PA] Paired Align parts: size hold {}, body shift {}, joint turns {} -- S537b PA-PARTS", (a_mask & 1) ? "on" : "off",
+            (a_mask & 2) ? "on" : "off", (a_mask & 4) ? "on" : "off");
+    }
+
+    void SetOneMove(bool a_on)
+    {
+        g_oneMove = a_on;
+        logs::info("[PA] one move per frame: {} -- S536 ONE-MOVE", a_on ? "ON" : "off (the old way)");
+    }
+
+    void HoldSize(RE::Actor* a_actor, bool a_on)
+    {
+        if (!a_actor)
+            return;
+        std::lock_guard lk(g_lock);
+        const auto id = a_actor->GetFormID();
+        if (!a_on) {
+            if (const auto it = g_hold.find(id); it != g_hold.end())
+                it->second.until = clock::now() + 3s;
+            return;
+        }
+        // only an actor drawn at its own size now: then any other size later is the reset, not somebody's wish
+        auto* root = a_actor->Get3D(false);
+        if (!root || (!g_hold.contains(id) && std::fabs(root->local.scale - a_actor->GetScale()) > 0.005f)) {
+            logs::info("[PA] SIZE HOLD not taken [{:08X}] {}: drawn {:.3f}, own {:.3f} -- S536", id, a_actor->GetDisplayFullName(), root ? root->local.scale : 0.0f, a_actor->GetScale());
+            return;
+        }
+        g_hold[id].until = clock::now() + 600s;
+        Recount();
+    }
+
     void Clear()
     {
         std::lock_guard lk(g_lock);
+        g_hold.clear();
         g_states.clear();
         g_snaps.clear();
         g_applied.clear();
@@ -616,6 +795,7 @@ namespace PA::Hooks
         g_contact.clear();
         g_lastLog.clear();
         Recount();
+        Config::LoadSettings();  // S524: nobody is in a scene here, so the switches can change
     }
 }
 
@@ -623,8 +803,8 @@ namespace PairedAlign {
     namespace {
         bool g_installed = false;
 
-        bool ReadSwitch() {
-            bool v = false;
+        bool ReadSwitch(std::string_view key, bool a_default) {
+            bool v = a_default;
             try {
                 std::ifstream f("Data/SKSE/Plugins/SNBaka_Debug.ini");
                 std::string   line;
@@ -633,7 +813,6 @@ namespace PairedAlign {
                     for (const char c : line) {
                         if (c != ' ' && c != '\t' && c != '\r') t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     }
-                    constexpr std::string_view key = "bpairedalign=";
                     if (t.rfind(key, 0) == 0) v = t.size() > key.size() && t[key.size()] == '1';
                 }
             } catch (...) {
@@ -645,7 +824,7 @@ namespace PairedAlign {
 
     void Install() noexcept {
         try {
-            const bool on = ReadSwitch();
+            const bool on = ReadSwitch("bpairedalign=", false);
             logs::info("[PA] S507 Paired Align (by Hedgeborn, merged into the Baka DLL) switch: {}", on ? "ON" : "off");
             if (!on || g_installed) return;
             if (REX::W32::GetModuleHandleW(L"CSPairedAlign.dll")) {
@@ -658,11 +837,34 @@ namespace PairedAlign {
                 return;
             }
             PA::Hooks::Install();
+            PA::Hooks::SetOneMove(ReadSwitch("bonemove=", true));
             g_installed = true;
             logs::info("[PA] S507 Paired Align installed");
         } catch (const std::exception& e) {
             logs::error("[PA] S507 install failed: {}", e.what());
         }
+    }
+
+    void HoldSize(RE::Actor* a_actor, bool a_on) noexcept {
+        if (!g_installed) return;
+        try {
+            PA::Hooks::HoldSize(a_actor, a_on);
+        } catch (...) {
+        }
+    }
+
+    void SetOneMove(bool a_on) noexcept {
+        if (g_installed) PA::Hooks::SetOneMove(a_on);
+    }
+
+    void SetParts(int a_mask) noexcept {   // S537b
+        if (g_installed) PA::Hooks::SetParts(a_mask);
+        else logs::info("[PA] Paired Align parts {} asked, but it is not installed -- S537b PA-PARTS", a_mask);
+    }
+
+    void SetLive(bool a_on) noexcept {   // S537
+        if (g_installed) PA::Hooks::SetLive(a_on);
+        else logs::info("[PA] Paired Align work: {} asked, but it is not installed -- S537 PA-LIVE", a_on ? "ON" : "paused");
     }
 
     void Clear() noexcept {
@@ -674,3 +876,10 @@ namespace PairedAlign {
         }
     }
 }
+
+// S536: the test kit compares the new way with the old one in one session
+extern "C" __declspec(dllexport) void SNBaka_SetOneMove(bool a_on) { PairedAlign::SetOneMove(a_on); }
+// S537: the kit pauses Paired Align, or the pair collision filter, for one kiss each
+extern "C" __declspec(dllexport) void SNBaka_SetPairedAlign(bool a_on) { PairedAlign::SetLive(a_on); }
+// S537b: the kit switches Paired Align's three parts one at a time (1 size hold, 2 body shift, 4 joint turns)
+extern "C" __declspec(dllexport) void SNBaka_SetPairedAlignParts(int a_mask) { PairedAlign::SetParts(a_mask); }

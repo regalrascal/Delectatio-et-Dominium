@@ -8,10 +8,6 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    The one who beat them has just helped this enemy back to their feet. They are hurt
-    and cannot fight for the moment. They are still enemies; the help changes nothing
-    yet. Voice the enemy's reaction to being helped up by the one who beat them, in
-    character, in a line: suspicion, wounded pride, confusion or grudging thanks.
     {{ event_data }}
 
 audience: "nearby_npcs"

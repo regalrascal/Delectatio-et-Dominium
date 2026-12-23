@@ -1,6 +1,7 @@
 // Downed -- see Downed.h. DeD Downed A3b leg 1 (S338).
 #include "PCH.h"
 #include "Skeleton.h"   // S458
+#include "SmallTalk.h"
 #include "Downed.h"
 #include "Registry.h"   // S457 L7
 
@@ -603,21 +604,59 @@ namespace DeD
 
 	namespace
 	{
-		int SexOf(RE::Actor* a_actor)
+		struct SexForms
 		{
-			if (!a_actor) return -1;
-			if (!a_actor->IsPlayerRef() && !DeD::IsPerson(a_actor)) return -1;   // S458 the skeleton rule
-			static RE::TESFaction* slGender = nullptr;
-			static std::atomic_bool looked{ false };
-			if (!looked.exchange(true))
-				if (auto* dh = RE::TESDataHandler::GetSingleton()) slGender = dh->LookupForm<RE::TESFaction>(0x043A43, "SexLab.esm");
-			if (slGender && a_actor->IsInFaction(slGender)) {
-				const auto r = a_actor->GetFactionRank(slGender, a_actor->IsPlayerRef());
-				if (r == 0 || r == 1) return r;
-			}
-			auto* base = a_actor->GetActorBase();
-			return base && base->GetSex() == RE::SEX::kFemale ? 1 : 0;
+			RE::TESFaction* slGender = nullptr;   // SexLab / SexLab P+: rank 0 male, 1 female, 2 futa (P+). Kept only when it differs from the body
+			RE::TESFaction* sos      = nullptr;   // Schlongs of Skyrim: bodies with one
+			RE::TESFaction* ostim    = nullptr;   // OStim, during a scene
+			RE::BGSKeyword* tng      = nullptr;   // The New Gentleman: TNG_SkinWithPenis on the body's skin
+		};
+		const SexForms& Forms()
+		{
+			static const SexForms f = [] {
+				SexForms o;
+				if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+					o.slGender = dh->LookupForm<RE::TESFaction>(0x043A43, "SexLab.esm");
+					o.sos      = dh->LookupForm<RE::TESFaction>(0x00AFF8, "Schlongs of Skyrim.esp");
+					o.ostim    = dh->LookupForm<RE::TESFaction>(0x000E9C, "OStim.esp");
+					o.tng      = dh->LookupForm<RE::BGSKeyword>(0x000FF7, "TheNewGentleman.esp");
+				}
+				SKSE::log::info("[DeDService][GENDER] forms: SexLab {} SoS {} OStim {} TNG {} -- S544", o.slGender != nullptr, o.sos != nullptr, o.ostim != nullptr, o.tng != nullptr);
+				return o;
+			}();
+			return f;
 		}
+		bool HasPenis(RE::Actor* a_actor, RE::TESNPC* a_base)
+		{
+			const auto& f = Forms();
+			if (f.sos && a_actor->IsInFaction(f.sos)) return true;
+			if (f.ostim && a_actor->IsInFaction(f.ostim)) return true;
+			if (f.tng && a_base && a_base->skin && a_base->skin->HasKeyword(f.tng)) return true;
+			return false;
+		}
+		int SexOf(RE::Actor* a_actor) { return Downed::GetSingleton().PersonSex(a_actor); }
+	}
+
+	// S544 (user: "If the user has gone to the trouble of changing the gender is SL, that's likely the gender they want that actor
+	// treated as"; futas "Treat them as women by default"). gender.futa: 0 women, 1 men, 2 either.
+	int Downed::PersonSex(RE::Actor* a_actor) const
+	{
+		if (!a_actor) return -1;
+		if (!a_actor->IsPlayerRef() && !DeD::IsPerson(a_actor)) return -1;   // S458 the skeleton rule
+		const auto futaCounts = [this]() {
+			const int s = static_cast<int>(GetSetting("gender.futa", 0.0f) + 0.5f);
+			return s == 1 ? 0 : s == 2 ? 2 : 1;
+		};
+		const auto& f = Forms();
+		if (f.slGender && a_actor->IsInFaction(f.slGender)) {
+			const auto r = a_actor->GetFactionRank(f.slGender, a_actor->IsPlayerRef());
+			if (r == 0 || r == 1) return r;
+			if (r == 2) return futaCounts();
+		}
+		auto* base = a_actor->GetActorBase();
+		if (!base || base->GetSex() != RE::SEX::kFemale) return 0;
+		const int futa = futaCounts();
+		return futa != 1 && HasPenis(a_actor, base) ? futa : 1;   // on "women" (the default) the body is not looked at
 	}
 
 	bool Downed::PairAllowed(const std::string& a_lane, RE::Actor* a_doer, RE::Actor* a_receiver) const
@@ -1070,6 +1109,14 @@ namespace DeD
 		return it == m_roles.end() ? std::string{} : it->second;
 	}
 
+	bool Downed::InUse(std::uint32_t a_actor) const   // S547
+	{
+		std::lock_guard lk(m_mx);
+		if (m_roles.contains(a_actor)) return true;
+		const auto it = m_rows.find(a_actor);
+		return it != m_rows.end() && (it->second.phase != Phase::None || it->second.sceneRefs > 0 || it->second.restrained);
+	}
+
 	void Downed::ClearRoster()
 	{
 		std::size_t n = 0;
@@ -1157,6 +1204,14 @@ namespace DeD
 		void A_HoldTimer(std::uint32_t a, bool h) { Downed::GetSingleton().HoldTimer(a, h); }   // S381 AE4
 		bool A_RegistryModuleActive(const char* m) { return m && Registry::GetSingleton().ModuleActive(m); }   // S457 L7
 
+		int A_PersonSex(std::uint32_t a) { return Downed::GetSingleton().PersonSex(RE::TESForm::LookupByID<RE::Actor>(a)); }   // S544
+
+		int A_FreeFromSmallTalk(std::uint32_t a, const char* w, bool act)   // S547
+		{
+			auto* who = RE::TESForm::LookupByID<RE::Actor>(a);
+			return who ? SmallTalk::Free(who, w ? w : "DeD", act) : 0;
+		}
+
 		const DeDDowned::Api1 kApi1{
 			DeDDowned::kApiVersion1,
 			A_GetPhase, A_IsDowned, A_IsPacified, A_GetTimeLeft, A_GetAggressor,
@@ -1172,7 +1227,9 @@ namespace DeD
 			A_GivenPotion,
 			A_SetDownKind, A_GetDownKind, A_SetEncounterRole, A_GetEncounterRole, A_ClearRoster,   // S374
 			A_HoldTimer,   // S381 AE4
-			A_RegistryModuleActive   // S457 L7
+			A_RegistryModuleActive,   // S457 L7
+			A_PersonSex,   // S544
+			A_FreeFromSmallTalk   // S547
 		};
 	}
 

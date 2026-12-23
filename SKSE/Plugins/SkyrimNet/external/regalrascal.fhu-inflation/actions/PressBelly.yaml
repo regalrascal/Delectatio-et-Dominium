@@ -1,0 +1,35 @@
+name: PressBelly
+description: |
+  You put your hands on someone's swollen belly and press, so that what
+  is inside them comes out. gently: to help someone who asked or agreed. firmly: to make them,
+  whether they want it or not.
+
+  WHEN A CHARACTER WOULD DO THIS:
+  - ONLY when they can see the other is filled
+
+  DO NOT USE:
+  - During sex or a fight
+
+  CONSEQUENCES:
+  - It runs out of them in front of everyone; their belly goes down.
+
+questEditorId: DeD_FHUHost
+scriptName: DeD_FHUHost
+executionFunctionName: PressBelly_Execute
+eligibilityScriptName: DeD_FHUHost
+eligibilityFunctionName: PressBelly_IsEligible
+
+parameterMapping:
+  - type: speaker
+    name: akSpeaker
+    description: The character who presses.
+  - type: dynamic
+    name: akTarget
+    description: The filled person whose belly is pressed - the player or a nearby NPC.
+  - type: dynamic
+    name: asHow
+    description: "gently|firmly"
+
+enabled: true
+defaultPriority: 2
+customCategory: SNBaka_Intimate

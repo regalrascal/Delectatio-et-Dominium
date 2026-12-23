@@ -3,6 +3,7 @@
 // rank, the source DT-0 chose, R4) and Fertility Mode's rank at scene start. The probe decorators and prompt of DT-0
 // are gone (R3 answered). Lines start with [DT0]. ASCII only.
 #include "PCH.h"
+#include "Checks.h"
 #include "Kinks.h"
 #include "Module.h"
 #include "Scene.h"
@@ -137,6 +138,7 @@ namespace DT
 			SceneTick(sceneActors, loaded, t);   // DT-3: the cue cards
 			TurnsTick(t);                        // DT-5: the turns
 			ApproachTick(t);                     // S484 (DT-6a): approaches
+			ChecksTick(t);                       // S540: the bio questions
 			MarasTick(t);                        // S494m (DT-M0): the MARAS probe (log only)
 			if (!sceneActors.empty() && t - g_lastBodyLog >= 10.0) {
 				g_lastBodyLog = t;
@@ -170,7 +172,7 @@ namespace DT
 			} catch (...) {
 			}
 			TurnsOnSpeech(a_type, from, to, dataText);   // DT-5
-			ApproachOnSpeech(a_type, from, dataText);    // S484 (DT-6a)
+			ApproachOnSpeech(a_type, from, to, dataText);    // S484 (DT-6a)
 			if (a_type != "direct_narration") KinksOnTalk(from, to);   // 5.6: the first talk with the player rolls kinks
 			double gap = -1.0;
 			bool fromScene = false, toScene = false, anyScene = false;
@@ -221,6 +223,13 @@ namespace DT
 	}
 
 	double ProbeNow() { return Now(); }
+
+	bool InSceneFaction(std::uint32_t a_actor, bool& a_sexlab)   // S534
+	{
+		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_actor);
+		a_sexlab = a && g_slFaction && a->IsInFaction(g_slFaction);
+		return InScene(a);
+	}
 
 	void ProbeOnLoad(const char* a_why)
 	{

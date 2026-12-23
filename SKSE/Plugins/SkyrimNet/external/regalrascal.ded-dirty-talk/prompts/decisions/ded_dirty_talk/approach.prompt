@@ -5,7 +5,8 @@
    targetState (text: what shows on the target, "" = nothing special), reasons (text: what draws the approacher).
    methods (S485, DT-6b: [{key, text, preferred}], the opener methods allowed for this approacher, "preferred" = the
    Explicit suggestion poses; empty = words only, and then the method question is left out: a one-option choice fails).
-   Read by question id: approach -> yes / no (noul); method -> "words" or a methods[].key.
+   nature (S543: orientation and Sexual Behavior traits), read with the bio's personality for the manner only.
+   Read by question id: approach -> yes / no (noul); manner (S543) -> a key of Cues.cpp's kApproach; method -> "words" or a methods[].key.
    LLM-facing; DRAFT at the user's pen. #}
 {% set approacher = formid_to_uuid(approacherId) %}
 {% set target = formid_to_uuid(targetId) %}
@@ -32,8 +33,28 @@
     {% if reasons != "" %}What draws {{ decnpc(approacher).name }} to {{ targetName }} now: {{ reasons }}.{% endif %}
 [ end state ]
 
+[ state manners ]
+    How {{ decnpc(approacher).name }} is with people, for `manner` only:
+    {{ render_character_profile("bio_personality", approacher) }}
+    {% if default(nature, "") != "" %}In matters of sex, {{ decnpc(approacher).name }} is {{ nature }}.{% endif %}
+[ end state ]
+
 [ question approach noul ]
     Does {{ decnpc(approacher).name }} walk over to {{ targetName }} right now and openly make a sexual pass at them? Judge from `approacher` (their character, how bold or shy they are, their arousal and kinks), from what {{ targetName }} is to them in `target`, and from `moment` (who could see, a partner nearby, the time and place). Most people do not act on every urge: answer yes only when it fits who they are and the moment.
+[ end question ]
+
+[ question manner choice ]
+    If {{ decnpc(approacher).name }} does make the pass, how do they go about it? Judge from `manners` first, then from what {{ targetName }} is to them. Pick what this very person would do, not what works best.
+    [ criteria ]
+    tender: soft-spoken, careful, looking for a sign
+    playful: teasing, light, with a grin
+    bold: sure of themselves, says it outright
+    crude: coarse, openly hungry
+    shy: bashful, clumsy with the words
+    smooth: charming, full of flattery
+    commanding: takes charge, used to being listened to
+    earnest: honest and serious about what they feel
+    [ end criteria ]
 [ end question ]
 {% if methods|length > 0 %}
 

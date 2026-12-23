@@ -169,7 +169,7 @@ Int  Property iCreatureHitEngageChance = 25 Auto
 ; switch, sex filter, player-target permission, locks) still applies on top of these two.
 Bool Property bHumanEscalateOnHit = False Auto  ; opt-in, default OFF like the creature version
 Int  Property iHumanHitEngageChance = 25 Auto   ; chance per (throttled) hit that the humanoid bothers
-Int  Property iCreatureVictimSex   = 0     Auto  ; allowed victim sex (same scheme as iTargetSex): 0=both, 1=female, 2=male
+Int  Property iCreatureVictimSex   = 0     Auto  ; S544: retired, reset once and unread (SNBaka.CreatureVictims now). Was: allowed victim sex (same scheme as iTargetSex): 0=both, 1=female, 2=male
 Bool Property bSellToSlavery       = True  Auto  ; allow the Sell-to-Slavery action (no-ops unless Simple Slavery Plus Plus is installed)
 ; NPCs may enslave a DOWNED FOLLOWER via Follower Slavery Mod — deliberately separate from
 ; bSellToSlavery (that one auctions the PLAYER via SS++); the two actions have disjoint targets so
@@ -209,7 +209,7 @@ Int Property iCreatureGroupMaxSize = 3 Auto
 ; ===== Spank system =====
 Bool  Property bPlayerCanBeSpanked     = True Auto
 Bool  Property bSpankFurnitureTriggers = True Auto
-Bool  Property bSpankMaleTargets       = False Auto
+Bool  Property bSpankMaleTargets       = False Auto   ; S541: retired, reads nowhere (kept for saves); Ambient Target Policy decides
 Float Property fSpankCooldown          = 0.5  Auto
 Float Property fSpankCooldownSex       = 0.3  Auto
 Int   Property SpankTatIntensity       = 2    Auto
@@ -461,6 +461,9 @@ EndFunction
 ; can trigger an unconscious-victim SexLab scene instead of a generic rape scene.
 ; Cleared by _DoEscalation after the scene is started.
 Bool _bDruggedEscalation    = False
+Actor _akSpoilsC = None   ; S528: DeD Defeat's own companion spoils are not counted as the AI's acts on the downed
+Actor _akSpoilsT = None
+Actor _akDrugged = None   ; S528: who the drugged meal felled; _bDruggedEscalation outlives a down DeD Defeat takes over
 ; S522: REAL time (Utility.GetCurrentRealTime, seconds since the game started) of the last NPC-initiated action, its
 ; start and its end. Compared against fNPCGlobalCooldown to throttle AI-driven action frequency. Before S522 this was
 ; game time, so the slider's seconds ran 20 times too fast at the default timescale.
@@ -558,12 +561,15 @@ Function Setup()
     ; One-shot; see _SeedPlayerTargetPolicy for the continuity-vs-default decision.
     _SeedPlayerTargetPolicy()
     _SeedTargetSexLevel()
+    _GenderVersion()   ; S544: after the seed above
     _SeedCreatureDefaults()   ; S458 creature
     _slHoldLoop = False
     _SLHoldSweep(True, "load")   ; S470: a SexLab start hold never outlives a load
     _DeDSceneUnlock("a load", False)   ; S517: nor the encounter scene lock
     _encLockLoop = False
     _DeDEncLockEnd("a load")   ; S518: nor the encounter-wide lock
+    _ClearSceneTids(-1, 2, "load")   ; S534: nor an OStim scene number (here, not in _RegisterModEvents: that runs during play too)
+    _ModeHourRestart()   ; S528
     _DaemonArm()   ; REV-145: re-arm the ambient daemon tick from save-persisted mode flags (idempotent when both off)
     ; Confirmed real bug from testing: THIS is the actual primary re-registration path (called from
     ; SkyrimNet_BakaIntegration_MCM's OnGameReload on every single load -- see that script's own comment;
@@ -1006,11 +1012,14 @@ Bool Function _IsEligibleCore(Actor akA1, Actor akA2, Bool abAllowMidCombat, Boo
     ; Content-preference filter (what the LLM/an NPC should be allowed to pick), not a technical
     ; constraint -- only gates a non-player initiator, same as bNPCCanEscalate/_DoEscalation. The
     ; player targeting whoever they want, via any action, is their own deliberate choice.
-    If akA1 != PlayerRef && !_TargetSexAllowed(akA2)
+    If akA1 != PlayerRef && !_PairAllowed(akA1, akA2)   ; S544
         If abDirected
-            _Log("[SNBaka] IsEligible: OVERRULED by the Director: the target-sex filter (" + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + ") -- S468")
+            _Log("[SNBaka] IsEligible: OVERRULED by the Director: who with whom (" + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + ") -- S468")
         Else
             _Log("[SNBaka] IsEligible: blocked — target sex not allowed by content filter (" + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + ")")
+            If asAction != ""   ; S541: an action, not a probe
+                _SexPolicyRefused(akA1, akA2, asAction)
+            EndIf
             Return False
         EndIf
     EndIf
@@ -1072,6 +1081,9 @@ Bool Function _NPCPaceRefused(Actor akA1, Actor akA2, String asAction)
     If !akA1 || !akA2 || akA1 == PlayerRef
         Return False
     EndIf
+    If _DownActRefused(akA1, akA2, asAction)   ; S528: someone already down has their own pace and limit
+        Return True
+    EndIf
     String why = ""
     If _RTCooling(_fLastNPCActionTime, fNPCGlobalCooldown)
         why = "AI Action Cooldown " + fNPCGlobalCooldown + " s, last NPC action " + (Utility.GetCurrentRealTime() - _fLastNPCActionTime) + " s ago"
@@ -1094,6 +1106,152 @@ EndFunction
 
 Bool Function _ModeFirePair(Actor akA1, Actor akA2)
     Return akA1 == _akModeA && akA2 == _akModeT && StorageUtil.GetIntValue(None, "SNBaka.DaemonFire", 0) == 1
+EndFunction
+
+; ============================================================================
+; S528 ACTS ON THE DOWNED (the user: the Baka down is the modes' outlet and the AI's way to build stories out of combat;
+; "not allow actions to be spammed beyond the player's direct control (though settings)"). What the AI does by its own
+; choice to someone already down - pins, chokes, gropes, kisses, inspections - stops after SNBaka.DownActsMax per down
+; (default 2, 0 = no limit; the setting "Acts on the Downed") and keeps the AI Action Cooldown between two of them. The
+; first is immediate. Scenes (Escalate) have the same limit, counted apart, so hands-on acts never use up the scene.
+; Never counted or refused: the player, a direction, a running Dirty Talk approach, a mode's fire, creatures, and
+; everything DeD Defeat decides (encounters, companion spoils). Help Up, Release, Execute, Tie Up and Capture never ask.
+; ============================================================================
+Int Function _DownActsMax()
+    Return StorageUtil.GetIntValue(None, "SNBaka.DownActsMax", 2)
+EndFunction
+
+Bool Function _DownFree(Actor akA1, Actor akA2)
+    If !akA1 || !akA2 || akA1 == akA2 || akA1 == PlayerRef
+        Return True
+    EndIf
+    If _DTCallPair(akA1, akA2) || _ModeFirePair(akA1, akA2) || DeDService.DirectorDirected(akA1)
+        Return True
+    EndIf
+    If akA1 == _akSpoilsC && akA2 == _akSpoilsT
+        Return True
+    EndIf
+    If DeDService.GetEncounterRole(akA1) != "" || DeDService.GetDownKind(akA2) == "party"
+        Return True
+    EndIf
+    Return _IsCreatureActor(akA1) || _CreatureAnimKey(akA1) != ""
+EndFunction
+
+; The counts of one down. Nothing done for 10 real minutes (a tied prisoner), or a stamp from an earlier launch: they
+; start again.
+Int Function _DownCount(Actor ak, String asKey)
+    Int n = StorageUtil.GetIntValue(ak, asKey, 0)
+    If n > 0 && !_RTCooling(StorageUtil.GetFloatValue(ak, "SNBaka.DownActRT", 0.0), 600.0)
+        _DownActsClear(ak, "10 quiet minutes", True)
+        Return 0
+    EndIf
+    Return n
+EndFunction
+
+Function _DownActsClear(Actor ak, String asWhy, Bool abForce = False)
+    If !ak
+        Return
+    EndIf
+    ; a scene stands the victim up and puts them down again: the same down goes on
+    If !abForce && _RTCooling(StorageUtil.GetFloatValue(ak, "SNBaka.DownKeepRT", 0.0), 900.0)
+        Debug.Trace("[SNBaka][DOWNED] acts on " + ak.GetDisplayName() + " stay counted: a scene is taking them up (" + asWhy + ") -- S528")
+        Return
+    EndIf
+    Int a = StorageUtil.GetIntValue(ak, "SNBaka.DownActs", 0)
+    Int s = StorageUtil.GetIntValue(ak, "SNBaka.DownScenes", 0)
+    Int i = StorageUtil.GetIntValue(ak, "SNBaka.InspectCount", 0)
+    StorageUtil.UnsetIntValue(ak, "SNBaka.DownActs")
+    StorageUtil.UnsetIntValue(ak, "SNBaka.DownScenes")
+    StorageUtil.UnsetIntValue(ak, "SNBaka.InspectCount")
+    StorageUtil.UnsetIntValue(ak, "SNBaka.DownCapTold")
+    StorageUtil.UnsetFloatValue(ak, "SNBaka.DownActRT")
+    StorageUtil.UnsetFloatValue(ak, "SNBaka.DownKeepRT")
+    If a + s + i > 0
+        Debug.Trace("[SNBaka][DOWNED] acts on " + ak.GetDisplayName() + " start again (were: acts " + a + ", scenes " + s + ", inspections " + i + "): " + asWhy + " -- S528")
+    EndIf
+EndFunction
+
+Bool Function _DownActRefused(Actor akA1, Actor akA2, String asAction)
+    If !_IsDownedAny(akA2) || _DownFree(akA1, akA2)
+        Return False
+    EndIf
+    Int n = _DownCount(akA2, "SNBaka.DownActs")
+    If n <= 0
+        Return False
+    EndIf
+    Int m = _DownActsMax()
+    If m > 0 && n >= m
+        Debug.Trace("[SNBaka][DOWNED] act held back: " + asAction + " (" + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + "): " + n + " of " + m + " this down -- S528")
+        If StorageUtil.GetIntValue(akA2, "SNBaka.DownCapTold", 0) == 0
+            StorageUtil.SetIntValue(akA2, "SNBaka.DownCapTold", 1)
+            SkyrimNetApi.RegisterEvent("baka_forced", akA1.GetDisplayName() + " has handled " + akA2.GetDisplayName() + " enough. What is left is deciding their fate.", akA1, akA2)
+        EndIf
+        Return True
+    EndIf
+    If _RTCooling(StorageUtil.GetFloatValue(akA2, "SNBaka.DownActRT", 0.0), fNPCGlobalCooldown)
+        Debug.Trace("[SNBaka][DOWNED] act held back: " + asAction + " (" + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + "): the last one was under " + fNPCGlobalCooldown + " s ago (AI Action Cooldown) -- S528")
+        Return True
+    EndIf
+    Return False
+EndFunction
+
+Function _CountDownAct(Actor akA1, Actor akA2)
+    If !_IsDownedAny(akA2) || _DownFree(akA1, akA2)
+        Return
+    EndIf
+    Int n = _DownCount(akA2, "SNBaka.DownActs") + 1
+    StorageUtil.SetIntValue(akA2, "SNBaka.DownActs", n)
+    StorageUtil.SetFloatValue(akA2, "SNBaka.DownActRT", Utility.GetCurrentRealTime())
+    Debug.Trace("[SNBaka][DOWNED] act " + n + " of " + _DownActsMax() + " (0 = no limit) on the downed " + akA2.GetDisplayName() + " by " + akA1.GetDisplayName() + " -- S528")
+EndFunction
+
+; The pace runs from the END of an act; the struggle that brought them down is not one of them.
+Function _DownActEnded(Actor akA2)
+    If akA2 && StorageUtil.GetIntValue(akA2, "SNBaka.DownActs", 0) > 0
+        StorageUtil.SetFloatValue(akA2, "SNBaka.DownActRT", Utility.GetCurrentRealTime())
+    EndIf
+EndFunction
+
+Bool Function _DownScenesSpent(Actor akA1, Actor akA2)
+    Int m = _DownActsMax()
+    Return m > 0 && !_DownFree(akA1, akA2) && _DownCount(akA2, "SNBaka.DownScenes") >= m
+EndFunction
+
+; Is Escalate worth offering to this NPC on this victim? Only what is refused every time is left out.
+Bool Function _EscalateOpen(Actor akA1, Actor akA2)
+    If akA1 == PlayerRef
+        Return True
+    EndIf
+    If !bNPCCanEscalate || _DownScenesSpent(akA1, akA2)
+        Return False
+    EndIf
+    If !_DeDDefeatDown(akA2) && !_PairAllowed(akA1, akA2)   ; S544
+        Return False
+    EndIf
+    Return !_CompanionPairRefused(akA1, akA2, "Escalate") && !_DefeatPairRefused("Escalate", "sex", akA1, akA2)
+EndFunction
+
+; One place tells the AI that someone is down. The event is the bare fact; the trigger of its type offers the choices:
+;   baka_defeat / baka_opportunity   the victor decides (first moment / still down)
+;   baka_decision_spent              the same decision without Escalate (settings refuse it, or the scenes are spent)
+;   baka_defeat_player               the player won: it is the player's decision, the others only react
+Function _CueDown(String asType, Actor akA1, Actor akA2, String asFact)
+    String t = asType
+    If akA1 == PlayerRef
+        t = "baka_defeat_player"
+    ElseIf !_EscalateOpen(akA1, akA2)
+        t = "baka_decision_spent"
+    EndIf
+    Debug.Trace("[SNBaka][DOWNED] down cue " + t + ": " + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + " -- S528")
+    SkyrimNetApi.RegisterEvent(t, asFact, akA1, akA2)
+EndFunction
+
+String Function _DownFact(Actor akA1, Actor akA2)
+    If _bDruggedEscalation && akA2 == _akDrugged   ; S448 covert: no word of the drug, nor that anyone beat them
+        _akDrugged = None   ; this down only
+        Return akA2.GetDisplayName() + " has collapsed, senseless - whatever came over them took their legs and their wits. They lie limp, breathing slowly, unaware of anything around them."
+    EndIf
+    Return akA2.GetDisplayName() + " is beaten down and helpless at " + akA1.GetDisplayName() + "'s feet."
 EndFunction
 
 ; S522 "Companions on Companions" (SNBaka.CompanionPairs): 0 Allowed (default), 1 Affection only, 2 Never. Both are the
@@ -1183,7 +1341,7 @@ Bool Function _MenuOpenEligible(Actor akCaster, Actor akTarget)
     If !_PlayerTargetAdmitted(akCaster, akTarget, "menu open")
         Return False
     EndIf
-    If !casterIsPlayer && !_TargetSexAllowed(akTarget)
+    If !casterIsPlayer && !_PairAllowed(akCaster, akTarget)   ; S544
         Debug.Trace("[SNBaka] menu open gate: blocked - target sex not allowed by content filter -- S378")
         Return False
     EndIf
@@ -1260,13 +1418,71 @@ EndFunction
 ;   Level 1 "Only female targets"                 -> female targets only (the old iTargetSex=1)
 ;   Level 2 "Male and female targets, male aggr." -> any target, MALE aggressors only
 ;   Level 3 "Anything goes"                       -> any target, any aggressor
-Bool Function _TargetSexAllowed(Actor akTarget)
-    If _TargetSexLevel() == 1 && !HasFemaleBody(akTarget)
-        Return False
-    EndIf
-    Return True
+; S544 (user: "Let's teach all the modules the full range of gender settings"): the three levels above are gone. "Who with whom"
+; is one number, 0 - 14 (DeDService.PairAllowed), and both people are looked at everywhere, not the target alone. Whose sex
+; counts: DeDService.PersonSex. Creatures pass here; "Creatures may go for" decides them.
+Bool Function _PairAllowed(Actor akDoer, Actor akReceiver)
+    Return DeDService.PairAllowed(_Pair(), akDoer, akReceiver)
 EndFunction
 
+Int Function _Pair()
+    Int v = StorageUtil.GetIntValue(None, "SNBaka.Pair", 1)
+    If v < 0 || v > 14
+        Return 1
+    EndIf
+    Return v
+EndFunction
+
+Bool Function _CreatureVictimAllowed(Actor akVictim)
+    Return DeDService.WhoAllowed(StorageUtil.GetIntValue(None, "SNBaka.CreatureVictims", 0), akVictim)
+EndFunction
+
+; S544: the version of this module's gender settings in the save; a save below it runs the missing steps once, in order. The rule
+; for later steps: carry over what has a menu row, reset only what has none. A new game starts at the current version.
+Function _GenderVersion()
+    Int ver = StorageUtil.GetIntValue(None, "SNBaka.GenderVer", 0)
+    If ver >= 1
+        Return
+    EndIf
+    ; S547: always carried over. _bFreshBoot stays True for good in a save begun with Baka installed, so every such save read as a
+    ; new game and lost "Anything goes". A real new game stands on level 1, the same as the default.
+    If StorageUtil.HasIntValue(None, "SNBaka.Pair")
+        Debug.Trace("[SNBaka] gender settings: who with whom was set already, " + DeDService.PairWords(_Pair()) + " -- S544, S547")
+    Else
+        Int lv = _TargetSexLevel()
+        Int p = 1
+        If lv == 2
+            p = 3
+        ElseIf lv == 3
+            p = 0
+        EndIf
+        StorageUtil.SetIntValue(None, "SNBaka.Pair", p)
+        Debug.Trace("[SNBaka] gender settings 0 -> 1: Ambient Target Policy " + lv + " is now who with whom " + p + " (" + DeDService.PairWords(p) + "); creature victims " + iCreatureVictimSex + " -> 0 anyone (reset once: it had no menu row) -- S544")
+    EndIf
+    iCreatureVictimSex = 0
+    StorageUtil.SetIntValue(None, "SNBaka.CreatureVictims", 0)
+    StorageUtil.SetIntValue(None, "SNBaka.GenderVer", 1)
+EndFunction
+
+; S541 (a player: Baka does nothing on male targets, and nothing says why): one short notice when Who with whom (S544)
+; stops an action, at most once in 2 real minutes. The real-time stamp restarts each launch: a later stamp reads as old.
+Function _SexPolicyRefused(Actor akA1, Actor akA2, String asAction)
+    Debug.Trace("[SNBaka] who with whom REFUSED " + asAction + ": " + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + " (who with whom: " + DeDService.PairWords(_Pair()) + ") -- S541, S544")
+    Float fNow = Utility.GetCurrentRealTime()
+    Float fLast = StorageUtil.GetFloatValue(None, "SNBaka.SexPolicyNoticeAt", -1000.0)
+    If fNow >= fLast && fNow - fLast < 120.0
+        Return
+    EndIf
+    StorageUtil.SetFloatValue(None, "SNBaka.SexPolicyNoticeAt", fNow)
+    _Notify("Baka: blocked by Who with whom")
+EndFunction
+
+; S541: a female-body-only action on another body is refused before it is narrated.
+Function _BodyRefused(Actor akA1, Actor akA2, String asAction)
+    Debug.Trace("[SNBaka] body check REFUSED " + asAction + ": " + akA1.GetDisplayName() + " -> " + akA2.GetDisplayName() + " (this animation needs a female target), not narrated -- S541")
+EndFunction
+
+; S544: read by _GenderVersion only (the old setting).
 ; REV-145 3.3: the level of record (StorageUtil on None, save-persisted).
 ; Unknown/clamped values read as 1 -- never a silent behavior change on an
 ; unread value (the 6a discipline; conservative default = female-only).
@@ -1322,13 +1538,10 @@ EndFunction
 ; constraint. Reason-coded sentinel on the refuse leg only (the admit is the
 ; common path; the SS-C receipt rides the daemon pair log).
 Bool Function _AggressorSexAllowed(Actor akInitiator, String asSite)
-    If _TargetSexLevel() != 2
+    If DeDService.PairOpen(_Pair(), akInitiator)   ; S544: may this person do anything to anyone at all
         Return True
     EndIf
-    If _SexOf(akInitiator) == 0
-        Return True
-    EndIf
-    _Log("[SNBaka] aggressor-sex REFUSED: L2 requires male aggressors (site=" + asSite + ", initiator=" + akInitiator.GetDisplayName() + ") -- REV-145")
+    _Log("[SNBaka] who with whom REFUSED: this person may start nothing (site=" + asSite + ", initiator=" + akInitiator.GetDisplayName() + ") -- REV-145")
     Return False
 EndFunction
 
@@ -1637,6 +1850,20 @@ EndFunction
 ; Arm/disarm the shared tick: Molag-Bal cadence (15s) preempts Mephala (30s)
 ; when both ON (the GS arbiter ElseIf discipline). Both off = disarmed (the
 ; multiplexer drops the daemon leg; zero cost, same as GS flags-off idle).
+; S528: the 1 h "forgot it is on" guard is a real-time stamp, and real time starts at 0 with every launch: a mode switched
+; on late in one session could run for hours in the next. Every load gives the hour again.
+Function _ModeHourRestart()
+    Float until = Utility.GetCurrentRealTime() + 3600.0
+    If StorageUtil.GetIntValue(None, "SNBaka.MephalaMode", 0) == 1
+        Debug.Trace("[SNBaka] Mephala Mode is on: its hour starts again with this load (the stamp was " + StorageUtil.GetFloatValue(None, "SNBaka.MephalaExpireAt", 0.0) + ", now " + until + ") -- S528")
+        StorageUtil.SetFloatValue(None, "SNBaka.MephalaExpireAt", until)
+    EndIf
+    If StorageUtil.GetIntValue(None, "SNBaka.MolagBalMode", 0) == 1
+        Debug.Trace("[SNBaka] Molag Bal Mode is on: its hour starts again with this load (the stamp was " + StorageUtil.GetFloatValue(None, "SNBaka.MolagBalExpireAt", 0.0) + ", now " + until + ") -- S528")
+        StorageUtil.SetFloatValue(None, "SNBaka.MolagBalExpireAt", until)
+    EndIf
+EndFunction
+
 Function _DaemonArm()
     Int iMolag = StorageUtil.GetIntValue(None, "SNBaka.MolagBalMode", 0)
     Int iMeph  = StorageUtil.GetIntValue(None, "SNBaka.MephalaMode", 0)
@@ -1664,7 +1891,7 @@ Function _DaemonTick()
     ; even with logging off. Construction now gated behind the flag; the
     ; trace string itself is unchanged.
     If bDebugLog
-        _Log("[SNBaka] daemon tick opportunity (Mephala=" + StorageUtil.GetIntValue(None, "SNBaka.MephalaMode", 0) + " MolagBal=" + StorageUtil.GetIntValue(None, "SNBaka.MolagBalMode", 0) + ", level L" + _TargetSexLevel() + ") -- REV-145")
+        _Log("[SNBaka] daemon tick opportunity (Mephala=" + StorageUtil.GetIntValue(None, "SNBaka.MephalaMode", 0) + " MolagBal=" + StorageUtil.GetIntValue(None, "SNBaka.MolagBalMode", 0) + ", who with whom " + _Pair() + ") -- REV-145")
     EndIf
     If PlayerRef.IsInCombat()
         ; REV-167c 2.1 (community performance fold, by-concept): the
@@ -2674,8 +2901,8 @@ Actor Function _ResolveTargetSelection(String asMode, Int aiSel, Actor akInitiat
     While i < aiN
         Actor akT = _daemonPool[i]
         If akT && akT != akInitiator && akInitiator.GetDistance(akT) <= fNPCInteractionDistance
-            If !_TargetSexAllowed(akT)
-                _Log("[SNBaka] daemon refuse: target-sex-refused (" + akT.GetDisplayName() + ", level L" + _TargetSexLevel() + ", mode=" + asMode + ") -- REV-145")
+            If !_PairAllowed(akInitiator, akT)   ; S544
+                _Log("[SNBaka] daemon refuse: who with whom (" + akInitiator.GetDisplayName() + " -> " + akT.GetDisplayName() + ", " + _Pair() + ", mode=" + asMode + ") -- REV-145")
             ElseIf !_PlayerTargetAdmitted(akInitiator, akT, asMode + ".scan")
                 ; policy-refused (sentinel inside the central gate)
             ElseIf _ChildBoundaryRefused(akInitiator, akT, asMode + ".scan")
@@ -2688,7 +2915,7 @@ Actor Function _ResolveTargetSelection(String asMode, Int aiSel, Actor akInitiat
     EndWhile
     ; the player (the shipped fallback leg's gates, the same class)
     If akInitiator.GetDistance(PlayerRef) <= fNPCInteractionDistance
-        If _TargetSexAllowed(PlayerRef) && _PlayerTargetAdmitted(akInitiator, PlayerRef, asMode + ".scan")
+        If _PairAllowed(akInitiator, PlayerRef) && _PlayerTargetAdmitted(akInitiator, PlayerRef, asMode + ".scan")
             _SelTargetAdd(PlayerRef, 2, 0)
         EndIf
     EndIf
@@ -2698,8 +2925,8 @@ Actor Function _ResolveTargetSelection(String asMode, Int aiSel, Actor akInitiat
         While k < _iDaemonDownedCount
             Actor akD = _daemonDownedPool[k]
             If akD && akD != akInitiator && akInitiator.GetDistance(akD) <= fNPCInteractionDistance
-                If !_TargetSexAllowed(akD)
-                    _Log("[SNBaka] daemon refuse: target-sex-refused (downed " + akD.GetDisplayName() + ", level L" + _TargetSexLevel() + ", mode=" + asMode + ") -- REV-146a")
+                If !_PairAllowed(akInitiator, akD)   ; S544
+                    _Log("[SNBaka] daemon refuse: who with whom (" + akInitiator.GetDisplayName() + " -> downed " + akD.GetDisplayName() + ", " + _Pair() + ", mode=" + asMode + ") -- REV-146a")
                 ElseIf !_PlayerTargetAdmitted(akInitiator, akD, asMode + ".downed")
                     ; policy-refused (sentinel inside the central gate)
                 ElseIf _ChildBoundaryRefused(akInitiator, akD, asMode + ".downed")
@@ -2983,7 +3210,7 @@ Int Function _DaemonLaneRosterBuild(Actor akSubject, Int aiPoolN)
         If akT && akT != akSubject && akSubject.GetDistance(akT) <= fNPCInteractionDistance
             If noComp && _ExecuteIsCompanion(akT)
                 Debug.Trace("[SNBaka] mode roster leaves out " + akT.GetDisplayName() + ": companion on companion, level Never -- S522")
-            ElseIf _TargetSexAllowed(akT) && _PlayerTargetAdmitted(akSubject, akT, "lane.roster") && !_ChildBoundaryRefused(akSubject, akT, "lane.roster")
+            ElseIf _PairAllowed(akSubject, akT) && _PlayerTargetAdmitted(akSubject, akT, "lane.roster") && !_ChildBoundaryRefused(akSubject, akT, "lane.roster")
                 _LaneRosterInsert(akSubject, akT)
             EndIf
         EndIf
@@ -3001,14 +3228,14 @@ Int Function _DaemonLaneRosterBuild(Actor akSubject, Int aiPoolN)
                 EndIf
                 q += 1
             EndWhile
-            If !bDup && !(noComp && _ExecuteIsCompanion(akD)) && _TargetSexAllowed(akD) && _PlayerTargetAdmitted(akSubject, akD, "lane.roster.downed") && !_ChildBoundaryRefused(akSubject, akD, "lane.roster.downed")
+            If !bDup && !(noComp && _ExecuteIsCompanion(akD)) && _PairAllowed(akSubject, akD) && _PlayerTargetAdmitted(akSubject, akD, "lane.roster.downed") && !_ChildBoundaryRefused(akSubject, akD, "lane.roster.downed")
                 _LaneRosterInsert(akSubject, akD)
             EndIf
         EndIf
         d += 1
     EndWhile
     If _iLaneRosterN < _iLaneRosterCap
-        If _TargetSexAllowed(PlayerRef) && _PlayerTargetAdmitted(akSubject, PlayerRef, "lane.roster") && akSubject.GetDistance(PlayerRef) <= fNPCInteractionDistance
+        If _PairAllowed(akSubject, PlayerRef) && _PlayerTargetAdmitted(akSubject, PlayerRef, "lane.roster") && akSubject.GetDistance(PlayerRef) <= fNPCInteractionDistance
             _LaneRosterInsert(akSubject, PlayerRef)
         EndIf
     EndIf
@@ -3044,7 +3271,7 @@ EndFunction
 
 ; [REV-174 D3 3.1/3.3 / A16/A17] THE TWO-STAGE PACK: subject block (name/
 ; sex/UUID/band+raw arousal -- A17) + the moment (location/tavern/timeOfDay/
-; targetSexLevel/playerTargetPolicy) + candidates[] + actionLibrary. The
+; whoWithWhom (S544)/playerTargetPolicy) + candidates[] + actionLibrary. The
 ; prompt renders the subject's FULL bio and each candidate's SUMMARY bio
 ; in-template from the UUIDs (Path A). Every field the templates reference is
 ; supplied here -- the A16 shipped-bytes contract receipt asserts this offline.
@@ -3187,7 +3414,7 @@ String Function _DaemonTwoStagePack(Actor akSubject, Int aiRosterN, String asMod
     s = s + ",\"subjectArousalBand\":\"" + _DaemonArousalBandRaw(akSubject, iTier) + "\""
     s = s + ",\"candidates\":[" + _DaemonLaneRosterJson() + "]"
     s = s + ",\"location\":\"" + _JsonEsc(sLoc) + "\",\"tavern\":\"" + sTavern + "\""
-    s = s + ",\"timeOfDay\":\"" + sTod + "\",\"targetSexLevel\":\"" + _TargetSexLevel() + "\""
+    s = s + ",\"timeOfDay\":\"" + sTod + "\",\"whoWithWhom\":\"" + DeDService.PairWords(_Pair()) + "\""   ; S544: in words
     s = s + ",\"playerTargetPolicy\":\"" + sPolicy + "\"" + sSteerJson
     s = s + ",\"actionLibrary\":\"" + _JsonEsc(sLib) + "\",\"maxRecentEvents\":12}"
     ; [REV-178 L4] THE §6.5 ADDITIVE GROWTH: subjectPool (sticky-5 +
@@ -4382,7 +4609,7 @@ Function _DaemonLaneAnswer(String response, Int success)
         _Log("[SNBaka] daemon refuse: ongoing-action lock (locked at fire time, " + akSubject.GetDisplayName() + " -> " + akTarget.GetDisplayName() + ") -- REV-174 D3 3.4")
         Return
     EndIf
-    If !_TargetSexAllowed(akTarget) || !_PlayerTargetAdmitted(akSubject, akTarget, "twostage." + sMode) || _ChildBoundaryRefused(akSubject, akTarget, "twostage." + sMode)
+    If !_PairAllowed(akSubject, akTarget) || !_PlayerTargetAdmitted(akSubject, akTarget, "twostage." + sMode) || _ChildBoundaryRefused(akSubject, akTarget, "twostage." + sMode)
         _Log("[SNBaka] daemon refuse: gate refused at fire time (" + akSubject.GetDisplayName() + " -> " + akTarget.GetDisplayName() + ", " + sMode + ") -- REV-174 D3 3.4")
         Return
     EndIf
@@ -5050,6 +5277,7 @@ Bool Function LockBoth(Actor akA1, Actor akA2)
     StorageUtil.SetIntValue(akA2, "SNBaka.Locked", 1)
     StorageUtil.SetFormValue(akA1, "SNBaka.LockedWith", akA2)   ; S519g: for the busy note
     StorageUtil.SetFormValue(akA2, "SNBaka.LockedWith", akA1)
+    _CountDownAct(akA1, akA2)   ; S528
     _StampNPCAction(akA1)   ; S522: the start counts too (the end stamps again in UnlockBoth), so two pairs do not overlap
     _bQTEDefeated      = False
     _bAELVictimEscaped = False
@@ -5104,6 +5332,7 @@ Function UnlockBoth(Actor akA1, Actor akA2)
     If akA1 == PlayerRef || akA2 == PlayerRef
         Game.EnablePlayerControls()
     EndIf
+    _DownActEnded(akA2)   ; S528
     _StartCooldown(akA1)
     ; After an INTERMEDIATE action (grope/choke/pin/fondle/kiss) the victim is still downed — re-prompt
     ; the aggressor with the escalate-or-back-down decision, mirroring Baka's own post-takedown window.
@@ -5223,9 +5452,7 @@ Function _CueDecisionIfDowned(Actor akInitiator, Actor akVictim, Bool abResetWin
     ; produced two different-looking lines for the same moment (confirmed via a screenshot of doubled text).
     Actor akAudience = _OpportunityAudience(akInitiator, akVictim)
     If akAudience
-        SkyrimNetApi.RegisterEvent("baka_opportunity", \
-            akVictim.GetDisplayName() + " is still down in front of " + akInitiator.GetDisplayName() + ".", \
-            akAudience, akVictim)
+        _CueDown("baka_opportunity", akAudience, akVictim, akVictim.GetDisplayName() + " is still down in front of " + akInitiator.GetDisplayName() + ".")   ; S528
     EndIf
 EndFunction
 
@@ -5444,12 +5671,15 @@ EndFunction
 ; ============================================================
 ; Animation state tracking / SkyrimNet decorator
 ; ============================================================
-Function RecordAnimation(Actor akActor, String animTag, String partnerName)
+; S528: abDid = akActor is the one who DID it (both sides used to read the victim's line); the time lets the bio forget.
+Function RecordAnimation(Actor akActor, String animTag, String partnerName, Bool abDid = False)
     If !akActor
         Return
     EndIf
     StorageUtil.SetStringValue(akActor, "SNBaka.LastAnim",    animTag)
     StorageUtil.SetStringValue(akActor, "SNBaka.LastPartner", partnerName)
+    StorageUtil.SetIntValue(akActor, "SNBaka.LastDid", abDid as Int)
+    StorageUtil.SetFloatValue(akActor, "SNBaka.LastAnimGT", Utility.GetCurrentGameTime())
 EndFunction
 
 ; Global — called by SkyrimNet to decorate actor context.
@@ -5472,8 +5702,18 @@ String Function GetBakaState(Actor akActor) Global
     String lastPartner = StorageUtil.GetStringValue(akActor, "SNBaka.LastPartner", "")
     String lockedStr   = "false"
     String groundStr   = "false"
+    String didStr      = "false"
+    If StorageUtil.GetIntValue(akActor, "SNBaka.LastDid", 0) == 1
+        didStr = "true"
+    EndIf
     If locked
         lockedStr = "true"
+    Else   ; S528: "recent" is 6 game hours; a record without a time (an older save) is past
+        Float ago = Utility.GetCurrentGameTime() - StorageUtil.GetFloatValue(akActor, "SNBaka.LastAnimGT", -1000.0)
+        If ago < 0.0 || ago > 0.25
+            lastAnim    = ""
+            lastPartner = ""
+        EndIf
     EndIf
     If downed
         groundStr = "true"
@@ -5483,6 +5723,7 @@ String Function GetBakaState(Actor akActor) Global
     json += "\"on_ground\":"              + groundStr   + ","
     json += "\"downed_and_vulnerable\":"  + groundStr   + ","
     json += "\"last_baka_animation\":\""  + lastAnim    + "\","
+    json += "\"last_baka_did\":"         + didStr      + ","
     json += "\"last_baka_partner\":\""    + lastPartner + "\""
     json += "}"
     Return json
@@ -5543,7 +5784,7 @@ Bool Function _PollResist(Actor akA1, Actor akA2, Float duration, \
         String sHoldA1 = "", String sHoldA2 = "")
     Bool a1IsPlayer = (akA1 == PlayerRef)
     Bool a2IsPlayer = (akA2 == PlayerRef)
-    If (!a1IsPlayer && !a2IsPlayer) || !bResistEnabled
+    If (!a1IsPlayer && !a2IsPlayer) || !_StruggleGameOn()   ; S529
         Return _HoldAnim(akA1, akA2, sHoldA1, sHoldA2, duration)
     EndIf
 
@@ -5850,6 +6091,12 @@ Bool Function _InDefeatGrace(Actor akVictim)
     Return Utility.GetCurrentRealTime() < graceUntil
 EndFunction
 
+; S534: DeD Defeat holds this one down right now and puts them back itself after a scene. Not you and not a companion: their
+; downs are handed over as before.
+Bool Function _DDLies(Actor ak)
+    Return ak && ak != PlayerRef && !ak.IsPlayerTeammate() && _DDActive() && DeDService.GetDownedPhase(ak) == 1
+EndFunction
+
 ; Delegate a down to Acheron if it's installed. No plugin probe needed: DefeatActor takes (IsDefeated
 ; becomes true) when Acheron is present, and is a harmless no-op when it isn't — so a false return means
 ; "Acheron absent, use Baka's own fallback window". Returns True if Acheron took ownership of the down.
@@ -5994,6 +6241,7 @@ Function _HoldActorAI(Actor akActor, Bool hold)
         _Log("[SNBaka] _HoldActorAI: SNBakaDoNothing package is NONE — AI NOT suppressed for " + akActor.GetDisplayName() + " (set the property in CK)")
         Return
     EndIf
+    DeDService.HoldFromSmallTalk(akActor, hold, "a Baka scene")   ; S547: a scene's packages win over the hold below
     If hold
         ActorUtil.AddPackageOverride(akActor, SNBakaDoNothing, 100, 1)
     Else
@@ -6356,11 +6604,13 @@ Function _RecoveryPeriod(Actor akVictim, Actor akWitness, Float duration)
     If !victimIsPlayer
         ; REV-146a Task 11: the passive down-cue routes through the same
         ; audience router (the player is never the opportunity audience).
-        Actor akOppAudience = _OpportunityAudience(akWitness, akVictim)
-        If akOppAudience
-            SkyrimNetApi.RegisterEvent("baka_opportunity", \
-                akVictim.GetDisplayName() + " is helpless on the ground.", \
-                akOppAudience, akVictim)
+        If !_IsDownedAny(akVictim)   ; S528: they get up by themselves in a moment - Escalate, Help Up, Release and Execute all refuse
+            Debug.Trace("[SNBaka][DOWNED] no down cue for " + akVictim.GetDisplayName() + ": catching their breath, not down -- S528")
+        Else
+            Actor akOppAudience = _OpportunityAudience(akWitness, akVictim)
+            If akOppAudience
+                _CueDown("baka_opportunity", akOppAudience, akVictim, akVictim.GetDisplayName() + " is helpless on the ground.")
+            EndIf
         EndIf
     EndIf
     ; Victim is in bleedout so IsDead()=True — _WaitOrAbort would abort on tick 1.
@@ -6521,6 +6771,7 @@ EndFunction
 
 Function _Recover(Actor akVictim, Bool abFullRescue = True)
     _Log("[SNBaka] _Recover: victim=" + akVictim.GetDisplayName() + " isPlayer=" + (akVictim == PlayerRef))
+    _DownActsClear(akVictim, "standing up")   ; S528
     If akVictim.IsDead()   ; S519g (d) (the kit run: an executed bandit was made essential, healed and stood up as she died)
         Debug.Trace("[SNBaka][DOWNED] _Recover refused: " + akVictim.GetDisplayName() + " is dead or dying -- S519g")
         Return
@@ -6553,6 +6804,18 @@ Function _Recover(Actor akVictim, Bool abFullRescue = True)
     ; IdleForceDefaultState afterward regardless, as the final safety net guaranteeing a clean state even
     ; if the transition doesn't fully resolve on its own.
     String downPose  = StorageUtil.GetStringValue(akVictim, "SNBaka.DownPose", "")
+    If downPose == "" && _DDActive() && DeDService.GetDownedPhase(akVictim) == 1
+        ; S534 (the [S531] test: "a lot of stumbling ... the down was being set and broken several times in a row"): Baka's
+        ; stagger and idle reset broke DeD's down pose, DeD put it back, and stood them up half a second later. DeD holds
+        ; them, so DeD alone stands them up.
+        Debug.Trace("[SNBaka][DOWNED] stand-up left to DeD Defeat: " + akVictim.GetDisplayName() + " -- S534")
+        If bExpressionsEnabled
+            _ClearExpression(akVictim)
+        EndIf
+        _ClearAcheronHold(akVictim, abFullRescue)
+        Utility.Wait(1.0)
+        Return
+    EndIf
     String getUpAnim = _GetUpAnimFor(downPose)
     If getUpAnim == ""
         getUpAnim = "staggerStart"
@@ -6868,7 +7131,7 @@ Function PlayPairedLoopAnim(Actor akA1, Actor akA2, \
             holdA2 = startA2
         EndIf
 
-        If bResistable && bResistEnabled && (a1IsPlayer || a2IsPlayer)
+        If bResistable && (a1IsPlayer || a2IsPlayer) && _StruggleGameOn()
             SkyrimNetApi.RegisterEvent("baka_resist_start", \
                 akA2.GetDisplayName() + " struggles to break free from " + akA1.GetDisplayName() + ".", \
                 akA1, akA2)
@@ -6949,7 +7212,7 @@ Function PlayPairedSimpleAnim(Actor akA1, Actor akA2, \
     Debug.SendAnimationEvent(akA1, animA1)
     Debug.SendAnimationEvent(akA2, animA2)
 
-    If bResistable && bResistEnabled && (a1IsPlayer || a2IsPlayer)
+    If bResistable && (a1IsPlayer || a2IsPlayer) && _StruggleGameOn()
         SkyrimNetApi.RegisterEvent("baka_resist_start", \
             akA2.GetDisplayName() + " struggles to break free from " + akA1.GetDisplayName() + ".", \
             akA1, akA2)
@@ -7212,20 +7475,39 @@ Float Function _ScaledEscapeChance(Actor akA1, Actor akA2, Float afChance)
     Return out
 EndFunction
 
+; S529 (a player's report): off = the Enable Resist Minigame switch, or
+; the Struggle Game row on Off (SNBaka.StruggleMode 3). Every place that shows a struggle game asks here.
+Bool Function _StruggleGameOn()
+    Return bResistEnabled && StorageUtil.GetIntValue(None, "SNBaka.StruggleMode", 0) != 3
+EndFunction
+
 ; the player's struggle: 2 = the button mash started (_iMashToken), 1 = the flash game started (AEL_GameEnd follows),
 ; 0 = neither (the caller's timed fallback)
 Int Function _StartPlayerStruggle(Actor akA1, Actor akA2, String asWho)
     _iMashToken = 0
     Int mode = StorageUtil.GetIntValue(None, "SNBaka.StruggleMode", 0)
-    Bool mash = mode == 2 || (mode == 0 && DeDService.MashPreferred())
+    If !_StruggleGameOn()
+        Debug.Trace("[SNBaka] " + asWho + ": the struggle game is off - no bar, the timed struggle decides -- S529")
+        Return 0
+    EndIf
+    Bool lazy = mode == 4   ; S530 Lazy Escape: one press for each break in the chain, on any device
+    Bool mash = lazy || mode == 2 || (mode == 0 && DeDService.MashPreferred())
     Debug.Trace("[SNBaka] " + asWho + ": struggle game mode=" + mode + " pad/VR=" + DeDService.MashPreferred() + " -> " + mash + " -- S453")
     If mash
         Int basePresses = Math.Floor(24.0 - fResistDifficulty * 0.15 + 0.5)
+        If lazy
+            basePresses = -4   ; S530: below 0 = Lazy Escape
+            Debug.Trace("[SNBaka] " + asWho + ": Lazy Escape -- S530")
+        EndIf
         Int tok = DeDService.MashStart(basePresses, 20.0, _StruggleLevelDelta(akA1, akA2), _StruggleLevelStrength())
         Debug.Trace("[SNBaka] " + asWho + ": button mash start base=" + basePresses + " gap=" + _StruggleLevelDelta(akA1, akA2) + " token=" + tok + " -- S453")
         If tok > 0
             _iMashToken = tok
             Return 2
+        EndIf
+        If lazy
+            Debug.Trace("[SNBaka] " + asWho + ": Lazy Escape is unavailable (" + tok + ") - no bar, the timed struggle decides -- S530")
+            Return 0
         EndIf
         Debug.Trace("[SNBaka] " + asWho + ": the button mash is unavailable (" + tok + ") - the flash game instead -- S453")
     EndIf
@@ -7326,7 +7608,11 @@ Function PlayPairedSequence(Actor akA1, Actor akA2, \
         _DeDResyncStart(akA1, akA2, animsA2[0])
         _DeDPlacementCheck(akA1, akA2, marker1, marker2)
     EndIf
-    If bResistable && bResistEnabled && (a1IsPlayer || a2IsPlayer)
+    Bool bStaged = SNBakaUI.GetOffset(animsA1[0], "staged", 0.0) > 0.5   ; S524: the ini gives this clip set a place per stage
+    If bStaged && !_bDeDDefeatPair
+        _DeDResyncStart(akA1, akA2, animsA2[0])   ; S524: a victim still in bleedout must be up before the clips start
+    EndIf
+    If bResistable && (a1IsPlayer || a2IsPlayer) && _StruggleGameOn()
         SkyrimNetApi.RegisterEvent("baka_resist_start", \
             akA2.GetDisplayName() + " struggles to break free from " + akA1.GetDisplayName() + ".", \
             akA1, akA2)
@@ -7486,7 +7772,9 @@ Function PlayPairedSequence(Actor akA1, Actor akA2, \
             While i < animsA1.Length && !_ShouldAbort(akA1, akA2)
                 ; Some clips author stage 0 with the ATTACKER turned (Investigation): force akA1
                 ; +afA1Stage0Rot on stage 0 only, restore base facing from stage 1 onward.
-                If afA1Stage0Rot != 0.0
+                If bStaged   ; S524: the offset (and its rot) replaces the stage-0 flip; the player is never turned or moved
+                    _PlaceStage(akA1, akA2, marker1, marker2, animsA1[i], i, animsA2[i])   ; S534: it starts the clips itself
+                ElseIf afA1Stage0Rot != 0.0
                     If i == 0
                         akA1.SetAngle(0.0, 0.0, a1BaseAng + afA1Stage0Rot)
                     ElseIf i == 1
@@ -7984,6 +8272,14 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
         Return
     EndIf
 
+    ; S528: a pin on someone already down ends here too. That is the same down, not a new defeat.
+    Bool sameDown = _IsDownedAny(akA2) && StorageUtil.GetIntValue(akA2, "SNBaka.DownActs", 0) > 0
+    If sameDown
+        _DownActEnded(akA2)
+    Else
+        _DownActsClear(akA2, "a new down", True)
+    EndIf
+
     ; DELEGATE to Acheron when present: it OWNS the downed state (hold + calm + recover + "X is downed"
     ; cues), so we just hand the victim over and step out. The acheron_downed cue then drives the next
     ; action (Rescue / Escalate-when-clear / etc.). This now includes the PLAYER -- explicit spec: a
@@ -8011,15 +8307,10 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
         If akA2 == PlayerRef && _DDActive()
             ; S359: DeD Downed's encounter owns a downed player (the winners decide there); no second decision cue
             Debug.Trace("[SNBaka][DOWNED] player down handed to DeD Downed: no baka_defeat cue, the encounter decides -- S359")
+        ElseIf sameDown   ; S528
+            _CueDecisionIfDowned(akA1, akA2)
         Else
-        SkyrimNetApi.RegisterEvent("baka_defeat", \
-            akA2.GetDisplayName() + " is beaten down and helpless at " + akA1.GetDisplayName() + "'s feet. " + \
-            akA1.GetDisplayName() + " can talk to them — interrogate, threaten, mock, demand their surrender " + \
-            "or belongings — but the choice is on them right now, and it lands through action " + \
-            "— exactly ONE of: Escalate (force them into sex; use the Escalate action — never StartNewSex), " + \
-            "HelpUp (show mercy, stand them up), or Release (step back, let the moment pass). " + \
-            "The decision lands through the action itself. " + akA2.GetDisplayName() + " reacts. One beat.", \
-            akA1, akA2)
+        _CueDown("baka_defeat", akA1, akA2, _DownFact(akA1, akA2))   ; S528: the fact; the choices are the trigger's
         _Log("[SNBaka] _DefeatGroundWindow: baka_defeat registered for delegated victim " + akA2.GetDisplayName() + " (aggressor " + akA1.GetDisplayName() + ")")
         EndIf
         _StartCooldown(akA1)
@@ -8050,7 +8341,6 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
     _iDownedReplay      = 0
     _bStandBack         = False
     _bResetDownWindow   = False
-    StorageUtil.SetIntValue(akA2, "SNBaka.InspectCount", 0)   ; fresh down -> reset the inspect-loop guard
     StorageUtil.SetStringValue(akA2, "SNBaka.DownPose", "")   ; fresh down -> re-roll the pose (then it sticks)
     ; Set OnGround=1 immediately so Interact_ShowMenu's downed-menu shortcut can detect
     ; the downed victim as soon as the attacker's lock is released (before _Bleedout).
@@ -8096,28 +8386,7 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
     _Log("[SNBaka] _DefeatGroundWindow: escalate window open (" + fEscalationWindow + "s)")
     ; Tattoo T1 (D-T1): the automatic defeat tattoo is retired - tattoos come only from chosen lanes.
     Debug.Trace("[SNBaka.ST] hook retired (D-T1): no automatic tattoo on defeat")
-    If _bDruggedEscalation
-        ; S448 covert: no "drugged by" - whatever came over them is all anyone knows.
-        Debug.Trace("[SNBaka] DrugFood S448 covert: ground-window event without the drug")
-        SkyrimNetApi.RegisterEvent("baka_defeat", \
-            akA2.GetDisplayName() + " has collapsed, senseless - whatever came over them took their legs and their wits. " + \
-            "They are completely unaware of what is happening and cannot resist in any way. " + \
-            "Roleplay them as limp, unresponsive, breathing slowly. " + \
-            akA1.GetDisplayName() + " must now decide what to do with the helpless " + akA2.GetDisplayName() + ".", \
-            akA1, akA2)
-    Else
-        ; This is the LOCKED ground window: the victim is pinned, so aggressive acts like grope/choke/
-        ; struggle (which call LockBoth) would silently fail here — don't offer them. Escalate and HelpUp
-        ; both work (HelpUp calls _ForceRecover directly, no lock needed), same as Release.
-        SkyrimNetApi.RegisterEvent("baka_defeat", \
-            akA2.GetDisplayName() + " is beaten down and pinned, helpless at " + akA1.GetDisplayName() + "'s feet. " + \
-            akA1.GetDisplayName() + " can talk to them — interrogate, threaten, mock, demand their surrender " + \
-            "or belongings — but the choice is on them right now, and it lands through action " + \
-            "— exactly ONE of: Escalate (force them into sex; use the Escalate action — never StartNewSex), " + \
-            "HelpUp (show mercy, stand them up), or Release (step back, let the moment pass). " + \
-            "The decision lands through the action itself. " + akA2.GetDisplayName() + " reacts. One beat.", \
-            akA1, akA2)
-    EndIf
+    _CueDown("baka_defeat", akA1, akA2, _DownFact(akA1, akA2))   ; S528: the fact (S448 covert kept); the choices are the trigger's
 
     Float elapsed = 0.0
     Float tick    = 0.2
@@ -8171,7 +8440,7 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
             If _CombatNear(akA2, fCombatOverRadius)
                 _Log("[SNBaka] _DefeatGroundWindow: escalate requested but combat still near — victim stays down, window keeps running")
                 SkyrimNetApi.RegisterEvent("baka_escalate", \
-                    akA1.GetDisplayName() + " stands over the beaten " + akA2.GetDisplayName() + " — but the fight is not over yet. Finish it first, then they can be taken.", \
+                    akA1.GetDisplayName() + " stands over the beaten " + akA2.GetDisplayName() + " - but the fight around them is not over yet.", \
                     akA1, akA2)
             Else
                 escalated = True
@@ -8302,6 +8571,7 @@ Function _DefeatGroundWindow(Actor akA1, Actor akA2)
     If escalated
         _Log("[SNBaka] _DefeatGroundWindow: escalating to _DoEscalation")
         _DoEscalation(akA1, akA2)
+        _EscRelease(akA2)   ; S534
     Else
         _Log("[SNBaka] _DefeatGroundWindow: window expired without escalation")
         StorageUtil.SetIntValue(akA2, "SNBaka.Locked",        0)
@@ -8369,18 +8639,23 @@ Bool Function _FemDomPair(Actor akAgg, Actor akVictim)
     Return _SexOf(akAgg) == 1 && _SexOf(akVictim) == 0
 EndFunction
 
+; S534: _StartSexScene's answer when a guard said no (a child, Estrus brood, a fight near the player); -1 = it could not start.
+Int Property SCENE_REFUSED = -2 AutoReadOnly
+
 Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor, String position, String intensity, Int aiBackend = -1)
     Int chi = 0   ; S432: the last gate, for every lane - every actor, not only the first two, is checked (REV-146a)
     While chi < akActors.Length
         If _ChildBoundaryRefused(akActors[chi], None, "StartSexScene")
-            Return -1
+            Debug.Trace("[SNBaka] scene start refused: child -- S534")
+            Return SCENE_REFUSED
         EndIf
         chi += 1
     EndWhile
     Int bi = 0   ; S431: the last gate, for every lane - no scene with Estrus brood in it
     While bi < akActors.Length
         If _BroodRefused(akActors[bi], "StartSexScene")
-            Return -1
+            Debug.Trace("[SNBaka] scene start refused: brood -- S534")
+            Return SCENE_REFUSED
         EndIf
         bi += 1
     EndWhile
@@ -8417,8 +8692,8 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
         ; refused every post-QTE scene — the reported escalate/refuse/re-down loop. Real combatants
         ; actively fighting near the player (the actual OStim hazard) is what _CombatNear measures.
         If akActors[gi] == PlayerRef && _CombatNear(PlayerRef, fCombatOverRadius)
-            _Log("[SNBaka] _StartSexScene: REFUSED — player is in the scene with combat still live (CTD guard)")
-            Return -1
+            Debug.Trace("[SNBaka] scene start refused: fight near the player -- S534")
+            Return SCENE_REFUSED
         EndIf
         gi += 1
     EndWhile
@@ -8442,15 +8717,13 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
     If ho == HANDOFF_SL_PENDING
         If akVictim
             _ApplySexTears(akVictim)
-            StorageUtil.SetIntValue(akVictim, "SNBaka.SceneTid", -1)      ; no stale id from an earlier scene
-            StorageUtil.SetIntValue(akVictim, "SNBaka.SceneBackend", 1)   ; the thread id arrives with SexLab's AnimationStart
+            _SetSceneTid(akVictim, -1, 1)   ; no stale id from an earlier scene; it arrives with SexLab's AnimationStart
         EndIf
         Return HANDOFF_SL_PENDING
     ElseIf ho >= 0
         If akVictim
             _ApplySexTears(akVictim)
-            StorageUtil.SetIntValue(akVictim, "SNBaka.SceneTid", ho)
-            StorageUtil.SetIntValue(akVictim, "SNBaka.SceneBackend", 2)
+            _SetSceneTid(akVictim, ho, 2)
         EndIf
         Return ho
     EndIf
@@ -8462,9 +8735,26 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
         ; fits these actors and pin it as the starting animation. For aggressive escalation that pulls
         ; the forced/choke BakaFactory "Babo" scenes; the SAME query resolves CREATURE scenes when the
         ; actor array is [creature, victim]. Aggressor = dominant so OStim assigns roles correctly.
-        Int bid = OThreadBuilder.Create(akActors)
+        ; S529 / S534: scenes between people go through DeD_OStimStart; what follows is for creature scenes
+        If !_AnyCreatureIn(akActors)
+            Actor acting = akAggressor
+            If !acting
+                acting = akActors[0]
+            EndIf
+            Actor[] none1
+            tid = DeD_OStimStart.Start(akActors, akVictim, acting, position, intensity, femdom, "", none1, none1)
+            If tid >= 0 && akVictim
+                _ApplySexTears(akVictim)
+                _SetSceneTid(akVictim, tid, 2)
+            EndIf
+            Return tid
+        EndIf
+        ; S534 (the [S531] test: wolves never got an OStim scene, though a wolf alone did): the check that lets a creature act
+        ; asks for [creature, victim], the start asked for [victim, every creature] - no such animation, no scene
+        Actor[] group = _CreatureGroup(akActors, akVictim, akAggressor)
+        Int bid = OThreadBuilder.Create(group)
         If bid < 0
-            _Log("[SNBaka] _StartSexScene: OStim Create failed (invalid actor)")
+            Debug.Trace("[SNBaka] creature scene: OStim Create failed (invalid actor) -- S534")
             Return -1
         EndIf
         OThreadBuilder.NoFurniture(bid)
@@ -8473,14 +8763,7 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
             doms[0] = akAggressor
             OThreadBuilder.SetDominantActors(bid, doms)
         EndIf
-        String sceneId = ""
-        If femdom   ; S503: her riding him first
-            sceneId = OLibrary.GetRandomSceneWithAnySceneTagCSV(akActors, "femdom,cowgirl,reversecowgirl,facesitting")
-            Debug.Trace("[SNBaka] FEMDOM OStim pick: '" + sceneId + "' (empty = none installed, the usual pick) -- S503")
-        EndIf
-        If sceneId == ""
-            sceneId = _PickOStimScene(akActors, intensity)
-        EndIf
+        String sceneId = _PickOStimScene(group, intensity)
         If sceneId == ""
             ; CREATURE scenes only start when we can PIN a matching animation — OStim's default pick
             ; can't resolve creature combos, so an empty pick means "no animation installed for this
@@ -8491,7 +8774,7 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
             Int ci = 0
             While ci < akActors.Length
                 If akActors[ci] && _CreatureAnimKey(akActors[ci]) != ""
-                    _Log("[SNBaka] _StartSexScene: REFUSED — no OStim animation found for this creature combination (an animation pack covering it, e.g. Billyy's, is not installed)")
+                    Debug.Trace("[SNBaka] creature scene: no OStim animation found for this creature combination (an animation pack covering it is not installed) -- S534")
                     OThreadBuilder.Cancel(bid)
                     Return -1
                 EndIf
@@ -8523,10 +8806,43 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
         ; Stashed so a later hit/combat check (see the scene-wait loops in _EscalationCleanup and
         ; _DoCreatureEscalation) can force-stop THIS specific running scene without needing every
         ; caller to thread tid/backend through as extra parameters.
-        StorageUtil.SetIntValue(akVictim, "SNBaka.SceneTid", tid)
-        StorageUtil.SetIntValue(akVictim, "SNBaka.SceneBackend", backend)
+        _SetSceneTid(akVictim, tid, backend)
     EndIf
     Return tid
+EndFunction
+
+; S534: the order OStim's creature scenes are made for: the acting creature, the other creatures, the victim last.
+Actor[] Function _CreatureOrder(Actor[] akActors, Actor akVictim, Actor akCreature)
+    If !akVictim || !akCreature || akActors.Find(akVictim) < 0
+        Return akActors
+    EndIf
+    Actor[] all = PapyrusUtil.ActorArray(akActors.Length)
+    all[0] = akCreature
+    Int n = 1
+    Int i = 0
+    While i < akActors.Length
+        If akActors[i] && akActors[i] != akVictim && akActors[i] != akCreature && n < all.Length - 1
+            all[n] = akActors[i]
+            n += 1
+        EndIf
+        i += 1
+    EndWhile
+    all[all.Length - 1] = akVictim
+    Return all
+EndFunction
+
+; S534: who goes into a creature scene on OStim: the creatures first, the victim last; when nothing installed fits them all,
+; the acting creature with the victim alone.
+Actor[] Function _CreatureGroup(Actor[] akActors, Actor akVictim, Actor akCreature)
+    Actor[] all = _CreatureOrder(akActors, akVictim, akCreature)
+    If all.Length <= 2 || _PickOStimScene(all, "aggressive") != ""
+        Return all
+    EndIf
+    Actor[] pair = new Actor[2]
+    pair[0] = akCreature
+    pair[1] = akVictim
+    Debug.Trace("[SNBaka] creature scene: no OStim animation for " + all.Length + " together - " + akCreature.GetDisplayName() + " alone with " + akVictim.GetDisplayName() + " -- S534")
+    Return pair
 EndFunction
 
 ; A hit on either animating actor (accidental or not) must stop the scene right now, not just wait for
@@ -8596,7 +8912,7 @@ Int Function _HandOffScene(Actor[] akActors, Actor akVictim, Actor akAggressor, 
     If b == 1 && hasSLInt
         Return _HandOffSexLab(akActors, akVictim, agg, other, position, intensity, abFemDom)
     ElseIf b == 2 && hasOSNet
-        Return _HandOffOStimNet(akActors, akVictim, agg, position, intensity)
+        Return _HandOffOStimNet(akActors, akVictim, agg, position, intensity, abFemDom)
     EndIf
     _Log("[SNBaka] scene hand-off: no plugin for backend " + b + " (SkyrimNet-SexLab=" + hasSLInt + ", OStimNet=" + hasOSNet + ") - DeD starts it itself -- S333")
     Return -1
@@ -8705,8 +9021,11 @@ Int Function _HandOffSexLab(Actor[] akActors, Actor akVictim, Actor akAgg, Actor
     Return HANDOFF_SL_PENDING
 EndFunction
 
-; OStimNet: its global start (scene search by intent / action, thread claimed so OStimNet runs it).
-Int Function _HandOffOStimNet(Actor[] akActors, Actor akVictim, Actor akAgg, String position, String intensity)
+; OStimNet. S529 (a player's report): OStimNet
+; 2.10 changed the parameters of its StartOstimSex, so the old call no longer fits it, and no version of it takes "who is on
+; top". DeD now starts the scene itself, with the roles in the animation's order, and only claims the thread for OStimNet
+; (ClaimThread / ConfirmThread: the same in 2.7.1, 2.9.0 and 2.10.3), so OStimNet narrates it and runs it as its own.
+Int Function _HandOffOStimNet(Actor[] akActors, Actor akVictim, Actor akAgg, String position, String intensity, Bool abFemDom = False)
     String intent = "lustful"
     If akVictim
         intent = "dom"
@@ -8717,17 +9036,6 @@ Int Function _HandOffOStimNet(Actor[] akActors, Actor akVictim, Actor akAgg, Str
         intent = "romantic"
     ElseIf intensity == "aggressive"
         intent = "dom"
-    EndIf
-    String act = ""
-    If position == "vaginal"
-        act = "vaginalsex"
-    ElseIf position == "anal"
-        act = "analsex"
-    ElseIf position == "oral"
-        act = "blowjob"
-        If akAgg.GetActorBase().GetSex() == 1
-            act = "cunnilingus"
-        EndIf
     EndIf
     ; S347: with a victim, every other actor is dominant (the encounter's group scenes); without, the aggressor alone
     Actor[] dom
@@ -8759,14 +9067,15 @@ Int Function _HandOffOStimNet(Actor[] akActors, Actor akVictim, Actor akAgg, Str
             i += 1
         EndWhile
     EndIf
-    Int tid = TTON_OStimIntegration.StartOstimSex(dom, subs, act, "", intent)
-    _Log("[SNBaka] scene hand-off: OStimNet intent='" + intent + "' action='" + act + "' -> tid=" + tid + " -- S333")
+    Int tid = DeD_OStimStart.Start(akActors, akVictim, akAgg, position, intensity, abFemDom, intent, dom, subs)
     If tid < 0
-        _Log("[SNBaka] scene hand-off: OStimNet could not start it - DeD starts it itself -- S333")
+        _Log("[SNBaka] scene hand-off: no OStim thread for OStimNet (tid " + tid + ") -- S529")
         Return -1
     EndIf
     Return tid
 EndFunction
+
+; S534: _OStimOrder, _OStimVictimOnTop, _OStimPickRoles and _OStimStartRoles live in DeD_OStimStart now (Dirty Talk uses them too).
 
 String Function _NameOr(Actor akActor)
     If akActor
@@ -8791,7 +9100,7 @@ Function _HandOffClaimThread(Int aiThreadID)
             If at >= 0.0
                 StorageUtil.UnsetFloatValue(a, "SNBaka.HandoffAt")
                 If now - at < 600.0 && StorageUtil.GetIntValue(a, "SNBaka.SceneBackend", 0) == 1
-                    StorageUtil.SetIntValue(a, "SNBaka.SceneTid", aiThreadID)
+                    _SetSceneTid(a, aiThreadID, 1)
                     _Log("[SNBaka] scene hand-off: SkyrimNet-SexLab started thread " + aiThreadID + " for " + a.GetDisplayName() + " -- S333")
                 EndIf
             EndIf
@@ -8816,7 +9125,50 @@ Function _StopSexScene(Actor akVictim)
         OThread.Stop(tid)
     EndIf
     StorageUtil.SetIntValue(akVictim, "SNBaka.SceneTid", -1)
+    StorageUtil.FormListRemove(None, "SNBaka.SceneTidActors", akVictim, True)
+    Debug.Trace("[SNBaka] scene number " + tid + " (backend " + backend + ") of " + akVictim.GetDisplayName() + " cleared: stopped -- S534")
 EndFunction
+
+; S534 (the OStimNet 2.11 review): the number of the scene a victim is in was never cleared when the scene ended by itself, and
+; OStim uses numbers again (yours is always 0). Dirty Talk then took that person for the victim of a later scene. Everyone with
+; a number is on SNBaka.SceneTidActors; the scene's end, a stop and a load clear it.
+Function _SetSceneTid(Actor akVictim, Int aiTid, Int aiBackend)
+    StorageUtil.SetIntValue(akVictim, "SNBaka.SceneTid", aiTid)
+    StorageUtil.SetIntValue(akVictim, "SNBaka.SceneBackend", aiBackend)
+    If aiTid >= 0
+        StorageUtil.FormListAdd(None, "SNBaka.SceneTidActors", akVictim, False)
+    EndIf
+EndFunction
+
+; aiTid < 0: every number of that framework (a load)
+Function _ClearSceneTids(Int aiTid, Int aiBackend, String asWhy)
+    Int i = StorageUtil.FormListCount(None, "SNBaka.SceneTidActors")
+    While i > 0
+        i -= 1
+        Actor a = StorageUtil.FormListGet(None, "SNBaka.SceneTidActors", i) as Actor
+        If !a
+            StorageUtil.FormListRemoveAt(None, "SNBaka.SceneTidActors", i)
+        ElseIf StorageUtil.GetIntValue(a, "SNBaka.SceneBackend", 0) == aiBackend
+            Int tid = StorageUtil.GetIntValue(a, "SNBaka.SceneTid", -1)
+            If aiTid < 0 || tid == aiTid
+                Bool again = False   ; a late end must not clear a new scene with the same number
+                If aiTid >= 0 && aiBackend == 2 && OThread.IsRunning(aiTid)
+                    Actor[] inIt = OThread.GetActors(aiTid)
+                    again = inIt && inIt.Find(a) >= 0
+                EndIf
+                If !again
+                    StorageUtil.SetIntValue(a, "SNBaka.SceneTid", -1)
+                    StorageUtil.FormListRemoveAt(None, "SNBaka.SceneTidActors", i)
+                    Debug.Trace("[SNBaka] scene number " + tid + " (backend " + aiBackend + ") of " + a.GetDisplayName() + " cleared: " + asWhy + " -- S534")
+                EndIf
+            EndIf
+        EndIf
+    EndWhile
+EndFunction
+
+Event OnOStimThreadEndTid(String asEventName, String asJson, Float afThreadID, Form akSender)
+    _ClearSceneTids(afThreadID as Int, 2, "scene over")
+EndEvent
 
 ; Ask OStim's library for a scene that fits these actors. For aggressive escalation we first try
 ; forced/aggressive-tagged scenes (this is what pulls in the BakaFactory Babo "ChokeRape/Conquering/
@@ -8887,14 +9239,15 @@ Function _DoEscalation(Actor akA1, Actor akA2)
     If !_PlayerTargetAdmitted(akA1, akA2, "EscalateFunnel")
         Return
     EndIf
-    ; _TargetSexAllowed is a content-PREFERENCE filter (what should the LLM/an NPC be allowed to pick),
+    ; _PairAllowed (S544: was _TargetSexAllowed) is a content-PREFERENCE filter (what should the LLM/an NPC be allowed to pick),
     ; not a technical constraint -- so, same precedent as bNPCCanEscalate below, it only gates a
     ; non-player initiator. The player pressing Hunter's Pride (or the PrismaUI menu) on a specific
-    ; target, including a male one with iTargetSex set to female-only, is their own deliberate choice
+    ; target, whatever Who with whom says, is their own deliberate choice
     ; and shouldn't be second-guessed here.
     ; S451: not on a down DeD Defeat governs - its who with whom has decided (user: Baka's policy for pure Baka only)
-    If akA1 != PlayerRef && !_DeDDefeatDown(akA2) && !_TargetSexAllowed(akA2)
-        _Log("[SNBaka] _DoEscalation: blocked — target sex not allowed by MCM")
+    If akA1 != PlayerRef && !_DeDDefeatDown(akA2) && !_PairAllowed(akA1, akA2)   ; S544
+        _Log("[SNBaka] _DoEscalation: blocked — who with whom")
+        _SexPolicyRefused(akA1, akA2, "Escalate")   ; S541
         Return
     EndIf
     ; ESCALATION IS THE ONLY COMBAT-GATED STEP. Forced sex (the OStim scene) is unstable mid-combat, so
@@ -8903,7 +9256,7 @@ Function _DoEscalation(Actor akA1, Actor akA2)
     If _CombatNear(akA2, fCombatOverRadius)
         _Log("[SNBaka] _DoEscalation: blocked — combat still ongoing nearby; deferring sex")
         SkyrimNetApi.RegisterEvent("baka_escalate", \
-            akA1.GetDisplayName() + " stands over the beaten " + akA2.GetDisplayName() + " — but the fight is not over yet. Finish it first, then they can be taken.", \
+            akA1.GetDisplayName() + " stands over the beaten " + akA2.GetDisplayName() + " - but the fight around them is not over yet.", \
             akA1, akA2)
         Return
     EndIf
@@ -8932,7 +9285,9 @@ Function _DoEscalation(Actor akA1, Actor akA2)
 
     ; Recover A2 from bleedout before positioning — SetAngle has no effect while
     ; the bleedout animation controls the actor's root bone.
+    StorageUtil.SetFloatValue(akA2, "SNBaka.DownKeepRT", Utility.GetCurrentRealTime())   ; S528: the same down goes on after the scene
     _Recover(akA2)
+    Debug.SendAnimationEvent(akA2, "IdleForceDefaultState")   ; S534: out of the get-up before the choke
     Utility.Wait(0.3)
 
     ; Disable NPC↔player collision (teammate flag) + suppress AI (DoNothing package) so
@@ -9032,7 +9387,7 @@ Function _DoEscalation(Actor akA1, Actor akA2)
     String npcNarr = akA1.GetDisplayName() + " overpowers " + akA2.GetDisplayName() + "."
     If _bDruggedEscalation
         npcNarr = akA1.GetDisplayName() + " takes advantage of the unconscious " + akA2.GetDisplayName() + ". " + \
-            akA2.GetDisplayName() + " is unaware of what is being done to them — roleplay them as completely passive, limp, unresponsive."
+            akA2.GetDisplayName() + " is unaware of what is being done to them, limp and unresponsive."
         _bDruggedEscalation = False
     EndIf
     ; NPC-NPC scene: tell the LLM and show the player what's happening to whom.
@@ -9196,10 +9551,15 @@ Function _EscalationCleanup(Actor akA1, Actor akA2)
     StorageUtil.SetIntValue(akA2, "SNBaka.OnGround", 0)
     StorageUtil.SetStringValue(akA1, "SNBaka.DownPose", "")
     StorageUtil.SetStringValue(akA2, "SNBaka.DownPose", "")
+    Bool dedLies = _DDLies(akA2)   ; S534
     Debug.SendAnimationEvent(akA1, "IdleForceDefaultState")
-    Debug.SendAnimationEvent(akA2, "IdleForceDefaultState")
+    If !dedLies
+        Debug.SendAnimationEvent(akA2, "IdleForceDefaultState")
+    EndIf
     akA1.EvaluatePackage()
-    akA2.EvaluatePackage()
+    If !dedLies
+        akA2.EvaluatePackage()
+    EndIf
     ; RE-DOWN after a defeat-sex scene: the victim (player or NPC) is still a defeated captive, so hand
     ; them back to Acheron (it re-holds + keeps them out of combat, freed only via HelpUp/Release or the
     ; bridge's nobody-around timeout). If Acheron isn't present this no-ops and the pre-existing subdue
@@ -9212,12 +9572,23 @@ Function _EscalationCleanup(Actor akA1, Actor akA2)
     ; Clean graph reset BEFORE the re-down (same fix as the creature path): OStim's post-scene reset
     ; is async and expression addons fight the skeleton right now — a collapse launched from a dirty
     ; graph intermittently fails to play ("did not animate correctly after the scene").
-    Debug.SendAnimationEvent(akA2, "IdleForceDefaultState")
-    Utility.Wait(0.5)
-    _DelegateDownToAcheron(akA2)
+    If dedLies   ; S534: DeD has them down again already; a second reset and down made them stand up and fall once more
+        Debug.Trace("[SNBaka][DOWNED] after the scene: " + akA2.GetDisplayName() + " lies in DeD Defeat's down already - no second reset, no second down -- S534")
+    Else
+        Debug.SendAnimationEvent(akA2, "IdleForceDefaultState")
+        Utility.Wait(0.5)
+        _DelegateDownToAcheron(akA2)
+    EndIf
+    StorageUtil.UnsetFloatValue(akA2, "SNBaka.DownKeepRT")   ; S528
+    If !_DownFree(akA1, akA2)
+        Int nSc = _DownCount(akA2, "SNBaka.DownScenes") + 1
+        StorageUtil.SetIntValue(akA2, "SNBaka.DownScenes", nSc)
+        StorageUtil.SetFloatValue(akA2, "SNBaka.DownActRT", Utility.GetCurrentRealTime())
+        Debug.Trace("[SNBaka][DOWNED] scene " + nSc + " of " + _DownActsMax() + " (0 = no limit) this down on " + akA2.GetDisplayName() + " by " + akA1.GetDisplayName() + " -- S528")
+    EndIf
     ; POSE ENFORCEMENT, same as the creature path: force the vanilla bleedout once the async defeat
     ; lands — post-scene graphs regularly eat the native collapse, leaving the victim standing frozen.
-    If akA2 != PlayerRef
+    If akA2 != PlayerRef && !dedLies && !_DDLies(akA2)
         Utility.Wait(1.5)
         If !akA2.IsDead()
             ; Respect a stored down pose (TIED victims return to the captured pose, not bleedout).
@@ -9369,7 +9740,7 @@ Function _StartSexLabScene(String role, String intensity, String flavor, String 
 
     String flavorPhrase = ""
     If flavor == "drugged" || wasDrugged
-        flavorPhrase = ". " + vicName + " is senseless and unaware - roleplay them as limp and unresponsive"   ; S448 covert
+        flavorPhrase = ". " + vicName + " is senseless and unaware, limp and unresponsive"   ; S448 covert
     ElseIf flavor == "blackmail"
         If consensual
             flavorPhrase = ", a bargain struck under blackmail hanging over them"
@@ -9426,18 +9797,15 @@ EndFunction
 ; ║   "baka_intimate"= consensual (warm/playful expected)                      ║
 ; ║  Always originator = aggressor, target = victim.                          ║
 ; ╚══════════════════════════════════════════════════════════════════════════╝
-; Roleplay direction appended to every live scene cue: restate WHO is doing it to WHOM, and describe
-; each actor's likely emotional state so the LLM voices whichever one it's generating correctly (the
-; victim reacts, the aggressor stays in character). Reads in their NAMES so it's unambiguous.
+; Appended to every live scene cue: WHO is doing it to WHOM, by name. S541: facts only - SkyrimNet keeps event texts in
+; the history every later prompt reads, so a direction to the model in here can come back as speech.
 String Function _RoleplayHint(String sType, Actor akAtk, Actor akVic)
     String a = akAtk.GetDisplayName()
     String v = akVic.GetDisplayName()
     If sType == "baka_forced"
-        Return " " + a + " is the aggressor forcing this on " + v + ", who is held and cannot get away. " \
-            + v + " would likely be anxious, panicking, frightened, angry, or pleading — whatever fits " + v \
-            + "'s personality and this moment; " + a + " is in control and acting with intent."
+        Return " " + a + " is forcing this on " + v + ", who is held and cannot get away."
     ElseIf sType == "baka_intimate"
-        Return " " + a + " is being affectionate toward " + v + ". " + v + " might respond shyly, warmly, with surprise, flustered, or playfully — depending on how close the two of them are."
+        Return " " + a + " means it as affection toward " + v + "."
     EndIf
     Return ""
 EndFunction
@@ -9578,6 +9946,17 @@ EndFunction
 ;   * Hard AI stop: DoNothing package + pacify + restrain + SetDontMove + ghost + vehicle-pin, so no
 ;     other mod / idle replacer can animate them until the scene ends (undone in _CleanupPair).
 ; mk1/mk2 are pre-placed XMarkers used to vehicle-pin the attacker/victim. sFn = label for the log.
+; S536 (the user: "NPC mesh juddering" in the first test): the one just placed slid about 24 units during the settle wait (the
+; stand-up's own movement) and was snapped back. Pinned to its marker for that time; the caller lets go before the final snap.
+Function _PinEarly(Actor akPlaced, ObjectReference mk)
+    If !mk || akPlaced == PlayerRef
+        Return
+    EndIf
+    mk.MoveTo(akPlaced)
+    akPlaced.SetVehicle(mk)
+    Debug.Trace("[SNBaka][POS] placed and pinned while settling: " + akPlaced.GetDisplayName() + " -- S536 PIN-EARLY")
+EndFunction
+
 Function _SetupPair(Actor akAtk, Actor akVic, Float xLocal, Float yLocal, Float rotOffset, \
         Bool bDisableCollision, ObjectReference mk1, ObjectReference mk2, String sFn)
     _DDPairBusy(akAtk, akVic, True)   ; S519g (a)
@@ -9712,7 +10091,9 @@ Function _SetupPair(Actor akAtk, Actor akVic, Float xLocal, Float yLocal, Float 
         ; never move the player — place the ATTACKER at (victim - offset) so victim ends at +offset.
         ; z: victim is +oz above the attacker, so the attacker sits oz BELOW the (fixed) player.
         akAtk.MoveTo(akVic, -wdx, -wdy, 0.0, False)
+        _PinEarly(akAtk, mk1)                          ; S536: no sliding while it settles
         Utility.Wait(0.2)                              ; let havok settle before the final snap
+        akAtk.SetVehicle(None)
         ; Re-anchor off the PLAYER'S current position (not the just-settled attacker): if the
         ; attacker drifted during the settle wait, re-applying its own (drifted) X/Y here — as a
         ; prior version did — baked that drift in permanently once frozen below. Recomputing from
@@ -9722,7 +10103,9 @@ Function _SetupPair(Actor akAtk, Actor akVic, Float xLocal, Float yLocal, Float 
     Else
         akAtk.SetAngle(0.0, 0.0, aAng)
         akVic.MoveTo(akAtk, wdx, wdy, 0.0, False)       ; victim to attacker + offset
+        _PinEarly(akVic, mk2)                          ; S536: no sliding while it settles
         Utility.Wait(0.2)                              ; let havok settle before the final snap
+        akVic.SetVehicle(None)
         ; Re-anchor off the ATTACKER'S settled position (read fresh, not cached before the wait):
         ; either actor can drift a little during the settle, and the old code only re-snapped Z,
         ; leaving X/Y wherever havok left them — that's the "offset looks off" misalignment.
@@ -9777,7 +10160,7 @@ Function BackHug_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "BackHug", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "BackHug", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "BackHug", akInitiator.GetDisplayName())
     _CueOngoing("baka_intimate", \
         akInitiator.GetDisplayName() + " holds " + akTarget.GetDisplayName() + " from behind.", \
@@ -9808,7 +10191,7 @@ Function BackHugMolest_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "BackHugMolest", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "BackHugMolest", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "BackHugMolest", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -9858,7 +10241,7 @@ Function FrontHug_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "FrontHug", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "FrontHug", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "FrontHug", akInitiator.GetDisplayName())
     _CueOngoing("baka_intimate", \
         akInitiator.GetDisplayName() + " embraces " + akTarget.GetDisplayName() + ".", \
@@ -9889,7 +10272,7 @@ Function ArmHold_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "ArmHold", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "ArmHold", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "ArmHold", akInitiator.GetDisplayName())
     _CueOngoing("baka_intimate", \
         akInitiator.GetDisplayName() + " takes " + akTarget.GetDisplayName() + " gently by the arm and holds them close.", \
@@ -9918,7 +10301,7 @@ Function KissLove_Execute(Actor akInitiator, Actor akTarget)
         Return
     EndIf
     _KissThirdPerson(akInitiator, akTarget, "KissLove")   ; S470
-    RecordAnimation(akInitiator, "KissLove", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "KissLove", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "KissLove", akInitiator.GetDisplayName())
     _CueOngoing("baka_intimate", \
         akInitiator.GetDisplayName() + " kisses " + akTarget.GetDisplayName() + " tenderly.", \
@@ -9962,7 +10345,7 @@ Function ForcedKiss_Execute(Actor akInitiator, Actor akTarget)
         Return
     EndIf
     _KissThirdPerson(akInitiator, akTarget, "ForcedKiss")   ; S470
-    RecordAnimation(akInitiator, "ForcedKiss", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "ForcedKiss", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "ForcedKiss", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10005,14 +10388,15 @@ Function TouchBreasts_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "TouchBreasts")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "TouchBreasts") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "TouchBreasts")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "TouchBreasts") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "TouchBreasts", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "TouchBreasts", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "TouchBreasts", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " gropes " + akTarget.GetDisplayName() + "'s breasts; " + akTarget.GetDisplayName() + " struggles.", \
@@ -10037,14 +10421,15 @@ Function SuckBreasts_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "SuckBreasts")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "SuckBreasts") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "SuckBreasts")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "SuckBreasts") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "SuckBreasts", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "SuckBreasts", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "SuckBreasts", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10070,14 +10455,15 @@ Function ExaminePrivates_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "ExaminePrivates")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "ExaminePrivates") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "ExaminePrivates")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "ExaminePrivates") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "ExaminePrivates", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "ExaminePrivates", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "ExaminePrivates", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " forces " + akTarget.GetDisplayName() + " open and examines them; " + akTarget.GetDisplayName() + " struggles.", \
@@ -10108,14 +10494,15 @@ Function PlayPrivates_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "PlayPrivates")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "PlayPrivates") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "PlayPrivates")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "PlayPrivates") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "PlayPrivates", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "PlayPrivates", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "PlayPrivates", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " gropes " + akTarget.GetDisplayName() + " between the legs; " + akTarget.GetDisplayName() + " struggles.", \
@@ -10139,14 +10526,15 @@ Function OralOnTarget_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "OralOnTarget")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "OralOnTarget") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "OralOnTarget")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "OralOnTarget") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "OralOnTarget", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "OralOnTarget", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "OralOnTarget", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10181,7 +10569,7 @@ Function Spanking_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "Spanking", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "Spanking", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "Spanking", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " spanks " + akTarget.GetDisplayName() + ".", \
@@ -10221,7 +10609,7 @@ Function WombHit_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "WombHit", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "WombHit", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "WombHit", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10258,7 +10646,7 @@ Function Flirt_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "Flirt", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "Flirt", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "Flirt", akInitiator.GetDisplayName())
     _ClearTearsForAffection(akInitiator, akTarget)
     _CueOngoing("baka_intimate", \
@@ -10313,7 +10701,7 @@ Function _FlirtEscalate(Actor akInitiator, Actor akTarget, String animA1, String
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "Flirt", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "Flirt", akTarget.GetDisplayName(), True)
     _CueOngoing("baka_intimate", \
         akInitiator.GetDisplayName() + " " + what + " " + akTarget.GetDisplayName() + ".", \
         akInitiator, akTarget)
@@ -10373,17 +10761,18 @@ Function CapturedInspect_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "CapturedInspect")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "CapturedInspect") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "CapturedInspect")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "CapturedInspect") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !_InspectGuard(akInitiator, akTarget)
         Return
     EndIf
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "CapturedInspect", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "CapturedInspect", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "CapturedInspect", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " inspects captured " + akTarget.GetDisplayName() + "'s body; " + akTarget.GetDisplayName() + " struggles.", \
@@ -10414,17 +10803,18 @@ Function Investigate_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "Investigate")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "Investigate") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "Investigate")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "Investigate") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !_InspectGuard(akInitiator, akTarget)
         Return
     EndIf
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "Investigate", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "Investigate", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "Investigate", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " inspects " + akTarget.GetDisplayName() + "'s body; " + akTarget.GetDisplayName() + " struggles.", \
@@ -10489,7 +10879,7 @@ Function Subdue_Execute(Actor akInitiator, Actor akTarget, Bool abFromHit = Fals
         _fMidCombatHitBaselineRT = _fLastPlayerHitRT
         wasMidCombat = True
     EndIf
-    RecordAnimation(akInitiator, "Subdue", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "Subdue", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "Subdue", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10585,7 +10975,7 @@ Function Struggle_Execute(Actor akInitiator, Actor akTarget, Bool abFromHit = Fa
         _bMidCombatGrappleActive = True
         _fMidCombatHitBaselineRT = _fLastPlayerHitRT
     EndIf
-    RecordAnimation(akInitiator, "Struggle", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "Struggle", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "Struggle", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10694,7 +11084,7 @@ Function ChokeHug_Execute(Actor akInitiator, Actor akTarget, Bool abFromHit = Fa
         _fMidCombatHitBaselineRT = _fLastPlayerHitRT
         wasMidCombat = True
     EndIf
-    RecordAnimation(akInitiator, "ChokeHug", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "ChokeHug", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "ChokeHug", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -10787,7 +11177,7 @@ Function DrunkExploit_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "DrunkExploit", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "DrunkExploit", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "DrunkExploit", akInitiator.GetDisplayName())
     _CueOngoing("baka_forced", \
         akInitiator.GetDisplayName() + " gropes " + akTarget.GetDisplayName() + ", drunk and defenseless.", \
@@ -10846,7 +11236,7 @@ Function DrugFood_Execute(Actor akInitiator, Actor akTarget)
         Return
     EndIf
     ; S448 covert: the decorator (last_baka_animation) and the live cue say a shared meal, nothing more.
-    RecordAnimation(akInitiator, "SharedFood", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "SharedFood", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "SharedFood", akInitiator.GetDisplayName())
     _CueOngoing("baka_meal", \
         akInitiator.GetDisplayName() + " offers " + akTarget.GetDisplayName() + " something to eat.", \
@@ -10884,6 +11274,7 @@ Function DrugFood_Execute(Actor akInitiator, Actor akTarget)
         Return
     EndIf
     _bDruggedEscalation = True
+    _akDrugged = akTarget   ; S528
     _UnlockAttackerOnly(akInitiator)
     _DefeatGroundWindow(akInitiator, akTarget)
 EndFunction
@@ -10906,7 +11297,7 @@ Function ShowingOffBody_Execute(Actor akInitiator, Actor akTarget)
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "ShowingOffBody", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "ShowingOffBody", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "ShowingOffBody", akInitiator.GetDisplayName())
     _CueOngoing("baka_intimate", \
         akInitiator.GetDisplayName() + " ogles " + akTarget.GetDisplayName() + " while they pose ostentatiously.", \
@@ -10933,14 +11324,15 @@ Function FondlePussy_Execute(Actor akInitiator, Actor akTarget)
     If !IsEligible(akInitiator, akTarget, False, "FondlePussy")   ; S467 the action, for the Ask box
         Return
     EndIf
-    _ActionLaneFire(akInitiator, akTarget, "FondlePussy") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !HasFemaleBody(akTarget) && !_DirectorBodyOverride(akInitiator, akTarget)   ; S468
+        _BodyRefused(akInitiator, akTarget, "FondlePussy")
         Return
     EndIf
+    _ActionLaneFire(akInitiator, akTarget, "FondlePussy") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)   ; S467: after the gate
     If !LockBoth(akInitiator, akTarget)
         Return
     EndIf
-    RecordAnimation(akInitiator, "FondlePussy", akTarget.GetDisplayName())
+    RecordAnimation(akInitiator, "FondlePussy", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget,    "FondlePussy", akInitiator.GetDisplayName())
     ; REV-150 4.4: register entry 31 reworded line of record (user's 2026-10-24 pen)
     _CueOngoing("baka_forced", \
@@ -11733,6 +12125,7 @@ Function _ForceRecover(Actor akActor, Bool abFullRescue = True)
     ; If our ground window is currently running, make it exit cleanly instead of fighting us.
     _bReleaseRequested = True
     _bStandBack        = False
+    _DownActsClear(akActor, "freed", True)   ; S528
     StorageUtil.SetIntValue(akActor,    "SNBaka.OnGround",      0)
     StorageUtil.SetStringValue(akActor, "SNBaka.DownPose",      "")
     StorageUtil.SetIntValue(akActor,    "SNBaka.Locked",        0)
@@ -12252,7 +12645,7 @@ Function _ExecuteGateRefuse(Actor akInitiator, Actor akTarget, String asWhy)
     _Log("[SNBakaEXEC] Execute gate REFUSE - " + akInitiator.GetDisplayName() + " -> " + akTarget.GetDisplayName() + " (" + asWhy + ")")
     SkyrimNetApi.RegisterEvent("baka_execute_refused", \
         akInitiator.GetDisplayName() + " moves to finish " + akTarget.GetDisplayName() + " - but the killing blow does not land. " + asWhy + ". " + \
-        "The moment passes without a death; keep roleplaying accordingly (do not claim the kill happened).", \
+        "The moment passes without a death, and " + akTarget.GetDisplayName() + " is still alive.", \
         akInitiator, akTarget)
 EndFunction
 
@@ -12264,7 +12657,7 @@ Function _ExecuteSceneRefuse(Actor akInitiator, Actor akTarget)
     _Log("[SNBakaEXEC] Execute refused: scene active - " + akInitiator.GetDisplayName() + " holds off from finishing " + akTarget.GetDisplayName() + " mid-scene")
     SkyrimNetApi.RegisterEvent("baka_execute_refused", \
         akInitiator.GetDisplayName() + " holds off - killing someone mid-act would end the fun, and the moment doesn't call for it. " + \
-        "The killing blow does not land; keep roleplaying accordingly (do not claim the kill happened).", \
+        "The killing blow does not land, and " + akTarget.GetDisplayName() + " is still alive.", \
         akInitiator, akTarget)
 EndFunction
 
@@ -12330,7 +12723,7 @@ Function Capture_Execute(Actor akCaptor, Actor akVictim)
         _bResetDownWindow = True
         SkyrimNetApi.RegisterEvent("baka_capture", \
             akCaptor.GetDisplayName() + " pins the beaten " + akVictim.GetDisplayName() + " down and claims them as a prisoner — the fight is over. " + \
-            "Have " + akCaptor.GetDisplayName() + " SAY something RIGHT NOW while " + akVictim.GetDisplayName() + " is still held helpless on the ground — assert ownership, threaten, gloat, or give an order.", \
+            akVictim.GetDisplayName() + " is still held helpless on the ground under " + akCaptor.GetDisplayName() + "'s hands.", \
             akCaptor, akVictim)
         Utility.Wait(6.0)   ; the captive beat — player remains downed/held
     EndIf
@@ -12371,13 +12764,12 @@ Function Capture_Execute(Actor akCaptor, Actor akVictim)
     StorageUtil.SetIntValue(akVictim, "SNBaka.Captive", 1)
     If isPlayer
         SkyrimNetApi.RegisterEvent("baka_capture", \
-            akCaptor.GetDisplayName() + " hauls " + akVictim.GetDisplayName() + " up by the arm — now " + akCaptor.GetDisplayName() + "'s captive, no longer enemies. Keep roleplaying as captor and prisoner.", \
+            akCaptor.GetDisplayName() + " hauls " + akVictim.GetDisplayName() + " up by the arm — now " + akCaptor.GetDisplayName() + "'s captive, no longer enemies.", \
             akCaptor, akVictim)
     Else
         SkyrimNetApi.RegisterEvent("baka_capture", \
             akCaptor.GetDisplayName() + " seizes " + akVictim.GetDisplayName() + " by the arm and claims them as a prisoner — the fight is over, they are no longer enemies. " + \
-            akVictim.GetDisplayName() + " is now " + akCaptor.GetDisplayName() + "'s captive. " + \
-            "Have " + akCaptor.GetDisplayName() + " SAY something to their new captive right now — assert ownership, threaten, gloat, or give an order — then keep roleplaying as captor/master.", \
+            akVictim.GetDisplayName() + " is now " + akCaptor.GetDisplayName() + "'s captive.", \
             akCaptor, akVictim)
     EndIf
 EndFunction
@@ -12927,6 +13319,16 @@ EndFunction
 ; block no longer silently drops the call -- it enters _EscalateRetryWindow (bounded
 ; settle, one fresh full-gate revalidation, slipped cue on expiry/permanent failure).
 Function Escalate_Execute(Actor akInitiator, Actor akTarget)
+    If akInitiator && akTarget && akInitiator != PlayerRef && _IsDownedAny(akTarget) && !_DownFree(akInitiator, akTarget)   ; S528: before it is narrated
+        If _DownScenesSpent(akInitiator, akTarget)
+            Debug.Trace("[SNBaka][DOWNED] Escalate held back: " + akInitiator.GetDisplayName() + " -> " + akTarget.GetDisplayName() + ", the scenes of this down are spent (Acts on the Downed) -- S528")
+            Return
+        EndIf
+        If _DownCount(akTarget, "SNBaka.DownScenes") > 0 && _RTCooling(StorageUtil.GetFloatValue(akTarget, "SNBaka.DownActRT", 0.0), fNPCGlobalCooldown)
+            Debug.Trace("[SNBaka][DOWNED] Escalate held back: " + akInitiator.GetDisplayName() + " -> " + akTarget.GetDisplayName() + ", another scene right after the last (AI Action Cooldown) -- S528")
+            Return
+        EndIf
+    EndIf
     _ActionLaneFire(akInitiator, akTarget, "Escalate") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
     _Log("[SNBakaACT] Escalate ENTER")
     ; REV-146a Task 2: child boundary - escalation entry point.
@@ -12975,15 +13377,20 @@ String Function _EscalateValidate(Actor akInitiator, Actor akTarget)
     ; Content-preference filter, not a technical constraint -- same precedent as bNPCCanEscalate below,
     ; only gates a non-player initiator. The player targeting whoever they want is their own choice.
     ; S451: not on a down DeD Defeat governs - its who with whom has decided (user: Baka's policy for pure Baka only)
-    If akInitiator != PlayerRef && !_DeDDefeatDown(akTarget) && !_TargetSexAllowed(akTarget)
-        _Log("[SNBaka] Escalate_Execute: blocked — target sex not allowed by MCM (iTargetSex=" + iTargetSex + ")")
-        Return "target sex not allowed"
+    If akInitiator != PlayerRef && !_DeDDefeatDown(akTarget) && !_PairAllowed(akInitiator, akTarget)   ; S544
+        _Log("[SNBaka] Escalate_Execute: blocked — who with whom (" + DeDService.PairWords(_Pair()) + ")")
+        Return "who with whom"
     EndIf
     Bool ours = StorageUtil.GetIntValue(akTarget, "SNBaka.OnGround", 0) == 1
     Bool external = !ours && _IsDownedAny(akTarget)
     If !ours && !external
         _Log("[SNBaka] Escalate_Execute: blocked — target not downed")
         Return "target not downed"
+    EndIf
+    Actor claimer = _EscClaimer(akTarget)   ; S534
+    If claimer && claimer != akInitiator
+        Debug.Trace("[SNBaka][DOWNED] Escalate held back: " + akInitiator.GetDisplayName() + " -> " + akTarget.GetDisplayName() + ", " + claimer.GetDisplayName() + " has them already -- S534")
+        Return "target taken"
     EndIf
     If StorageUtil.GetIntValue(akInitiator, "SNBaka.Locked", 0) == 1
         Return "initiator locked"
@@ -13004,6 +13411,8 @@ EndFunction
 ; ours is recomputed here -- by design: the accept path re-reads the ground state fresh
 ; rather than trusting anything the validation pass saw.
 Function _EscalateAccept(Actor akInitiator, Actor akTarget)
+    StorageUtil.SetFormValue(akTarget, "SNBaka.EscBy", akInitiator)   ; S534: taken from here to the end of the escalation
+    StorageUtil.SetFloatValue(akTarget, "SNBaka.EscAt", Utility.GetCurrentRealTime())
     Bool ours = StorageUtil.GetIntValue(akTarget, "SNBaka.OnGround", 0) == 1
     _StartTears(akTarget)
     SkyrimNetApi.RegisterEvent("baka_escalate", \
@@ -13015,7 +13424,26 @@ Function _EscalateAccept(Actor akInitiator, Actor akTarget)
     Else
         _Log("[SNBaka] Escalate_Execute: accepted — external down, escalating directly")
         _DoEscalation(akInitiator, akTarget)   ; no window of ours -> run it now
+        _EscRelease(akTarget)
     EndIf
+EndFunction
+
+Function _EscRelease(Actor akTarget)   ; S534
+    StorageUtil.UnsetFormValue(akTarget, "SNBaka.EscBy")
+EndFunction
+
+; S534 (the [S531] test: three companions escalated on one beaten man within a tenth of a second, two of them animated him at
+; once): who has this downed person right now. None after 120 s without a scene, so a lost claim never blocks for good.
+Actor Function _EscClaimer(Actor akTarget)
+    Actor who = StorageUtil.GetFormValue(akTarget, "SNBaka.EscBy") as Actor
+    If !who || who.IsDead() || _IsDownedAny(who)
+        Return None
+    EndIf
+    Float age = Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(akTarget, "SNBaka.EscAt", 0.0)
+    If age < 0.0 || (age > 120.0 && !IsInSexAnimation(akTarget))
+        Return None
+    EndIf
+    Return who
 EndFunction
 
 ; The settle window itself (inline, house style -- cf. the bleedout settle wait in
@@ -14209,7 +14637,7 @@ Function _DownedReplay(Actor akA1, Actor akA2, Int which)
         a2[1] = "Babo_CapturedBoob_A1"
         a2[2] = "Babo_CapturedPussy_A1"
         what = "inspects the captured "
-        RecordAnimation(akA1, "CapturedInspect", akA2.GetDisplayName())
+        RecordAnimation(akA1, "CapturedInspect", akA2.GetDisplayName(), True)
     Else
         a1[0] = "Babo_Investigation_S01_A02"
         a1[1] = "Babo_Investigation_S02_A02"
@@ -14217,7 +14645,7 @@ Function _DownedReplay(Actor akA1, Actor akA2, Int which)
         a2[0] = "Babo_Investigation_S01_A01"
         a2[1] = "Babo_Investigation_S02_A01"
         a2[2] = "Babo_Investigation_S03_A01"
-        RecordAnimation(akA1, "Investigate", akA2.GetDisplayName())
+        RecordAnimation(akA1, "Investigate", akA2.GetDisplayName(), True)
         s0rot = 180.0
     EndIf
 
@@ -14572,11 +15000,11 @@ EndFunction
 ; the empty struggle for the player - the creature is calmed and held where it stands, the player stays down, the struggle
 ; game runs with no animation (with the struggle game off: the hold, then iCreatureSuccessPct). True = the creature won.
 Bool Function _PlayerStruggleAnimless(Actor akCreature, Actor akVictim)
-    Debug.Trace("[SNBaka] creature struggle without animation: " + akCreature.GetDisplayName() + " holds " + akVictim.GetDisplayName() + " down (struggle game " + bResistEnabled + ") -- S458 creature")
+    Debug.Trace("[SNBaka] creature struggle without animation: " + akCreature.GetDisplayName() + " holds " + akVictim.GetDisplayName() + " down (struggle game " + _StruggleGameOn() + ") -- S458 creature")
     _PacifyActor(akCreature, True)
     _HoldActorAI(akCreature, True)
     Bool won = False
-    If bResistEnabled
+    If _StruggleGameOn()
         _bQTEDefeated = False
         Bool escaped = _PollResist(akCreature, akVictim, fCreatureStruggleDuration, "", "", "", "")
         won = _bQTEDefeated && !escaped
@@ -14743,9 +15171,8 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim, Bool abDeD = Fa
         Return
     EndIf
     Bool vFemale = _SexOf(akVictim) == 1
-    ; iCreatureVictimSex: 0 = Both (allow all), 1 = Female only, 2 = Male only (same scheme as iTargetSex).
-    If (iCreatureVictimSex == 1 && !vFemale) || (iCreatureVictimSex == 2 && vFemale)
-        _Log("[SNBaka] CreatureEscalate: blocked — victim sex not allowed by MCM (iCreatureVictimSex=" + iCreatureVictimSex + " victimFemale=" + vFemale + ")")
+    If !_CreatureVictimAllowed(akVictim)   ; S544: "Creatures may go for"
+        Debug.Trace("[SNBaka] CreatureEscalate: blocked, " + akVictim.GetDisplayName() + " is not whom creatures may go for (" + StorageUtil.GetIntValue(None, "SNBaka.CreatureVictims", 0) + ") -- S544")
         Return
     EndIf
     ; S458 creature: on a downed victim (the player too) every creature without a Baka struggle animation has the
@@ -14982,7 +15409,7 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim, Bool abDeD = Fa
         ; test never ran the shrink on the default 0 (auto -> OStim), so the
         ; 4->3->2 fallback + the permanent-gap backoff were dead code on auto.
         If _ResolveSexBackend(iCreatureBackend) == 2
-            String pickTest = _PickOStimScene(sexActors, "aggressive")
+            String pickTest = _PickOStimScene(_CreatureOrder(sexActors, akVictim, akCreature), "aggressive")
             While pickTest == "" && sexActors.Length > 2
                 Actor droppedComp
                 If sexActors.Length == 4
@@ -15001,7 +15428,7 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim, Bool abDeD = Fa
                     _PrepGroupCompanion(droppedComp, False)
                 EndIf
                 _Log("[SNBaka] CreatureEscalate(" + akVictim.GetDisplayName() + "): no animation at that group size — retrying with " + sexActors.Length + " actors")
-                pickTest = _PickOStimScene(sexActors, "aggressive")
+                pickTest = _PickOStimScene(_CreatureOrder(sexActors, akVictim, akCreature), "aggressive")
             EndWhile
             If pickTest == ""
                 ; Not even a PAIR animation exists for this creature type — a permanent content gap.
@@ -15170,15 +15597,19 @@ Function _DoCreatureEscalation(Actor akCreature, Actor akVictim, Bool abDeD = Fa
             ; see the error storm in the log). DefeatActor's collapse starting from a dirty graph is
             ; the intermittent "did not animate correctly after the scene" (frozen/odd pose instead
             ; of a collapse). Reset first, give the graph a beat, THEN hand them down.
-            Debug.SendAnimationEvent(akVictim, "IdleForceDefaultState")
-            Utility.Wait(0.5)
             StorageUtil.SetFormValue(akVictim, "SNBaka.GroundWindowAggressor", akCreature)
-            _DelegateDownToAcheron(akVictim)
+            If _DDLies(akVictim)   ; S534
+                Debug.Trace("[SNBaka][DOWNED] after the creature scene: " + akVictim.GetDisplayName() + " lies in DeD Defeat's down already - no second reset, no second down -- S534")
+            Else
+                Debug.SendAnimationEvent(akVictim, "IdleForceDefaultState")
+                Utility.Wait(0.5)
+                _DelegateDownToAcheron(akVictim)
+            EndIf
             ; POSE ENFORCEMENT: the delegate is async, and a graph fresh out of OStim regularly eats
             ; the native collapse — "defeated but just standing there, not moving" (confirmed report,
             ; still occurring after the pre-delegate reset alone). Give the defeat a beat to land,
             ; then force the vanilla bleedout pose; redundant when the native collapse took.
-            If akVictim != PlayerRef
+            If akVictim != PlayerRef && !_DDLies(akVictim)   ; S534: DeD's pose needs no help
                 Utility.Wait(1.5)
                 If !akVictim.IsDead()
                     ; Respect a stored down pose (a TIED victim goes back into the captured pose,
@@ -15752,11 +16183,7 @@ Actor Function _FindCreatureVictim(Actor akCreature)
                 ok = False
             EndIf
             If ok
-                Bool female = _SexOf(a) == 1
-                ; 0 = Both, 1 = Female only, 2 = Male only (same scheme as iTargetSex).
-                If (iCreatureVictimSex == 1 && !female) || (iCreatureVictimSex == 2 && female)
-                    ok = False
-                EndIf
+                ok = _CreatureVictimAllowed(a)   ; S544
             EndIf
             If ok && needDowned
                 If !_IsDownedAny(a)
@@ -15938,7 +16365,8 @@ Function PoseDrink_Execute(Actor akInitiator)
     EndIf
     RecordAnimation(akInitiator, "PoseDrink", "")
     If Utility.RandomInt(1, 100) <= iDrinkBlackoutChance
-        SkyrimNetApi.RegisterEvent("baka_opportunity", \
+        Debug.Trace("[SNBaka] drunk blackout cue baka_blackout: " + akInitiator.GetDisplayName() + " -- S528")
+        SkyrimNetApi.RegisterEvent("baka_blackout", \
             akInitiator.GetDisplayName() + " has drunk herself into a stupor and slumped down — helpless, defenseless and unaware.", \
             akInitiator, None)
         _HoldActorAI(akInitiator, True)
@@ -15996,6 +16424,15 @@ EndFunction
 Function _RegisterModEvents()
     _ostimTried = False   ; S381 AE10: the optional lookups run once more after each load
     _tearsTried = False
+    StorageUtil.SetIntValue(None, "SNBaka.SexBackend", iSexBackend)   ; S534: Dirty Talk's "Automatic" follows Scene Framework
+    If StorageUtil.GetIntValue(None, "SNBaka.SceneTidOnce", 0) == 0   ; S534: numbers an older DeD left in the save
+        StorageUtil.SetIntValue(None, "SNBaka.SceneTidOnce", 1)
+        Debug.Trace("[SNBaka] scene numbers of an older version cleared: " + StorageUtil.ClearAllPrefix("SNBaka.SceneTid") + " -- S534")
+        StorageUtil.SetIntValue(None, "SNBaka.SceneTidOnce", 1)   ; the clearing took its own mark with it
+    EndIf
+    If Game.IsPluginInstalled("OStim.esp")
+        RegisterForModEvent("ostim_thread_end",       "OnOStimThreadEndTid")
+    EndIf
     RegisterForModEvent("DeD_DownedBounty",           "OnDeDBounty")       ; S384: the optional assault bounty
     RegisterForModEvent("DeD_DT_ApproachMethod",      "OnDTApproachMethod")       ; S485 (DT-6b): Dirty Talk's approach methods
     RegisterForModEvent("DeD_DT_ApproachMethodsAsk",  "OnDTApproachMethodsAsk")
@@ -16285,7 +16722,6 @@ Function SpankTarget_Execute(Actor akSpanker, Actor akTarget, Bool akForceButt =
     If _SlapRefused(akSpanker, akTarget, "SpankTarget")   ; S522: before it is narrated
         Return
     EndIf
-    _ActionLaneFire(akSpanker, akTarget, "SpankTarget") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
     _Log("[SNBakaACT] SpankTarget ENTER")
     _Log("[SNBaka] SpankTarget_Execute: spanker=" + akSpanker.GetDisplayName() + " target=" + akTarget.GetDisplayName())
     If !bEnabled || !akSpanker || !akTarget || akTarget.IsDead() || akSpanker.IsDead()
@@ -16302,8 +16738,10 @@ Function SpankTarget_Execute(Actor akSpanker, Actor akTarget, Bool akForceButt =
     If !_PlayerTargetAdmitted(akSpanker, akTarget, "SpankTarget", False, "SpankTarget")
         Return
     EndIf
-    If !bSpankMaleTargets && _SexOf(akTarget) == 0
-        _Log("[SNBaka] SpankTarget: target is male — toggle 'Allow Male Targets' in MCM.")
+    ; S541: bSpankMaleTargets had no menu row since REV-145 (always off, so no man could be spanked). Ambient Target
+    ; Policy decides now, as for every action: not for the player's own spanks, a direction, or a DeD Defeat down.
+    If akSpanker != PlayerRef && !_PairAllowed(akSpanker, akTarget) && !_DeDDefeatDown(akTarget) && !DeDService.DirectorDirected(akSpanker)
+        _SexPolicyRefused(akSpanker, akTarget, "SpankTarget")
         Return
     EndIf
     Float lastSpank = StorageUtil.GetFloatValue(None, "SkyrimNetSDB.LastSpankTime", 0.0)
@@ -16318,6 +16756,8 @@ Function SpankTarget_Execute(Actor akSpanker, Actor akTarget, Bool akForceButt =
         Return
     EndIf
     _Log("[SNBaka] SpankTarget: proceeding — duringSex=" + duringSex)
+    Debug.Trace("[SNBaka] SpankTarget passes: " + akSpanker.GetDisplayName() + " -> " + akTarget.GetDisplayName() + " targetSex=" + _SexOf(akTarget) + " -- S541")
+    _ActionLaneFire(akSpanker, akTarget, "SpankTarget") ; [REV-174f Leg 4.2]; S541: after every gate
     If !duringSex
         _StampNPCAction(akSpanker)   ; S522
     EndIf
@@ -16402,7 +16842,6 @@ Function BreastSlap_Execute(Actor akSpanker, Actor akTarget)
     If _SlapRefused(akSpanker, akTarget, "BreastSlap")   ; S522: before it is narrated
         Return
     EndIf
-    _ActionLaneFire(akSpanker, akTarget, "BreastSlap") ; [REV-174f Leg 4.2] neutral fanned lane (LLM/player-initiated; daemon fires suppressed)
     _Log("[SNBakaACT] BreastSlap ENTER")
     If !bEnabled || !akSpanker || !akTarget || akTarget.IsDead() || akSpanker.IsDead()
         Return
@@ -16413,6 +16852,7 @@ Function BreastSlap_Execute(Actor akSpanker, Actor akTarget)
         Return
     EndIf
     If _SexOf(akTarget) != 1
+        _BodyRefused(akSpanker, akTarget, "BreastSlap")
         Return
     EndIf
     Float lastSpank = StorageUtil.GetFloatValue(None, "SkyrimNetSDB.LastSpankTime", 0.0)
@@ -16425,6 +16865,7 @@ Function BreastSlap_Execute(Actor akSpanker, Actor akTarget)
     If nowTime - lastSpank < (cooldown / 86400.0)
         Return
     EndIf
+    _ActionLaneFire(akSpanker, akTarget, "BreastSlap") ; [REV-174f Leg 4.2]; S541: after every gate
     StorageUtil.SetFloatValue(None, "SkyrimNetSDB.LastSpankTime", nowTime)
     If !duringSex
         _StampNPCAction(akSpanker)   ; S522
@@ -17640,6 +18081,9 @@ EndEvent
 
 Event OnDeDRecovered(String asEventName, String asStrArg, Float afNumArg, Form akSender)
     Actor a = akSender as Actor
+    If a && DeDService.GetEncounterRole(a) == ""   ; S528
+        _DownActsClear(a, asEventName + " " + asStrArg)
+    EndIf
     If a && asEventName == "DeD_Recovered"   ; S397: the down is over - its ally links and Baka's scene-hold flag go
         If StorageUtil.GetIntValue(a, "SNBaka.DDScenePacify", 0) == 1
             StorageUtil.UnsetIntValue(a, "SNBaka.DDScenePacify")
@@ -17780,6 +18224,8 @@ Event OnDeDCompanionSpoils(String asEventName, String asStrArg, Float afNumArg, 
         Return
     EndIf
     Debug.Trace("[SNBaka][DOWNED] companion spoils: " + c.GetDisplayName() + " -> " + act + " on " + e.GetDisplayName() + " -- S374 27.6")
+    _akSpoilsC = c   ; S528
+    _akSpoilsT = e
     If act == "sex"
         Escalate_Execute(c, e)
     ElseIf act == "harass"
@@ -17798,6 +18244,8 @@ Event OnDeDCompanionSpoils(String asEventName, String asStrArg, Float afNumArg, 
             e.Kill(c)
         EndIf
     EndIf
+    _akSpoilsC = None
+    _akSpoilsT = None
 EndEvent
 
 ; S432 "Tie up" as a victor's outcome. A companion: the existing tie (TieUp_Execute). The player: the tying itself plays
@@ -18004,7 +18452,7 @@ Function _DeDCreatureTurn(Actor[] akActors, Actor akTarget, String asNames, Bool
         why = "brood"
     ElseIf akTarget == PlayerRef && !bCreatureOnPlayer
         why = "creatures on the player off"
-    ElseIf (iCreatureVictimSex == 1 && _SexOf(akTarget) != 1) || (iCreatureVictimSex == 2 && _SexOf(akTarget) == 1)
+    ElseIf !_CreatureVictimAllowed(akTarget)   ; S544
         why = "victim sex"
     ElseIf IsInSexAnimation(akTarget) || IsInSexAnimation(cr)
         why = "already in a scene"
@@ -18032,15 +18480,19 @@ Function _DeDCreatureTurn(Actor[] akActors, Actor akTarget, String asNames, Bool
             akTarget.SendModEvent("DeD_DownedStruggle", "direct")
         EndIf
     EndIf
-    Int tid = _StartSexScene(akActors, akTarget, cr, "", "aggressive", iCreatureBackend)
+    Actor[] who = akActors
+    If _ResolveSexBackend(iCreatureBackend) == 2
+        who = _CreatureGroup(akActors, akTarget, cr)   ; S534: the ones left out are not held for the scene
+    EndIf
+    Int tid = _StartSexScene(who, akTarget, cr, "", "aggressive", iCreatureBackend)
     Debug.Trace("[SNBaka][DOWNED] creature turn: " + asNames + " with " + akTarget.GetDisplayName() + " -> scene " + tid + " -- S515")
     If tid < 0
         akTarget.SendModEvent("DeD_DownedCreatureTurn", "failed|scene refused")
         Return
     EndIf
-    _DeDSceneLock(akActors)   ; S517
+    _DeDSceneLock(who)   ; S517
     SkyrimNetApi.RegisterEvent("baka_sexlab_trigger", asNames + " takes the beaten " + akTarget.GetDisplayName() + " where they lie.", cr, akTarget)
-    _DeDPaceScene(akActors)   ; S395
+    _DeDPaceScene(who)   ; S395
 EndFunction
 
 ; S515: the creature's struggle in a DeD Downed encounter - Baka's 2-stage creature pair. The player plays the struggle
@@ -18169,7 +18621,7 @@ Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames,
         _DeDEncounterScene(akActors, akTarget, asNames)
         Return
     EndIf
-    RecordAnimation(victor, "Struggle", akTarget.GetDisplayName())
+    RecordAnimation(victor, "Struggle", akTarget.GetDisplayName(), True)
     RecordAnimation(akTarget, "Struggle", victor.GetDisplayName())
     _CueOngoing("baka_forced", victor.GetDisplayName() + " grapples the beaten " + akTarget.GetDisplayName() + " - the stronger will decides the terms.", victor, akTarget)
     _StartTears(akTarget)
@@ -18324,6 +18776,82 @@ Function _DeDPlacementCheck(Actor akAtk, Actor akVic, ObjectReference mk1, Objec
     Debug.Trace("[SNBaka][POS] placement check: re-snapped, miss now " + Math.Sqrt((ex * ex) + (ey * ey)) + ", heading off victim " + _DeDAngDiff(akVic.GetAngleZ(), _fDeDVAng) + " attacker " + _DeDAngDiff(akAtk.GetAngleZ(), _fDeDAAng) + " -- S512 DEFEAT-ALIGN-1")
 EndFunction
 
+; S524 ALIGN-STAGE: put a pair where THIS stage's clip wants them. Investigate 2-3 and all of Inspect are authored with
+; both actors on one spot, Investigate 1 is not, so one offset per clip set cannot be right for every stage. Key = the
+; attacker's clip of the stage (x / y / rot = the victim from the attacker, as everywhere); no such key = stay put.
+; The NPC is moved, never the player; with two NPCs the attacker moves and the victim stays. Read back, retried once.
+; S534 ("the actors forms flashed slightly"): the clips used to start first and the person jumped to the new place a quarter
+; second later, also at stage 0 where the setup had just put them there. Now: already there = only the clips; else the clips
+; start together with the move.
+Function _PlaceStage(Actor akAtk, Actor akVic, ObjectReference mk1, ObjectReference mk2, String asKey, Int aiStage, String asVicClip)
+    Float ox = SNBakaUI.GetOffset(asKey, "x", -9999.0)
+    If ox < -9000.0
+        Debug.SendAnimationEvent(akAtk, asKey)
+        Debug.SendAnimationEvent(akVic, asVicClip)
+        Debug.Trace("[SNBaka][POS] stage " + aiStage + " " + asKey + ": no own offset, the pair stays put -- S524 ALIGN-STAGE")
+        Return
+    EndIf
+    Float oy   = SNBakaUI.GetOffset(asKey, "y", 0.0)
+    Float oz   = SNBakaUI.GetOffset(asKey, "z", 0.0)
+    Float orot = SNBakaUI.GetOffset(asKey, "rot", 0.0)
+    Bool moveVic = akAtk == PlayerRef
+    Actor mover = akAtk
+    Actor anchor = akVic
+    ObjectReference mk = mk1
+    If moveVic
+        mover = akVic
+        anchor = akAtk
+        mk = mk2
+    EndIf
+    Float aAng = anchor.GetAngleZ()
+    If !moveVic
+        aAng -= orot
+    EndIf
+    Float wdx = (ox * Math.Cos(aAng)) + (oy * Math.Sin(aAng))
+    Float wdy = (oy * Math.Cos(aAng)) - (ox * Math.Sin(aAng))
+    Float face = aAng
+    If moveVic
+        face = aAng + orot
+    Else
+        wdx = -wdx
+        wdy = -wdy
+        oz = -oz
+    EndIf
+    Float px = mover.GetPositionX() - (anchor.GetPositionX() + wdx)
+    Float py = mover.GetPositionY() - (anchor.GetPositionY() + wdy)
+    Float miss = Math.Sqrt((px * px) + (py * py))
+    If miss <= 2.0 && Math.Abs(_DeDAngDiff(mover.GetAngleZ(), face)) <= 2.0
+        Debug.SendAnimationEvent(akAtk, asKey)
+        Debug.SendAnimationEvent(akVic, asVicClip)
+        Debug.Trace("[SNBaka][POS] stage " + aiStage + " " + asKey + ": " + mover.GetDisplayName() + " is in place already (miss " + miss + ") - not moved -- S534 ALIGN-STAGE")
+        Return
+    EndIf
+    Int n = 0
+    Bool done = False
+    While !done && n < 2
+        mover.SetVehicle(None)
+        mover.StopTranslation()
+        If n == 0
+            Debug.SendAnimationEvent(akAtk, asKey)
+            Debug.SendAnimationEvent(akVic, asVicClip)
+        EndIf
+        mover.SetPosition(anchor.GetPositionX() + wdx, anchor.GetPositionY() + wdy, anchor.GetPositionZ() + oz)
+        mover.SetAngle(0.0, 0.0, face)
+        If mk
+            mk.MoveTo(mover)
+            mover.SetVehicle(mk)
+        EndIf
+        _HoldPinned(mover)
+        Utility.Wait(0.2)
+        Float ex = mover.GetPositionX() - (anchor.GetPositionX() + wdx)
+        Float ey = mover.GetPositionY() - (anchor.GetPositionY() + wdy)
+        miss = Math.Sqrt((ex * ex) + (ey * ey))
+        n += 1
+        done = miss <= 2.0
+    EndWhile
+    Debug.Trace("[SNBaka][POS] stage " + aiStage + " " + asKey + ": " + mover.GetDisplayName() + " placed by " + anchor.GetDisplayName() + " (x " + ox + " y " + oy + " rot " + orot + "), miss " + miss + ", heading off " + _DeDAngDiff(mover.GetAngleZ(), face) + ", tries " + n + " -- S524 ALIGN-STAGE")
+EndFunction
+
 Float Function _DeDAngDiff(Float afA, Float afB)
     Float d = afA - afB
     While d > 180.0
@@ -18386,6 +18914,7 @@ Event OnSLAnimationStart(Int aiThreadID, Bool abHasPlayer)
 EndEvent
 
 Event OnSLAnimationEnd(Int aiThreadID, Bool abHasPlayer)   ; S457: the FHU leg runs on the FHU host
+    _ClearSceneTids(aiThreadID, 1, "scene over")   ; S534
     If StorageUtil.FormListCount(PlayerRef, "SNBaka.DDPaced") > 0   ; S395
         Utility.Wait(1.0)
         _DeDPaceClear("the scene ended", True)
@@ -19483,6 +20012,8 @@ String Function _DTScene(Actor akA, Actor akT, String asTag, Bool abForced)
     Debug.Trace("[SNBaka][DT] approach scene " + akA.GetDisplayName() + " + " + akT.GetDisplayName() + " pos='" + pos + "' int='" + intensity + "' tid=" + tid + " -- S485")
     If tid >= 0
         Return "scene_started"
+    ElseIf tid == SCENE_REFUSED   ; S534: a guard said no - the approach ends, nothing starts in its place
+        Return "refused"
     EndIf
     Return "failed"
 EndFunction

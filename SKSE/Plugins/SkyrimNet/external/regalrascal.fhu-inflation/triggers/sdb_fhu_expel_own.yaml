@@ -1,0 +1,18 @@
+name: "sdb_fhu_expel_own"
+description: "Someone lets the cum inside them out on purpose (DRAFT - FHU-EVAC, register entry 202)"
+
+eventCriteria:
+  eventType: "sdb_fhu_expel_own"
+
+response:
+  type: "direct_narration"
+  content: |
+    {{ originator }} stops holding it in and pushes: the cum inside them runs
+    out, and their belly goes down.
+
+audience: "nearby_npcs"
+
+enabled: true
+probability: 1
+cooldownSeconds: 30
+priority: 7

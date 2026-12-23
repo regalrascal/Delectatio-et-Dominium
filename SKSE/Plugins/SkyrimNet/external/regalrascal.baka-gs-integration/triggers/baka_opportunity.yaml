@@ -7,12 +7,9 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} holds the moment over {{ target }} -- words can fill it first
-    (questions, threats, mockery, demands for surrender or belongings), but it ends
-    in an act: Escalate (the rival-escalation between them, not a fresh bout), HelpUp 
-    (mercy), Release (conteptuously walking away), or Execute (the deliberate killing 
-    blow on a downed victim they want dead. {{ target }}'s fate hangs on which one 
-    {{ originator }} reaches for.
+    {{ target }} is still helpless on the ground, and {{ originator }} holds the moment over them.
+    {{ target }}'s fate hangs on what {{ originator }} chooses: to take them, to help them up, to walk
+    away in contempt, or to kill them.
 
 audience: "nearby_npcs"
 

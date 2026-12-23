@@ -81,6 +81,19 @@ Bool Function DecalsDisabled() Global
     Return main && main.disableCumDecal
 EndFunction
 
+; S521c: OCum's own "disable cum shots" switch. It stops only the flying shot; decals, amounts and events go on.
+Bool Function ShotsDisabled() Global
+    OCumScript main = Quest.GetQuest("OCumQuest") as OCumScript
+    Return main && main.disableCumshot
+EndFunction
+
+Function SetShotsDisabled(Bool abOff) Global
+    OCumScript main = Quest.GetQuest("OCumQuest") as OCumScript
+    If main
+        main.disableCumshot = abOff
+    EndIf
+EndFunction
+
 ; A body overlay; its slot, -1 = no free one.
 Int Function DrawBody(Actor ak, String asTexture) Global
     OCumMaleScript male = Quest.GetQuest("OCumMaleQuest") as OCumMaleScript

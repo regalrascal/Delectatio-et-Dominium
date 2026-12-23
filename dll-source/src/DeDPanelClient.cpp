@@ -1,6 +1,7 @@
 #include "DeDPanelClient.h"
 #include "AlignmentProbe.h"
 #include "PairCollision.h"
+#include "PairedAlign.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -245,6 +246,7 @@ void DeDPanelClient::RestoreTrackedCollision() noexcept {
 void DeDPanelClient::SetActorCollision(RE::Actor* actor, bool disable) noexcept {
     AlignmentProbe::OnCollisionToggle(actor, disable);   // S449 Phase 0: read-only alignment log
     PairCollision::OnCollisionToggle(actor, disable);    // S496 Phase 1 spike: scene actors ignore each other
+    PairedAlign::HoldSize(actor, disable);               // S536
     SetActorNoCharCollision(actor, disable);
 }
 

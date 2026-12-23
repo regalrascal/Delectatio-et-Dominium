@@ -17,7 +17,7 @@
 	     Player-facing titles per the REV-68 section-7 rider; technical paths
 	     (folder names, manifest id regalrascal.baka-gs-integration) are legacy
 	     Beta 25 load-bearing. -->
-	<moduleName>Delectatio et Dominium (0.7.1)</moduleName>
+	<moduleName>Delectatio et Dominium (0.7.2)</moduleName>
 	<moduleImage path="fomod\images\Delectatio_et_Dominium_Cover.jpg" showImage="true" showFade="true" height="-1"/>
 	<requiredInstallFiles>
 		<!-- FRAMEWORK (always installed): the MCM host esp + the core the MCM,
@@ -149,6 +149,8 @@ Requires Magelight UI 1.9.0 or newer, a separate download: every DeD menu runs o
 Unchecking this removes the module: its plugin, content pack and panel page. Nothing else breaks.</description>
 							<files>
 								<file source="DeD_Cum.esp" destination="DeD_Cum.esp"/>
+								<!-- S521 (0.7.2): the 3D CumFX bridge; it stays idle without 3D CumFX. Cum and FHU both use it, so either option brings it. -->
+								<file source="SKSE/Plugins/DeD3DCumFXBridge.dll" destination="SKSE/Plugins/DeD3DCumFXBridge.dll"/>
 								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.cum" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.cum"/>
 								<file source="Magelight/DeD/modules/cum.json" destination="Magelight/DeD/modules/cum.json"/>
 								<!-- S365 leg 2: the cum module's cloth list (PapyrusUtil stringList "cloths"). -->
@@ -175,6 +177,8 @@ Unchecking this removes the module: its plugin, cue pack and panel page. Nothing
 							<files>
 								<!-- S457 (module separation, ruling D1): the FHU module's own ESL plugin (host quest DeD_FHUHost). -->
 								<file source="DeD_FHU.esp" destination="DeD_FHU.esp"/>
+								<!-- S521 (0.7.2): the 3D CumFX bridge; it stays idle without 3D CumFX. Cum and FHU both use it, so either option brings it. -->
+								<file source="SKSE/Plugins/DeD3DCumFXBridge.dll" destination="SKSE/Plugins/DeD3DCumFXBridge.dll"/>
 								<folder source="SKSE/Plugins/SkyrimNet/external/regalrascal.fhu-inflation" destination="SKSE/Plugins/SkyrimNet/external/regalrascal.fhu-inflation"/>
 								<file source="Magelight/DeD/modules/fhu.json" destination="Magelight/DeD/modules/fhu.json"/>
 							</files>

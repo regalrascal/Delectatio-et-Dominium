@@ -7,10 +7,8 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }}'s intent breaks against the moment — a heartbeat too slow, and
-    the opening is gone. Whatever they meant to do has not happened; the situation
-    has changed under them. The reaction is theirs to play: frustration, a renewed
-    reading of {{ target }}, a redirected threat — whatever is true to who they are.
+    {{ originator }} was a heartbeat too slow with {{ target }}. The opening is gone, and what they
+    meant to do has not happened.
 
 audience: "nearby_npcs"
 

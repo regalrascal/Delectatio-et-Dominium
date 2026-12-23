@@ -24,8 +24,10 @@
    REV-133 null-hardening riders retained: this lane's actor variable is
    npc.UUID (0050/0550 precedent); no render_mode gate; numeric reads
    guarded. First enabled render IS the probe (clean = LIVE; error box =
-   escalate). #}
+   escalate).
+   S535b: the bystander only. get_ded_cum_any never answers with the observer
+   themself any more, and the text names who it is about. #}
 {% set dedany = get_ded_cum_any(npc.UUID) %}
 {% if dedany and dedany.any %}
-When reacting to the cum-soaked person, let your own arousal color your reaction -- characters with higher arousal may find the visible cum, applied or seen, more alluring; decide your reaction per the context.
+When reacting to {{ default(dedany.nearest, "the cum-soaked person") }}, who is soaked with cum, let your own arousal color your reaction -- characters with higher arousal may find the visible cum, applied or seen, more alluring; decide your reaction per the context.
 {% endif %}

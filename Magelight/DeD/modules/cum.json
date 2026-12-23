@@ -6,6 +6,22 @@
   "panelScript": "SNBaka_CumDetectionModule",
   "panel": {
     "tagline": "status and settings",
+    "home": [
+      { "tab": "status", "icon": "drops", "text": "Who nearby is marked, and where." },
+      { "tab": "clean", "icon": "wash", "text": "Wash someone clean." }
+    ],
+    "tour": {
+      "version": 1,
+      "steps": [
+        {"tab": "__home", "title": "Cum Management", "text": "Keeps track of who has cum on them, where, and from whom, so people nearby can notice. It works by itself."},
+        {"tab": "status", "at": "page", "title": "Who is marked", "text": "Everyone nearby who is marked, and how long it lasts. Pick a name to see where."},
+        {"tab": "clean", "at": "page", "title": "Washing it off", "text": "Wipe off one place, or everything."},
+        {"tab": "__settings", "at": "set:cum.enable", "title": "Cum Cues Module Toggle", "text": "Whether people notice at all."},
+        {"tab": "__settings", "at": "set:cum.life", "title": "Cum Lasts", "text": "How long it stays."},
+        {"tab": "__settings", "at": "set:cum.climaxfx", "title": "Climax Visuals", "text": "Which mods show a climax. DeD holds the others back."},
+        {"tab": "__settings", "at": "set:cum.decal", "title": "Decal Source Selection", "text": "Which mod draws it on the body. Change this if you see nothing, or see it twice."}
+      ]
+    },
     "order": 40,
     "rules": [],
     "settingsVia": "mcm"

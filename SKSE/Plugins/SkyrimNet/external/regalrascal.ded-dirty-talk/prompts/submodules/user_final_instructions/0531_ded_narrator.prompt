@@ -1,0 +1,12 @@
+{# DeD Dirty Talk - the narrator's rules (spec 8.8.12, S543). The event names only what happens; how to tell it is said here, so
+   it never lands in the event history. ded_dt_narrator(player) returns text only for 30 s after Dirty Talk sent the narrator a
+   moment, "" otherwise. DRAFT wording (register Entry 208). #}
+{% if render_mode == "full" and triggeringEvent and triggeringEvent.type == "direct_narration" %}
+{% if decnpc(npc.UUID).isVirtual and decnpc(npc.UUID).name == "Narrator" %}
+{% set dedNarr = ded_dt_narrator(player.UUID) %}
+{% if dedNarr and dedNarr != "" %}
+## How To Tell This Moment
+{{ dedNarr }}
+{% endif %}
+{% endif %}
+{% endif %}

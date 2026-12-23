@@ -267,12 +267,14 @@ namespace DeD::Dominance
 	void SetSetting(const std::string& a_key, float a_value)
 	{
 		std::lock_guard lk(g_mx);
-		auto it = g_set.find(a_key);
+		std::string key = a_key;   // S547: Papyrus keeps one spelling per word for the whole game ("On", "Combat"), so five settings never arrived
+		for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		auto it = g_set.find(key);
 		if (it == g_set.end()) {
 			SKSE::log::warn("[DeD.Dom] unknown setting {}", a_key);
 			return;
 		}
-		if (it->second != a_value) SKSE::log::info("[DeD.Dom] setting {} = {} -- S478", a_key, a_value);
+		if (it->second != a_value) SKSE::log::info("[DeD.Dom] setting {} = {} -- S478, S547", key, a_value);
 		it->second = a_value;
 		g_logged.clear();
 	}

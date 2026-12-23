@@ -16,9 +16,8 @@ description: "Ambient Narration (MCM-gated, REV-154): optional direct narration 
 # surface (how to respond) is the gated second surface. The guidance text is
 # a sec.7 DRAFT (rev-154, register entry 34, the user's pen), adapted from
 # the approved entry-22/33 narration families to the ambient-bystander
-# register. No template variables per the D8/sec.137 binding rule
-# (RegisterEvent carries no extraData; documented-variable table only) --
-# plain text throughout.
+# register. S535: it names the swollen actor ({{ originator }}, which the event
+# carries) -- unnamed, the swollen actor read it as being about somebody else.
 
 eventCriteria:
   eventType: "sdb_fhu_ambient_narr"
@@ -26,12 +25,13 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    A nearby character is visibly inflated, their belly swollen well past
-    what a normal belly looks like. Those who notice take the sight in
-    their own way -- curious stares, low suggestive comments, scandalized
-    whispers, concern, or embarrassment -- each true to who they are and
-    to what they are looking at. The most affected feel compelled to
-    speak.
+    {{ originator }} is visibly inflated, belly swollen well past what a
+    normal belly looks like. The others nearby who notice take the sight of
+    {{ originator }} in their own way -- curious stares, low suggestive
+    comments, scandalized whispers, concern, or embarrassment -- each true
+    to who they are. The most affected feel compelled to speak.
+    {{ originator }} is the one being looked at: it is their own belly, and
+    if they speak, they speak as the one who carries it.
 
 audience: "nearby_npcs"
 enabled: true

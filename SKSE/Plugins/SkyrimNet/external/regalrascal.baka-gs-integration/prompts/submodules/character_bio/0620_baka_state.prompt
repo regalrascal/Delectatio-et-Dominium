@@ -1,12 +1,43 @@
-{# SkyrimNet_BakaIntegration — Baka Motion interaction history injected into character bio. #}
+{# SkyrimNet_BakaIntegration — Baka Motion interaction history injected into character bio. S528: "recent" = the last 6 game hours (the decorator forgets the rest); last_baka_did = this character was the one who did it. #}
 {% if render_mode == "full" or render_mode == "thoughts" or render_mode == "book" or render_mode == "transform" %}
 {% set baka = get_baka_state(actorUUID) %}
 {% if baka %}
-{% if baka.in_baka_animation %}
-### Physical State (Baka Motion — Active)
-- Currently held in a Baka Motion animation with {{ baka.last_baka_partner }}. Cannot move freely. Full attention is on what is happening right now.
-{% elif baka.last_baka_animation and baka.last_baka_animation != "" %}
-### Physical State (Baka Motion — Recent)
+{% if baka.in_baka_animation and baka.last_baka_did %}
+### Physical State (Right Now)
+- Has taken hold of {{ baka.last_baka_partner }} and is busy with them. Full attention is on what is happening right now.
+{% elif baka.in_baka_animation %}
+### Physical State (Right Now)
+- Is in {{ baka.last_baka_partner }}'s hold. Cannot move freely. Full attention is on what is happening right now.
+{% elif baka.last_baka_animation and baka.last_baka_animation != "" and baka.last_baka_partner != "" and baka.last_baka_did %}
+### Physical State (Recent)
+{% set anim = baka.last_baka_animation %}
+{% if anim == "BackHug" or anim == "FrontHug" %}
+- Recently held {{ baka.last_baka_partner }} in an embrace. Physical warmth of contact may linger; emotional tone depends on how they feel about them.
+{% elif anim == "KissLove" %}
+- Just kissed {{ baka.last_baka_partner }}. The intimacy is fresh — still processing the emotion of it.
+{% elif anim == "ForcedKiss" %}
+- Recently forced a kiss on {{ baka.last_baka_partner }}.
+{% elif anim == "BackHugMolest" or anim == "TouchBreasts" or anim == "SuckBreasts" or anim == "FondlePussy" or anim == "ExaminePrivates" or anim == "PlayPrivates" %}
+- Recently had their hands on {{ baka.last_baka_partner }}'s body. Whether it was welcome depends on the two of them.
+{% elif anim == "OralOnTarget" %}
+- Recently pleasured {{ baka.last_baka_partner }} with their mouth.
+{% elif anim == "Spanking" or anim == "WombHit" %}
+- Recently struck {{ baka.last_baka_partner }}.
+{% elif anim == "Flirt" or anim == "ShowingOffBody" %}
+- Recently took a long look at {{ baka.last_baka_partner }}'s body.
+{% elif anim == "CapturedInspect" or anim == "Investigate" %}
+- Recently searched and inspected {{ baka.last_baka_partner }}'s body.
+{% elif anim == "Struggle" or anim == "Subdue" %}
+- Recently wrestled {{ baka.last_baka_partner }}, trying to pin them down. The effort still shows.
+{% elif anim == "ChokeHug" %}
+- Recently held {{ baka.last_baka_partner }} by the throat.
+{% elif anim == "DrunkExploit" %}
+- Recently took advantage of {{ baka.last_baka_partner }} while they could not resist.
+{% else %}
+- Recently had close physical contact with {{ baka.last_baka_partner }}.
+{% endif %}
+{% elif baka.last_baka_animation and baka.last_baka_animation != "" and baka.last_baka_partner != "" %}
+### Physical State (Recent)
 {% set anim = baka.last_baka_animation %}
 {% if anim == "BackHug" or anim == "FrontHug" %}
 - Was recently held in an embrace by {{ baka.last_baka_partner }}. Physical warmth of contact may linger; emotional tone depends on how they feel about them.
@@ -35,7 +66,7 @@
 {% elif anim == "DrunkExploit" %}
 - Was taken advantage of in an incapacitated state by {{ baka.last_baka_partner }}. Memory of the event may be fragmented. Confusion and a creeping sense of wrongness.
 {% else %}
-- Recently involved in a Baka Motion interaction with {{ baka.last_baka_partner }}.
+- Recently had close physical contact with {{ baka.last_baka_partner }}.
 {% endif %}
 {% endif %}
 {% endif %}

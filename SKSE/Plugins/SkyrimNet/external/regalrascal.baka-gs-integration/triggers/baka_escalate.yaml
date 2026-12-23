@@ -7,12 +7,7 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    {{ originator }} makes their decision — and moves in.
-
-    The moment of decision crystallizes into action: {{ originator }}'s intent is
-    legible in every line of the approach, and {{ target }}'s body answers before
-    the mind does -- flinching, bracing, going still, or defiant. One sharp
-    sentence of the moment, shaped by who these two are.
+    {{ originator }} has made up their mind and moves in on {{ target }}.
 
 audience: "nearby_npcs"
 

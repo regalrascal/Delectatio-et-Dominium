@@ -8,8 +8,6 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    A beaten person on the ground is fighting off the one who grabbed them, or the
-    struggle has just ended. Voice the one who grabbed them, in character, in a line.
     {{ event_data }}
 
 audience: "nearby_npcs"

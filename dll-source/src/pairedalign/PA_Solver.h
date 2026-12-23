@@ -92,6 +92,8 @@ namespace PA::S
         RThigh,
         RCalf,
         RFoot,
+        LToe,  // S524: the tiptoe pivot (appended: the order above keeps its meaning, ascending = parent-first)
+        RToe,
         kJoints
     };
     extern const char* const kNodeNames[kJoints];  // Skyrim skeleton node names
@@ -119,6 +121,8 @@ namespace PA::S
         bool                      hasMouth{};
         V3                        root{};   // 3D root world position
         float                     scale{ 1.0f };
+        float                     size{ 0.0f };  // S524 (kind "shared"): drawn size incl. the RaceMenu height slider (NPC node); 0 = scale
+        float                     lift{ 0.0f };  // S524 (kind "shared"): how far heels lift the body off the root, world units
         V3                        fwd{ 0, 1, 0 };  // facing, horizontal unit
         bool                      canMove{ true };  // false: never shifted (the player by default)
         // per-clip calibration from the real bodies at equal heights (his tools/pair_align.py + calibrate.py):
@@ -158,7 +162,8 @@ namespace PA::S
         FrontHug,
         BackHug,
         Hold,
-        Contact  // S507: hands onto named targets (gropes, fondles, spanks)
+        Contact,  // S507: hands onto named targets (gropes, fondles, spanks)
+        Shared    // S524: both clips authored in one frame: keep the authored contacts at the actors' real heights
     };
     Kind KindFromString(const std::string& a_s);
 
@@ -178,6 +183,13 @@ namespace PA::S
         float maxPullBackHug{ 2.5f }; // back hugs: the body model over-reads the gap there (validated on the real meshes)
         float palmGap{ 1.1f };        // palm centre to skin
         float maxHandMove{ 36.0f };   // a correction bigger than this is not trusted
+        // S524 (kind "shared" only): each body part can be switched off on its own
+        bool  poseSlide{ true }, poseKnees{ true }, poseTiptoe{ true }, poseHead{ true }, poseArms{ true };
+        float poseKneeShare{ 0.5f };     // share of the height gap the taller actor takes with bent knees
+        float poseTiptoeShare{ 0.35f };  // share the shorter actor takes on the toes
+        float poseTiptoeMax{ 4.0f };     // heel lift, units at scale 1
+        float poseHeadMax{ 25.0f };      // degrees, neck + head
+        float poseContactDist{ 12.0f };   // authored palm-to-skin distance that still counts as a touch
     };
 
     // S507: how a contact pair is gated and spaced (from pairs.json).
@@ -187,6 +199,10 @@ namespace PA::S
         float maxDist{ 90.0f };  // pelvis to pelvis, flat, at height 1.0
         bool  noOverlap{ false };  // run his torso spacing in "never overlap" mode (the arm hold's rule)
         float shiftShare{ 0.4f };  // share of the horizontal miss taken by sliding a body (capped by maxShift)
+        // S524 (kind "shared"): where b stands in a's frame as authored: x right, y ahead, z up; facing minus a's, degrees
+        V3    rel{};
+        float relRot{ 0.0f };
+        float maxErr{ 28.0f };  // a placement further off than this is left alone (being moved, or a failed setup)
     };
 
     // S507: one hand on one target for this frame. corr = the smoothed correction (world) from the hook layer:

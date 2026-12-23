@@ -8,8 +8,8 @@ description: "Tattoo ambient reaction narration (MCM-gated optional second surfa
 # "Tattoo Ambient Narration" toggle (StorageUtil key SNBaka.ST.AmbientNarr,
 # DEFAULT OFF) is ON. The mandatory cue is the sdb_tattoo_observed event text
 # itself (cue-only, no yaml of its own - the REV-134d anatomy); this narration
-# is the gated second surface. No template variables (the D8/sec.137 binding
-# rule); ASCII.
+# is the gated second surface. S535c: it names the wearer ({{ originator }},
+# which the event carries). ASCII.
 
 eventCriteria:
   eventType: "sdb_tattoo_observed_narr"
@@ -17,8 +17,9 @@ eventCriteria:
 response:
   type: "direct_narration"
   content: |
-    A nearby character has a visible tattoo showing on their skin. Those who notice show their approval, shock,
-    contempt, pity, or indifference.
+    {{ originator }} has a visible tattoo showing on their skin. The others nearby who notice show their approval, shock,
+    contempt, pity, or indifference. {{ originator }} is the one being looked at: it is their own skin, and if they
+    speak, they speak as the one who wears the mark.
 
 audience: "nearby_npcs"
 enabled: true

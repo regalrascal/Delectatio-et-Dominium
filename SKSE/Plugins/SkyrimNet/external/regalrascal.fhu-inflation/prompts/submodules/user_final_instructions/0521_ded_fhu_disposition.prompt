@@ -33,9 +33,11 @@
     (psc side): get_ded_inflation_any always returns well-formed JSON.
     Suggestion block = REGISTER DRAFT (the user's pen; release's last
     text additions); first enabled render IS the probe (clean = LIVE;
-    error box = escalate). #}{% set dedany = get_ded_inflation_any(npc.UUID) %}
+    error box = escalate).
+    S535: the witness only. get_ded_inflation_any never answers with the
+    observer themself any more, and the text names whose belly it is. #}{% set dedany = get_ded_inflation_any(npc.UUID) %}
 {% if dedany and dedany.any %}
-Your own arousal is a fact in this scene (it rides your character facts). When reacting to the swollen belly, pick the register that fits YOU as read in this moment — any of these may read true, and only you know which:
+Your own arousal is a fact in this scene (it rides your character facts). When reacting to {{ default(dedany.nearest, "the swollen person") }}'s swollen belly, pick the register that fits YOU as read in this moment — any of these may read true, and only you know which:
 - Run hot: open fascination and hungry appraisal; you do not bother hiding how the sight holds you.
 - Intrigued: curiosity and appraising looks, a fascination you keep just short of a stare.
 - Taken aback: shock, revulsion, or scandalized disapproval at the state of them.

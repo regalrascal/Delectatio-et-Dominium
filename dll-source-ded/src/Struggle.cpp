@@ -33,7 +33,11 @@ namespace DeD::Struggle
 			double staminaCost = 1.0, exhaustionFloor = 0.65;
 			double pressurePerSecond = 0.0;   // extra loss per second, even while pressing
 			bool   staminaEnabled = true;
+			bool   lazy = false;              // S530 Lazy Escape: one press for each break in the chain, no mashing
+			double wait = 1.0;                // lazy: seconds between two presses
 		};
+		// S530: where the chain page breaks (its cracks light at 30 / 60 / 90, the chain bursts at 100)
+		constexpr double kLazySteps[] = { 32.0, 62.0, 92.0, 100.0 };
 		double StaminaFactor(const Rules& r, double ratio)
 		{
 			return r.staminaEnabled ? r.exhaustionFloor + (1.0 - r.exhaustionFloor) * std::clamp(ratio, 0.0, 1.0) : 1.0;
@@ -55,6 +59,7 @@ namespace DeD::Struggle
 				accepted = 0;
 			}
 			double Remaining(double now) const { return std::clamp(rules.duration - (now - startTime), 0.0, rules.duration); }
+			bool   Ready(double now) const { return !accepted || now - lastPress >= rules.wait; }   // S530
 			void   Tick(double now)
 			{
 				if (status != Status::Running) return;
@@ -69,6 +74,14 @@ namespace DeD::Struggle
 			bool Press(Side side, double now, double staminaRatio)
 			{
 				Tick(now);
+				if (rules.lazy) {   // S530: either key, one at a time; no stamina, nothing is lost by waiting
+					if (status != Status::Running || !Ready(now)) return false;
+					progress = kLazySteps[std::min<std::size_t>(accepted, std::size(kLazySteps) - 1)];
+					lastPress = now;
+					++accepted;
+					if (progress >= 100.0) status = Status::Won;
+					return true;
+				}
 				if (status != Status::Running || side != next || (accepted && now - lastPress < rules.minimumInterval)) return false;
 				progress = std::min(100.0, progress + 100.0 / rules.presses * StaminaFactor(rules, staminaRatio));
 				lastPress = now;
@@ -199,8 +212,10 @@ namespace DeD::Struggle
 			g_lastPaint = now;
 			char js[320];
 			std::snprintf(js, sizeof(js), "window.labUpdate&&window.labUpdate('%s',%.3f,%d,%.3f,%d,'%s',%.3f,%d,%d);",
-				StatusText(g_game.status), g_game.progress, g_game.next == Side::Left ? 0 : 1, g_game.Remaining(now),
-				g_game.accepted, "Custom", g_stamina, g_game.rules.staminaEnabled ? 1 : 0, 0);
+				StatusText(g_game.status), g_game.progress,
+				g_game.rules.lazy ? (g_game.Ready(now) ? 0 : 1) : g_game.next == Side::Left ? 0 : 1, g_game.Remaining(now),
+				g_game.accepted, g_game.rules.lazy ? (g_pad.load() == 1 ? "LT" : "A") : "Custom", g_stamina,
+				g_game.rules.staminaEnabled ? 1 : 0, g_game.rules.lazy ? 1 : 0);   // S530: the last one = one button
 			UIHost::GetSingleton().InvokeView(kModule, kView, js);
 		}
 
@@ -324,6 +339,14 @@ namespace DeD::Struggle
 		r.presses = enc.presses;
 		r.duration = (std::isfinite(a_seconds) && a_seconds >= 2.0f && a_seconds <= 120.0f) ? a_seconds : 20.0;
 		r.pressurePerSecond = enc.pressure;
+		if (a_basePresses < 0) {   // S530 Lazy Escape: no loss, no stamina; a stronger opponent only makes each press wait longer
+			r.lazy = true;
+			r.presses = static_cast<int>(std::size(kLazySteps));
+			r.decay = r.pressurePerSecond = r.staminaCost = 0.0;
+			r.staminaEnabled = false;
+			r.wait = 0.8 + 2.0 * enc.curve;
+			SKSE::log::info("[DeDService][MASH] Lazy Escape: {} presses, {:.1f} s apart -- S530", r.presses, r.wait);
+		}
 		g_pendingRules = r;
 		g_levelDelta = a_levelDelta;
 		if (g_nextToken >= 0x7FFFFFF0) g_nextToken = 0;

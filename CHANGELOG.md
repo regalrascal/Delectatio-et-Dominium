@@ -1,5 +1,156 @@
 # Changelog
 
+## v0.7.2
+
+This release fixes a crash that came in with 0.7.1, so please update if you run that version. It also brings one place to
+choose **who may do what to whom**, **guided tours** of the DeD menu, support for **3D CumFX**, **body charts**, and a Fill
+Her Up that fills only the people who should be filled. Dirty Talk asks before anyone is taken by force and knows who used to
+be together.
+
+**Upgrading:** run the installer again and choose **Replace**. Saves carry over. Your gender settings are carried over once;
+have a look at the new **Who with whom** afterwards (see below, a few things about it changed).
+
+---
+
+### The 0.7.1 crash
+
+- **Fixed: a crash when two people were in a paired Baka animation.** It could strike in any grab, struggle, kiss or
+  defeat, seemingly at random. The part of DeD that keeps the two actors from pushing each other read the wrong data.
+- **Staying on 0.7.1 for now?** Set `bPairCollisionFilter=0` in `SKSE\Plugins\SNBaka_Debug.ini`. 0.7.2 does not need this.
+
+Thank you to everyone who shared logs and crash reports. Many of the fixes below started there.
+
+### Who with whom (new)
+
+- **One choice for every module.** **Settings > Who with whom:** choose with whom men may, and with whom women may, then
+  **Apply to all modules**. Baka Interactions, GS Poses, SlaveTats, DeD Defeat and Dirty Talk all follow.
+- **Each module can still differ.** Every module has its own row, and the last change wins. If you changed a module yourself,
+  DeD asks whether to reset or keep it. What you do yourself is never limited.
+- **Futa characters count as** Women (default), Men or Either.
+- **What changed from 0.7.1:**
+  - A gender you set in SexLab now counts in every module.
+  - Baka's setting now also holds for actions the AI picks.
+  - **Creatures may go for** is a visible setting now and starts at Anyone.
+- **Men as targets:** spanking a man was always refused, whatever you had set. It follows your setting now, and a notice tells
+  you when an action is refused because of it.
+
+### The DeD menu
+
+- **Guided tours.** A short tour is offered the first time you open the menu, and each module has its own. Nothing happens in
+  the game while a tour runs. Take one any time with the **Tour** button at the bottom right.
+- **Start pages.** Every module opens on a page of cards, one for each thing it can do.
+- **Body charts** for Cum and Fill Her Up: see on a figure where someone is marked, and how full they are and where.
+
+### Cum: 3D CumFX and OStrands
+
+- **3D CumFX 0.6.0** (optional): DeD knows where its cum lands and keeps it for as long as **Cum Lasts** says. The people
+  around notice when someone shows a mouthful or swallows it, and with Fill Her Up a swallow counts toward a full stomach.
+- **Climax Visuals** (new setting, Cum): several mods can each draw their own climax, which doubled the effect. Pick which one
+  shows and DeD holds the others back: 3D CumFX + OStrands (default), 3D CumFX Only, OStrands Only, Legacy: Cumshot (SexLab), or
+  All But Cumshot. If the mod you picked is not installed, nothing is held back.
+- Only 3D CumFX **0.6.0** and OStrands **0.8.0** are supported. With another version DeD leaves that mod alone.
+
+### Fill Her Up
+
+- **Only receivers are filled.** In group scenes on SexLab P+, Fill Her Up filled everyone except the one who climaxed. Now
+  only those who take it are, men and futa characters included (**Fill Only Receivers**, on). On classic SexLab, Fill Her Up
+  still decides.
+- **Letting it out.** The new **Expel** page lets you choose who, how much and how. The body chart has an **Evacuate** button
+  under every filled organ.
+- **People may do it too:** let it out when it is too much, or press someone's belly. **AI Evacuation** sets how far they may
+  go: Off, Their own only, or Also pressing others (default).
+- **They know their own belly.** People know how full they are, where, and what a creature left, and no longer talk about their
+  own belly as if it were someone else's.
+- **Up-to-date amounts:** what the AI reads follows the belly as it empties. A stomach emptying is told as it happens.
+
+### Dirty Talk
+
+**Taking by force**
+- **The AI is asked first.** Before anyone is seized, the AI weighs who they are and what the two are to each other. A no means
+  an ordinary approach at most.
+- **Never by force:** four new settings protect **friends**, **allies**, **partners** and **family**. All are on.
+- **Not in the middle of a conversation:** nobody grabs you within two minutes of talking with you.
+- The Dominant kink alone no longer makes someone "stronger".
+- As before, NPCs taking someone by force is off until you switch it on.
+
+**Relationships**
+- **Exes:** Ex-husband, Ex-wife and Ex-lover tags, set by you or on their own after a divorce in MARAS, a broken game marriage
+  or a relationship gone cold.
+- **Your own tags always win,** also over MARAS.
+- **Bios are heard:** when a bio says a couple has split up, or how a character feels about having a baby, the cue card follows it
+  (**Check bios for breakups and baby wishes**, on; needs SkyrimNet's decision model).
+- **Lovers Ledger** (optional): the cue card says whether two people have been together before, and how long ago.
+
+**Approaches**
+- **In their own manner:** a shy character approaches differently from a bold one, judged from the bio and Sexual Behavior.
+- **Automatic** framework choice now follows Baka's Scene Framework.
+- On OStim, an approach that asks for a doggy or boobjob scene now gets one, if you have one installed.
+
+### DeD Defeat and struggles
+
+- **Lazy Escape** (new, **Struggle Game**): one button, one press for each of the four breaks in the chain. For anyone who does not
+  enjoy, or cannot do, the button mash.
+- **Struggle Game: Off** now also removes the bar while you are tied up. **Bound bar** sets that on its own: Tap in turn (default),
+  Lazy Escape or Off.
+- **The knots loosen in a free camera too,** by themselves.
+- **The menu's "Downed now" page** says how long you have been down, how loose the knots are and whose turns are left.
+
+### Baka Interactions
+
+- **Acts on the Downed** (new, default 2): how often the AI may lay hands on the same downed person before it has to decide
+  what becomes of them. No more endless pinning and choking.
+- **Investigate and Inspect** place the two people more closely, also when they differ in height, and nobody is resized midway.
+- **Paired Align is off by default for now.** It made people and their weapons flicker in some paired animations. DeD's own
+  placement stays on. To switch it back on, set `bPairedAlign=1` in `SKSE\Plugins\SNBaka_Debug.ini`.
+
+### Fixed bugs
+
+**Everywhere**
+- **Instructions leaking into the story:** many event texts told the AI what to do, and some of that could turn up in what
+  characters said. They now only say what happened.
+- **People mistaken for creatures:** on some body setups, someone with a creature word in their name (such as "Axe-Bearer") was
+  treated as an animal.
+- **People reacting to themselves** as if they were a bystander looking at someone else's belly, cum or tattoos.
+- **Small talk no longer gets in the way.** Someone in an approach, a pose, a scene or a defeat could be pulled away by a passing
+  chat with another NPC, and just walk off. DeD now stops that chat while it is using them. Companions caught in a stalled
+  town conversation are also freed when they join you and after each load. Quest scenes are left alone, and so is all chatter
+  while DeD is not using the person.
+- **Dominance settings that did nothing:** the on/off switch and the points for combat skill, gender, orcs and large creatures
+  never took effect.
+
+**DeD Defeat**
+- **Defeats that froze:** in some setups the game stopped updating the player, and every timer of the defeat stopped too. A
+  second clock takes over.
+- **Victors spinning on the spot** when something was in their way.
+- **The bound bar ignored key presses** on some setups.
+- **Downed people stumbling and falling again** while someone dealt with them.
+- **Two companions moving onto the same beaten enemy** at once.
+
+**OStim**
+- **The wrong person in the lead:** a forced scene could put the victim on top. DeD now picks the scene and the places itself, with
+  any OStimNet version.
+- **Creature scenes with several creatures** did not start.
+
+**Baka Interactions**
+- **The AI could not choose what to do** after a defeat without DeD Defeat, because it was offered actions that did not fit.
+- **Both people read the victim's description** of what had just happened between them.
+- **Actions told but never done:** some refused actions were still described to the AI.
+
+### Known limits / not yet tested
+- **Built, but not yet fully tested in game:** Dirty Talk's new questions before taking someone by force, the ex tags, what it reads
+  from bios, spanking men, and stopping small talk during poses, Baka scenes and defeats (in approaches it is tested). Reports are especially welcome.
+- **Creature scenes on OStim** may start without the creature moving when a SexLab creature pack overwrites OCreatures' animations.
+  That is a load order matter; DeD cannot fix it.
+- **Aroused creature parts** can appear late or not at all. They come from Creature Framework, not from DeD.
+- **Fill Her Up's expel animation** can still be skipped when someone is sitting, mounted, fighting or in a scene. It comes out
+  either way.
+- **The wording** of new settings and pages is still being tuned.
+- **Removing DeD from a save?** First set **Climax Visuals** to **Legacy: Cumshot (SexLab)**, so OCum gets its own effect back.
+
+**Bug reports:** please attach `DeDDowned.log`, `DeDService.log` and `DeDDirtyTalk.log` (in `Documents\My Games\Skyrim
+Special Edition\SKSE\`), `DeD3DCumFXBridge.log` for anything 3D CumFX, `SkyrimNet_BakaIntegration.log` for paired animations,
+`Papyrus.0.log`, SkyrimNet's logs, and the crash log if the game crashed.
+
 ## v0.7.1
 
 A patch release on top of 0.7.0. Most of it comes from your beta reports: party defeats that stalled, companions left
