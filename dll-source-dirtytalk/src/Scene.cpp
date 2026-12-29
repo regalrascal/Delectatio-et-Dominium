@@ -118,19 +118,26 @@ namespace DT
 						if (!sc || sc->sceneId == id) return;
 						sc->sceneId = id;
 						// S494k (the user): the phase follows the scene itself: the start, a middle stage, a climax stage or the end
-						VmCall("SexLabRegistry", "GetNodeType", [tid, scene, stage = st.text](const Answer& nt) {
-							VmCall("SexLabRegistry", "GetClimaxStages", [tid, stage, type = nt.number](const Answer& cl) {
-								auto* s3 = Find(true, tid);
-								if (!s3) return;
-								bool climax = false;
-								for (const auto& x : cl.lines) climax = climax || _stricmp(x.c_str(), stage.c_str()) == 0;
-								const int hint = type < 0 ? -1 : type == 0 ? 0 : (type == 2 || climax) ? 2 : 1;
-								if (hint != s3->stageHint)
-									SKSE::log::info("{} scene SexLab {}: stage {} is {} -- S494k", kTag, tid, stage,
-										hint == 0 ? "the first" : hint == 2 ? (type == 2 ? "the last" : "a climax") : hint == 1 ? "a middle one" : "unknown");
-								s3->stageHint = hint;
-							}, RE::BSFixedString(scene), std::int32_t(-1));
-						}, RE::BSFixedString(scene), RE::BSFixedString(st.text));
+						// S577: asked by the scene's first and ending stages, which every P+ since 2.18 has (GetNodeType is gone after 2.19.0)
+						VmCall("SexLabRegistry", "GetStartAnimation", [tid, scene, stage = st.text](const Answer& first) {
+							const bool isFirst = stage.empty() || _stricmp(first.text.c_str(), stage.c_str()) == 0;
+							VmCall("SexLabRegistry", "GetEndingStages", [tid, scene, stage, isFirst, known = !first.text.empty()](const Answer& ends) {
+								bool last = false;
+								for (const auto& x : ends.lines) last = last || _stricmp(x.c_str(), stage.c_str()) == 0;
+								const int type = isFirst ? 0 : last ? 2 : known ? 1 : -1;   // the numbers GetNodeType gave
+								VmCall("SexLabRegistry", "GetClimaxStages", [tid, stage, type](const Answer& cl) {
+									auto* s3 = Find(true, tid);
+									if (!s3) return;
+									bool climax = false;
+									for (const auto& x : cl.lines) climax = climax || _stricmp(x.c_str(), stage.c_str()) == 0;
+									const int hint = type < 0 ? -1 : type == 0 ? 0 : (type == 2 || climax) ? 2 : 1;
+									if (hint != s3->stageHint)
+										SKSE::log::info("{} scene SexLab {}: stage {} is {} -- S577", kTag, tid, stage,
+											hint == 0 ? "the first" : hint == 2 ? (type == 2 ? "the last" : "a climax") : hint == 1 ? "a middle one" : "unknown");
+									s3->stageHint = hint;
+								}, RE::BSFixedString(scene), std::int32_t(-1));
+							}, RE::BSFixedString(scene));
+						}, RE::BSFixedString(scene));
 						// the stage's own tags say what plays now; the scene's tags fill in what a stage leaves out
 						VmCall("SexLabRegistry", "GetStageTags", [take](const Answer& t) { take(t, true); }, RE::BSFixedString(scene), RE::BSFixedString(st.text));
 						VmCall("SexLabRegistry", "GetSceneTags", [tid](const Answer& t) {

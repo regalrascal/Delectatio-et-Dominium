@@ -60,6 +60,7 @@ parameterMapping:
     description: The defeated victim currently lying on the ground.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 9
 customCategory: SNBaka_Downed
 eligibilityRules:

@@ -2682,7 +2682,7 @@ String Function _GSPoseDescriptor(String sPoseId)
     ElseIf sPoseId == "GS83"
         Return "danced like something catching fire, each move hotter than the last before"
     ElseIf sPoseId == "GS102"
-        Return "danced brazenly, backside leading the whole performance for"
+        Return "danced brazenly, backside leading the whole way for"
     ElseIf sPoseId == "GS107"
         Return "swung side to side in a shameless, filthy little dance before"
     ElseIf sPoseId == "GS144"
@@ -3050,7 +3050,7 @@ String Function _GSPoseDescriptorSolo(String sPoseId)
     ElseIf sPoseId == "GS83"
         Return "danced like something catching fire, each move hotter than the last"
     ElseIf sPoseId == "GS102"
-        Return "danced brazenly, backside leading the whole performance"
+        Return "danced brazenly, backside leading the whole way"
     ElseIf sPoseId == "GS107"
         Return "swung side to side in a shameless, filthy little dance, filthy on purpose"
     ElseIf sPoseId == "GS144"
@@ -5693,17 +5693,20 @@ Function OnSheoConsideration(String response, Int success)
         sPose = StringUtil.Substring(sPose, 0, iNlP)
     EndIf
     sPose = _TrimTok(sPose)
-    ; Validate against the T3 vibe pool (exact keys only — the pool IS the
+    ; S576 (the user: "Yes, all 19"): every kind the prompt offers is accepted, not only the five of the dice pool; a
+    ; name that is no kind is found by its CLIP, as in Sanguine Mode. Only an answer with neither goes to the dice.
+    ; Before S576: validate against the T3 vibe pool (exact keys only — the pool IS the
     ; admitted action set; a stray POSE name degrades to the shipped dice).
     String sAction = ""
     Int i = 0
-    While i < _OdVibeWeights.Length
-        If sPose == _OdVibeNames[i]
-            sAction = _OdVibeNames[i]
-            i = _OdVibeWeights.Length
+    If _MuseFireVibe(sPose) != ""
+        sAction = sPose
+    ElseIf sClip != ""
+        sAction = _MuseFirePoseKeyFromClip(akPerf, sClip)
+        If sAction != ""
+            Debug.Trace("[SNAnimGS] sheogorath perverse-fit: POSE '" + sPose + "' is no kind - CLIP '" + sClip + "' resolved '" + sAction + "' -- S576")
         EndIf
-        i += 1
-    EndWhile
+    EndIf
     If sAction == ""
         sAction = _OdVibeNames[_OdVibeWeights.Length - 1]
         Int iRoll = Utility.RandomInt(1, _OdWeightTotal)
@@ -5717,9 +5720,9 @@ Function OnSheoConsideration(String response, Int success)
             EndIf
             i += 1
         EndWhile
-        Debug.Trace("[SNAnimGS] sheogorath perverse-fit: POSE '" + sPose + "' not in T3 vibe pool - degrading to shipped weighted dice (" + sAction + ")")
+        Debug.Trace("[SNAnimGS] sheogorath perverse-fit: POSE '" + sPose + "' unknown, no valid CLIP - weighted dice (" + sAction + ") -- S576")
     Else
-        Debug.Trace("[SNAnimGS] sheogorath perverse-fit answer: " + ak.GetDisplayName() + " -> " + sAction + " (clip '" + sClip + "')")
+        Debug.Trace("[SNAnimGS] sheogorath perverse-fit answer: " + ak.GetDisplayName() + " -> " + sAction + " (clip '" + sClip + "') -- S576")
     EndIf
     ; REV-169 leg 1 (S202 Leg 5 root cause): _OdVibeNames are POSE names
     ; ("PoseWorkout"); _VibeEventsFor/_VibeCSV key on VIBE names ("workout").
@@ -5736,7 +5739,7 @@ Function OnSheoConsideration(String response, Int success)
     EndIf
     ; REV-169 leg 1 sentinel: fired pool name + event count on EVERY Sheo fire
     ; attempt (the REFUSED-vs-EMPTY split lives above and inside _PoseVibe).
-    String csvSheo = _VibeEventsFor(ak, sFireVibe)
+    String csvSheo = _VibeEventsFor(akPerf, sFireVibe)   ; S576: who poses, not who was picked first (Aroused differs by sex)
     Int iEvents = 0
     Int iCsv = 0
     Int iCsvLen = StringUtil.GetLength(csvSheo)
@@ -6176,41 +6179,43 @@ EndFunction
 ; (route 1) was never affected — it passes all five arguments. The empty
 ; sForceEvent is now passed EXPLICITLY at every site so aiRoute receives the
 ; route tag; confirm-by-grep: no 4-argument _PoseVibe call remains anywhere.
+; S582: the labels are the approved verb phrases of _MuseFireLabel. The noun phrases that stood here left SkyrimNet's
+; event without a verb ("Sigrid a set of exercises ..."), and one called the dance a performance.
 Function PoseSeduce_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "seduce", "a seductive pose - weight on one hip, gaze holding the room")
+    _PoseVibeVariant(akInitiator, "seduce", _MuseFireLabel("PoseSeduce"))
 EndFunction
 Function PoseSelftouch_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "selftouch", "a suggestive, self-touching pose - arousal worn openly")
+    _PoseVibeVariant(akInitiator, "selftouch", _MuseFireLabel("PoseSelfTouch"))
 EndFunction
 Function PosePresent_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "present", "a bent-forward presenting pose, deliberately offering the view")
+    _PoseVibeVariant(akInitiator, "present", _MuseFireLabel("PosePresent"))
 EndFunction
 Function PoseDance_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "dance", "a light, playful dance - feet answering the music")
+    _PoseVibeVariant(akInitiator, "dance", _MuseFireLabel("PoseDance"))
 EndFunction
 Function PoseDanceSexy_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "dance_sexy", "a slow, provocative dance - a performance with a single intended victim")
+    _PoseVibeVariant(akInitiator, "dance_sexy", _MuseFireLabel("PoseDanceSexy"))
 EndFunction
 Function PoseGroundSexy_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "ground_sexy", "a sultry sprawl on the ground - low, languid, unhurried")
+    _PoseVibeVariant(akInitiator, "ground_sexy", _MuseFireLabel("PoseGroundSexy"))
 EndFunction
 Function PoseGroundIdle_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "ground_idle", "a spent, sprawling rest on the ground")
+    _PoseVibeVariant(akInitiator, "ground_idle", _MuseFireLabel("PoseGroundIdle"))
 EndFunction
 Function PoseWorkout_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "workout", "a set of exercises - strength and stamina on display")
+    _PoseVibeVariant(akInitiator, "workout", _MuseFireLabel("PoseWorkout"))
 EndFunction
 Function PoseStretch_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "stretch", "a long, reaching stretch")
+    _PoseVibeVariant(akInitiator, "stretch", _MuseFireLabel("PoseStretch"))
 EndFunction
 Function PoseSubmission_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "submission", "a surrendered pose - body lowered, the shape of yielding")
+    _PoseVibeVariant(akInitiator, "submission", _MuseFireLabel("PoseSubmission"))
 EndFunction
 Function PosePlead_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "plead", "a kneeling plea - lowered before someone it matters to")
+    _PoseVibeVariant(akInitiator, "plead", _MuseFireLabel("PosePlead"))
 EndFunction
 Function PoseIdle_Execute(Actor akInitiator)
-    _PoseVibeVariant(akInitiator, "idle", "an easy stance - hip against the wall, nowhere to be")
+    _PoseVibeVariant(akInitiator, "idle", "leans in an easy stance - hip against the wall, nowhere to be")
 EndFunction
 
 ; Phase 4 rider: shared stop wording — names the held pose from GSAnim.Vibe when present,

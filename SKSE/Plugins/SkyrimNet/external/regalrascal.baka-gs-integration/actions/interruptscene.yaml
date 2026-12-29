@@ -41,6 +41,7 @@ parameterMapping:
     description: Any actor currently in an active Baka animation — victim or initiator.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Scene
 eligibilityRules:

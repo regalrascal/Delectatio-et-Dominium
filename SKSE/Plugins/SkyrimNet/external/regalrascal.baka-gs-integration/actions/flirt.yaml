@@ -44,6 +44,7 @@ parameterMapping:
     description: The other character who performs the display (automatically). Do not voice them here.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Display
 eligibilityRules:

@@ -7,6 +7,7 @@
 #include "PanelHost.h"
 #include "UIHost.h"
 #include "Utf8Safe.h"
+#include "VmGuard.h"   // S574
 
 #include <algorithm>
 #include <atomic>
@@ -152,7 +153,7 @@ namespace DeD::Director
 		bool CallStatic(const char* a_class, const char* a_fn, Done a_done, Args... a_args)
 		{
 			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-			if (!vm) return false;
+			if (!vm || DeDVm::StaticMissing(a_class, a_fn)) return false;   // S574
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb{ new Reply(std::move(a_done)) };
 			auto*      args = RE::MakeFunctionArguments(std::move(a_args)...);
 			const bool ok   = vm->DispatchStaticCall(a_class, a_fn, args, cb);

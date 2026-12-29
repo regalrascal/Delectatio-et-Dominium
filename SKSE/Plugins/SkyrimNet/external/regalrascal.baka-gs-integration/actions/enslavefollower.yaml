@@ -30,6 +30,7 @@ parameterMapping:
     description: The DOWNED follower of the player being enslaved. Never the player.
 
 enabled: true
+minConfidence: 0.5
 defaultPriority: 6
 customCategory: SNBaka_Downed
 eligibilityRules:

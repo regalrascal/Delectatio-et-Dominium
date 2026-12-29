@@ -34,6 +34,7 @@ parameterMapping:
     description: The female target being fondled
 
 enabled: true
+minConfidence: 0
 defaultPriority: 5
 customCategory: SNBaka_Intimate
 eligibilityRules:
@@ -47,6 +48,20 @@ eligibilityRules:
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "SexLabAnimatingFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "OStimActorCountFaction"]
         comparisonOperator: "<"
         expectedValue: 0
     logicalOperator: "AND"

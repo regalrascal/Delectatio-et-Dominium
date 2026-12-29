@@ -30,6 +30,7 @@ parameterMapping:
     description: The downed/defeated character being captured.
 
 enabled: true
+minConfidence: 0.5
 defaultPriority: 8
 customCategory: SNBaka_Downed
 eligibilityRules:

@@ -29,6 +29,7 @@ parameterMapping:
     description: The person whose lap is sat on — must be currently seated (player or NPC).
 
 enabled: false  # disabled until the lap-sit AI hold (_HoldActorAI) issue is fixed
+minConfidence: 0
 defaultPriority: 2
 # Deliberately UNCATEGORIZED (no customCategory): confirmed live, filed under SNBaka_Intimate the
 # LLM never found it — it picks a category FIRST, Intimate's description says nothing about laps,

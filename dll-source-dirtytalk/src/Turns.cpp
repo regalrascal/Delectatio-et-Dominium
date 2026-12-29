@@ -142,7 +142,7 @@ namespace DT
 
 		void OStimMute(bool a_on)
 		{
-			if (!g_ostimNet) return;
+			if (!g_ostimNet || DeDVm::StaticMissing("OStimNet", "IsMuted")) return;   // S574: before 2.7 it cannot be muted: its own comments stand, no doubled ones
 			if (a_on && !g_ostimByUs) {
 				g_ostimByUs = true;
 				g_ostimWasMuted = false;

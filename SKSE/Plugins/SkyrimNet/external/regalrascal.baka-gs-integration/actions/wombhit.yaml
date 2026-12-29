@@ -48,6 +48,7 @@ parameterMapping:
     description: The person being struck — player or nearby NPC.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 
 customCategory: SNBaka_Spank

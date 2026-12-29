@@ -1,5 +1,53 @@
 # Changelog
 
+## v0.7.5
+
+A bug-fix release. **If your game crashes when a scene starts on 0.7.2, please update.** This version is made for SkyrimNet 1.4.2.
+It also contains the hotfixes 0.7.3 and 0.7.4, so you can go straight from 0.7.2.
+
+**Upgrading:** run the installer again and choose **Replace**. Saves and settings carry over.
+
+---
+
+### Crash fixes
+
+- **Fixed: a crash when a scene started,** with Dirty Talk installed. It came from asking OStimNet for something that only OStimNet
+  2.11 has. DeD now checks first and does without it, so **older OStimNet versions work again** (2.3 and later). The same check
+  covers SexLab and every other mod Dirty Talk talks to.
+- **Fixed: a crash with the development builds of SexLab P+ 2.19.1,** which renamed some functions. P+ 2.18, 2.19 and those builds
+  are all supported. On 2.18, Fill Her Up now also reads from the scene itself who gets filled in a group.
+
+### DeD Defeat
+
+- **Fixed: creature scenes that ended the moment they began** (OStim). The creature is calmed for its scene, and creatures waiting
+  for their turn hold back too. If a scene still cannot run, the encounter moves on at once.
+- **Fixed: holding Jump to break free did nothing while a follower's turn was running.** The scene stops first, then you and your
+  followers get up. Creatures that were calm for it stay calm a few seconds longer.
+- **Fixed: nobody could step in when only creatures had beaten you.** Someone who attacks one of them, or draws a weapon on them
+  nearby, now interrupts the encounter, and the creatures turn on them at once.
+- **Fixed: someone tied up while down went back to lying down after a second.** They stay in the tied pose until they are untied.
+
+### Relationships (Dirty Talk)
+
+- **Fixed: dozens of family members who do not exist.** Some mods carry ready-made grown-up children that are tied to your
+  character from the start, and Dirty Talk listed them all. Your family from the game or from mods is now listed only when that
+  person is really in your world.
+- **New: hide a relationship.** Click one marked **Game** and choose **Hide this relationship**. It leaves the list and is no
+  longer used in scenes. **Hidden by you**, at the end of the list, brings it back.
+
+### Poses and Sheogorath Mode
+
+- **Fixed: most of the AI's pose choices in Sheogorath Mode were replaced by a random one.** All 19 kinds of pose it can choose now
+  work.
+- **Fixed: characters could mistake a pose or an exercise for a performance.** The text the AI gets now says what the person does.
+
+### SkyrimNet 1.5.1
+
+- **DeD loads on the 1.5.1 test version, but it is not converted to it yet.** Characters there rarely choose DeD's actions by
+  themselves. Stay on 1.4.2 for now; a full update for 1.5.1 is planned.
+
+Thank you to everyone who sent logs and crash reports.
+
 ## v0.7.2
 
 This release fixes a crash that came in with 0.7.1, so please update if you run that version. It also brings one place to

@@ -33,6 +33,7 @@ namespace
 	constexpr std::uint32_t kBioRec = 'BIOT';   // S479
 	constexpr std::uint32_t kDynRec = 'DYNT';   // S480
 	constexpr std::uint32_t kCheckRec = 'CHEK';   // S540
+	constexpr std::uint32_t kHideRec = 'HIDE';    // S575
 	constexpr std::uint32_t kVersion = 1;
 
 	void WriteKey(SKSE::SerializationInterface* a_intfc, const std::string& a_key)
@@ -140,6 +141,14 @@ namespace
 				a_intfc->WriteRecordData(x.b);
 			}
 		}
+		const auto hidden = HiddenPairs();   // S575
+		if (a_intfc->OpenRecord(kHideRec, kVersion)) {
+			a_intfc->WriteRecordData(static_cast<std::uint32_t>(hidden.size()));
+			for (const auto& p : hidden) {
+				a_intfc->WriteRecordData(p.a);
+				a_intfc->WriteRecordData(p.b);
+			}
+		}
 		SKSE::log::info("{} cosave: saved {} tag(s), {} changed setting(s), {} kink record(s), {} edited bio line(s), {} pair count(s), {} removed dynamic tag(s)", kTag,
 			tags.size(), sets.size(), kinks.size(), bios.size(), dyn.counts.size(), dyn.blocked.size());
 	}
@@ -152,6 +161,7 @@ namespace
 		std::vector<BioPair> bios;
 		DynState dyn;
 		CheckState chk;   // S540
+		std::vector<HiddenPair> hidden;   // S575
 		int badKinks = 0;
 		int dropped = 0;
 		ResetSettings();
@@ -294,6 +304,15 @@ namespace
 					a_intfc->ReadRecordData(x.b);
 					if (a_intfc->ResolveFormID(x.a, x.a) && a_intfc->ResolveFormID(x.b, x.b)) chk.bases.push_back(x);
 				}
+			} else if (type == kHideRec && version == kVersion) {   // S575
+				std::uint32_t n = 0;
+				a_intfc->ReadRecordData(n);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					HiddenPair p;
+					a_intfc->ReadRecordData(p.a);
+					a_intfc->ReadRecordData(p.b);
+					if (a_intfc->ResolveFormID(p.a, p.a) && a_intfc->ResolveFormID(p.b, p.b)) hidden.push_back(p);
+				}
 			} else {
 				SKSE::log::warn("{} cosave: unknown record {:08X} v{} skipped", kTag, type, version);
 			}
@@ -315,6 +334,8 @@ namespace
 		BioLoad(std::move(bios));
 		DynLoad(std::move(dyn));
 		ChecksLoad(std::move(chk));   // S540
+		SKSE::log::info("{} cosave: loaded {} hidden game relationship(s) -- S575", kTag, hidden.size());
+		HiddenLoad(std::move(hidden));
 		SKSE::log::info("{} cosave: loaded {} tag(s){}, game relationships {}", kTag, n,
 			dropped ? std::format(", dropped {} (actor no longer in the load order)", dropped) : std::string{}, Setting("rel.game") >= 0.5f ? "read" : "off");
 	}
@@ -326,6 +347,7 @@ namespace
 		BioClear();
 		DynClear();
 		ChecksClear();   // S540
+		HiddenLoad({});   // S575
 		ResetSettings();
 	}
 

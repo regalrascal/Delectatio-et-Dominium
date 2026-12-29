@@ -36,6 +36,7 @@ parameterMapping:
     description: The person being held by the arm — player or nearby NPC.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Grab
 eligibilityRules:
@@ -49,6 +50,20 @@ eligibilityRules:
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "SexLabAnimatingFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "OStimActorCountFaction"]
         comparisonOperator: "<"
         expectedValue: 0
     logicalOperator: "AND"

@@ -38,8 +38,15 @@ namespace DT
 		std::string   hiddenNote;      // S494m (D-DT143): the panel's reason when not "Hidden by your <role> tag."
 		std::string   label;           // S494m: a MARAS status shown instead of the role name ("Fiancee", "Dating partner")
 		bool          open = false;    // S494m (D-DT142): MARAS has this pair as an open relationship
+		bool          byUser = false;  // S575: a game tie the player hid in the panel (hidden is set too)
 	};
 	std::vector<Tie> TiesOf(RE::Actor* a_holder);
+	// S575: game ties the player hid, by the pair's bases; both directions, saved in the cosave
+	struct HiddenPair { std::uint32_t a = 0, b = 0; };
+	void HidePair(std::uint32_t a_base, std::uint32_t a_other, bool a_hide);
+	std::vector<HiddenPair> HiddenPairs();
+	void HiddenLoad(std::vector<HiddenPair> a_pairs);   // also forgets who is in the world
+	void WorldForget();                                 // look again who is in the world (panel opened)
 	std::uint32_t BaseOf(std::uint32_t a_ref);
 
 	// ---- panel (Panel.cpp) ----

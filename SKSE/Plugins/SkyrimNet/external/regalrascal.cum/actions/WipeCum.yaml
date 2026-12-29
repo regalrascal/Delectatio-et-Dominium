@@ -29,14 +29,43 @@ parameterMapping:
     description: The character doing the wiping (they need the cloth).
   - type: dynamic
     name: asTarget
-    description: "Who is wiped: self or player"
+    optional: true
+    default: ""
+    description: "self|player"
   - type: dynamic
     name: asPart
+    optional: true
+    default: ""
     description: "all|mouth|face|throat|chest|belly|vagina|rectum|butt|thighs|hands|feet"
   - type: dynamic
     name: asStyle
+    optional: true
+    default: ""
     description: "roughly|normally|gently"
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Intimate
+eligibilityRules:
+  - conditions:
+      - decoratorName: "is_in_combat"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: false
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "SexLabAnimatingFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "OStimActorCountFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true

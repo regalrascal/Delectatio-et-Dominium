@@ -4,6 +4,7 @@
 #include "ModuleRegistry.h"
 #include "PanelHost.h"
 #include "UIHost.h"
+#include "VmGuard.h"   // S574
 
 #include <nlohmann/json.hpp>
 
@@ -60,6 +61,10 @@ namespace DeD::ModuleBridge
 			if (!vm) {
 				delete a_args;
 				SKSE::log::error("[DeDService][BRIDGE] {}.{}: VM unavailable.", a_script, a_fn);
+				return;
+			}
+			if (DeDVm::StaticMissing(a_script.c_str(), a_fn)) {   // S574
+				delete a_args;
 				return;
 			}
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;

@@ -16,6 +16,7 @@ parameterMapping:
     description: YOU — the one signing.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNGS_Pose
 eligibilityRules:

@@ -37,6 +37,7 @@ parameterMapping:
     description: The person being slapped — player or nearby NPC.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 3
 customCategory: SNBaka_Spank
 eligibilityRules:

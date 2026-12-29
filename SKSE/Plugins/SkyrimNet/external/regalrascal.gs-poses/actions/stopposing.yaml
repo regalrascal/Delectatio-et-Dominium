@@ -11,4 +11,5 @@ parameterMapping:
     name: akInitiator
     description: YOU — stop your held pose.
 enabled: true
+minConfidence: 0
 defaultPriority: 2

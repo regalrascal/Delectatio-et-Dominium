@@ -312,6 +312,16 @@ namespace
 	const std::string g_testAct = "threaten";   // S516: dead with the quiet mode
 	const std::string g_testSpoils;             // S516: dead with the quiet mode
 	bool g_turnWaiting = false;  // S376 AB5: the next turn waits for its victors to stop fighting
+	// S583 (the game froze 0.7 s after the escape key ended a running scene: the scene, four stand-ups and the released
+	// attackers all in one frame): the escape waits here until the scene has let everyone go
+	struct EscapeWait
+	{
+		bool        on = false;
+		bool        baka = false;       // a pure Baka down
+		float       ran = 0.0f;         // game seconds since the scene was told to stop
+		float       clear = 0.0f;       // game seconds with nobody of the party in a scene
+		float       last = 0.0f;
+	} g_esc;
 	int  g_redowns = 0;          // S374 AA1: re-downs this encounter (capped)
 	bool g_ownRecover = false;   // S374 AA1: DeDDowned's own stand-ups (EndEncounter) pass the re-down guard
 
@@ -1821,8 +1831,41 @@ namespace
 	RE::TESIdleForm* g_bleedStart = nullptr;   // Skyrim.esm 0x00013ECC
 	RE::TESIdleForm* g_bleedStop = nullptr;    // Skyrim.esm 0x00013ECE
 
+	// ---- S582 (S567 of the coming version, brought here: somebody tied while down lay back down a second later). Tied with
+	// Baka's rope they stay in the tied pose. For DeD they stay Downed: timers, protection and turns are the same.
+	struct StandState
+	{
+		int           step = 0;        // 0 out of the bleedout, 1 default state (the bound idle), 2 hold the spot, 3 standing
+		float         at = 0.0f, checkAt = 0.0f;
+		int           again = 0;       // how often it was started over
+		RE::NiPoint3  spot{};
+	};
+	std::unordered_map<std::uint32_t, StandState> g_stand;      // game thread
+	std::unordered_set<std::uint32_t>             g_standIds;   // the same ids, for the graph's callback thread
+	std::shared_mutex                             g_standIdMx;
+
+	bool Standing(std::uint32_t a_id)
+	{
+		std::shared_lock lk(g_standIdMx);
+		return g_standIds.contains(a_id);
+	}
+
+	void StandAgain(std::uint32_t a_id)
+	{
+		SKSE::GetTaskInterface()->AddTask([a_id]() {
+			if (const auto it = g_stand.find(a_id); it != g_stand.end() && it->second.step == 3) {
+				it->second.step = 0;
+				it->second.at = Now();
+			}
+		});
+	}
+
 	void PlayBleedout(RE::Actor* a_actor, bool a_start)
 	{
+		if (a_start && Standing(a_actor->GetFormID())) {   // S582: never laid down while tied
+			StandAgain(a_actor->GetFormID());
+			return;
+		}
 		auto* idle = a_start ? g_bleedStart : g_bleedStop;
 		auto* proc = a_actor->GetActorRuntimeData().currentProcess;
 		if (!a_actor->IsPlayerRef() && idle && proc && a_actor->Is3DLoaded())
@@ -2003,6 +2046,7 @@ namespace
 	// N1b: replayed inside the graph's own callback (Acheron's way) - no stand-up frames
 	void PlayBleedoutNow(RE::Actor* a_actor)
 	{
+		if (Standing(a_actor->GetFormID())) return;   // S582
 		auto* proc = a_actor->GetActorRuntimeData().currentProcess;
 		if (g_bleedStart && proc && a_actor->Is3DLoaded())
 			proc->PlayIdle(a_actor, g_bleedStart, a_actor);
@@ -2053,7 +2097,7 @@ namespace
 
 	void HoldBleedoutVars(RE::Actor* a_actor)
 	{
-		if (!a_actor || a_actor->IsPlayerRef()) return;   // the player: P3 (active graph only, never first person)
+		if (!a_actor || a_actor->IsPlayerRef() || Standing(a_actor->GetFormID())) return;   // the player: P3 (active graph only, never first person); S582
 		std::int32_t v = -1;
 		if (a_actor->GetGraphVariableInt("iState_NPCBleedout", v) && v >= 0) a_actor->SetGraphVariableInt("iState", v);
 	}
@@ -2225,7 +2269,7 @@ namespace
 	// S443 (user's 0.6.5 test: bound, then able to get up and kill the victor; the log: Devious Devices NG's UpdateControls
 	// every ~8 s): while bound the player is alive for the pose, so DeD's control lock is the only thing that holds them -
 	// it is put back every frame. Looking, the menus and DeD's own raw input (the struggle, held Jump) stay.
-	void TieHoldControls()
+	void TieHoldControls(const char* a_what = "TIE", const char* a_tag = "S443")
 	{
 		auto* map = RE::ControlMap::GetSingleton();
 		auto* cam = RE::PlayerCamera::GetSingleton();
@@ -2243,7 +2287,7 @@ namespace
 		}
 		if (!back.empty() && Now() - g_tie.ctlLogAt > 5.0f) {
 			g_tie.ctlLogAt = Now();
-			SKSE::log::info("{} TIE controls re-held: {} had been turned back on by something else (S443).", kTag, back);
+			SKSE::log::info("{} {} controls re-held: {} had been turned back on by something else ({}).", kTag, a_what, back, a_tag);
 		}
 	}
 
@@ -2352,6 +2396,7 @@ namespace
 			if (a_now) g_tieRepose = true;
 			return;
 		}
+		if (Standing(a_id)) return;   // S582: StandFrame keeps the tied pose
 		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
 		if (!a || a->IsDead() || !Active() || g_api->GetPhase(a_id) != DeDDowned::Phase::Downed || InHandback(a_id) || InScene(a)) return;
 		if (BakaBusy(a_id)) return;   // S519g (a)
@@ -2534,6 +2579,157 @@ namespace
 			delete args;
 		}
 		SKSE::log::info("{} SANDBOX-PACKAGE {} {}{} (N4b).", kTag, Name(a_actor), a_on ? "on" : "off", ok ? "" : " - the PapyrusUtil call FAILED");
+	}
+
+	// ---- S582: the tied pose, held (its state is above PlayBleedout) ----
+	bool BakaPresent();             // below
+	std::unordered_map<std::uint32_t, float> g_ropeAt;   // S567: tied just now (game thread); Baka plays its pose itself then
+
+	// S567 (the run of 2026-12-23: Baka's tied pose lasted a second, then DeD put them back into the bleedout pose; without
+	// Baka there was no tied pose at all): Baka's captured pose, or the game's own kneeling captive
+	const char* RopePose() { return BakaPresent() ? "Babo_Captured_A1" : "IdleBoundKneesStart"; }
+
+	void StandBegin(RE::Actor* a)
+	{
+		const auto id = a->GetFormID();
+		if (g_stand.contains(id)) return;
+		{
+			std::unique_lock lk(g_standIdMx);
+			g_standIds.insert(id);
+		}
+		const auto tied = g_ropeAt.find(id);
+		const bool adopt = BakaPresent() && tied != g_ropeAt.end() && Now() - tied->second < 4.0f;
+		g_stand[id].step = adopt ? 4 : 0;
+		g_stand[id].at = Now() + (adopt ? 3.0f : 0.0f);
+		std::erase_if(g_posePending, [&](const auto& p) { return p.first == id; });
+		g_anchor.erase(id);
+		g_api->SetSetting(std::format("stand.{:08X}", id).c_str(), 1.0f);   // the package outlives a save: known after a load too
+		HoldPackage(a, true);
+		SKSE::log::info("{} ROPE {}: tied - held in the tied pose {}{} (S567).", kTag, Name(a), RopePose(), adopt ? ", which Baka is playing" : "");
+	}
+
+	void StandEnd(RE::Actor* a, const char* a_why)
+	{
+		const auto id = a->GetFormID();
+		const auto key = std::format("stand.{:08X}", id);
+		const bool was = g_stand.erase(id) > 0;
+		{
+			std::unique_lock lk(g_standIdMx);
+			g_standIds.erase(id);
+		}
+		if (!was && g_api->GetSetting(key.c_str(), 0.0f) == 0.0f) return;
+		g_api->SetSetting(key.c_str(), 0.0f);
+		if (!(IsCompanion(a) && g_api->GetPhase(id) == DeDDowned::Phase::Downed)) HoldPackage(a, false);   // S582: a companion still down keeps it
+		if (!a->IsDead() && a->Is3DLoaded()) a->NotifyAnimationGraph("IdleForceDefaultState");   // S567: out of the tied pose
+		SKSE::log::info("{} ROPE-END {}: {} (S567).", kTag, Name(a), a_why);
+	}
+
+	// is this downed person tied? asked once a second, and at once when somebody was tied
+	bool StandCheck(RE::Actor* a)
+	{
+		const auto id = a->GetFormID();
+		if (a->IsPlayerRef() || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed) return false;
+		const bool on = Standing(id), want = TiedByDeD(id) && IsHumanoid(a);
+		if (want && !on) StandBegin(a);
+		else if (!want && on) {
+			StandEnd(a, "untied, down again");
+			PlayBleedout(a, true);
+		}
+		return want;
+	}
+
+	void StandFrame()
+	{
+		const float now = Now();
+		std::vector<std::uint32_t> gone;
+		for (auto& [id, s] : g_stand) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed) {
+				gone.push_back(id);
+				continue;
+			}
+			if (!a->Is3DLoaded()) continue;
+			auto* st = a->AsActorState();
+			if (InScene(a) || TurnAnimates(id) || BakaBusy(id)) {   // they need the body; the hold starts over after them
+				s.step = 0;
+				s.at = now + 0.6f;
+				continue;
+			}
+			if (now < s.at) {
+				if (s.step == 3 && a->GetPosition().GetDistance(s.spot) > 10.0f) a->SetPosition(s.spot, true);
+				continue;
+			}
+			switch (s.step) {
+			case 4: {   // S567: Baka played its tied pose on them; if it took, it is only kept from here on
+				bool lay = false;
+				a->GetGraphVariableBool("IsBleedingOut", lay);
+				s.at = now;
+				s.step = 0;
+				if (!lay) {
+					if (st && st->IsBleedingOut()) st->actorState1.lifeState = RE::ACTOR_LIFE_STATE::kAlive;
+					s.spot = a->GetPosition();
+					s.step = 3;
+					s.at = now + 1.0f;
+				}
+				SKSE::log::info("{} ROPE {}: Baka's tied pose {} (S567).", kTag, Name(a), lay ? "did not take, DeD plays it" : "holds");
+				break;
+			}
+			case 0: {
+				bool lay = false;
+				a->GetGraphVariableBool("IsBleedingOut", lay);
+				if (st && st->IsBleedingOut()) {
+					st->actorState1.lifeState = RE::ACTOR_LIFE_STATE::kAlive;
+					lay = true;
+				}
+				if (lay) PlayBleedout(a, false);
+				if (st && st->IsWeaponDrawn()) a->DrawWeaponMagicHands(false);   // a drawn weapon makes the graph refuse the idle
+				s.step = 1;
+				s.at = now + (lay ? 1.9f : 0.8f);
+				break;
+			}
+			case 1:
+				a->NotifyAnimationGraph("IdleForceDefaultState");
+				s.step = 2;
+				s.at = now + 0.7f;
+				break;
+			case 2:
+				{
+					const char* pose = RopePose();
+					bool ok = a->NotifyAnimationGraph(pose);
+					if (!ok && !BakaPresent()) {
+						auto* idle = RE::TESForm::LookupByID<RE::TESIdleForm>(0x0A19E4);   // IdleBoundKneesStart
+						auto* proc = a->GetActorRuntimeData().currentProcess;
+						ok = idle && proc && proc->PlayIdle(a, idle, nullptr);
+					}
+					SKSE::log::info("{} ROPE pose {} on {}: {} (S567).", kTag, pose, Name(a), ok ? "taken" : "REFUSED");
+				}
+				s.spot = a->GetPosition();
+				s.step = 3;
+				s.at = now + 1.0f;
+				SKSE::log::info("{} ROPE held {} at ({:.0f}, {:.0f}), started over {} times (S559).", kTag, Name(a), s.spot.x, s.spot.y, s.again);
+				break;
+			default: {
+				s.at = now + 1.0f;
+				bool lay = false;
+				a->GetGraphVariableBool("IsBleedingOut", lay);
+				if (!lay && !(st && (st->IsBleedingOut() || st->IsWeaponDrawn()))) break;
+				++s.again;
+				if (s.again <= 5 || s.again % 20 == 0)
+					SKSE::log::info("{} ROPE lost {} (lying {}, life {}, weapon out {}): started over, {} times now (S559).", kTag, Name(a), lay,
+						st ? static_cast<int>(st->GetLifeState()) : -1, st && st->IsWeaponDrawn(), s.again);
+				s.step = 0;
+				s.at = now + (s.again > 5 ? 5.0f : 0.0f);
+			}
+			}
+		}
+		for (const auto id : gone) {
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id)) StandEnd(a, a->IsDead() ? "dead" : "no longer down");
+			else {
+				g_stand.erase(id);
+				std::unique_lock lk(g_standIdMx);
+				g_standIds.erase(id);
+			}
+		}
 	}
 
 	// S363 L2 (test 5: StopCombat + StartCombat every 1.5 s reset the mage's whole combat - "confused"): the engine drops
@@ -2721,6 +2917,8 @@ namespace
 			Health(a_actor), moved);
 	}
 
+	std::unordered_map<std::uint32_t, float> g_standAt;   // S582: when somebody was last asked for a rope
+
 	void WatchDowned(float a_dt)
 	{
 		std::vector<std::uint32_t> ids;
@@ -2742,6 +2940,14 @@ namespace
 				PoseDown(a);
 				SKSE::log::info("{} REPOSE {}: Downed in DeD but not posed (life {}) -> pose on (F12).", kTag, Name(a),
 					a->AsActorState() ? static_cast<int>(a->AsActorState()->GetLifeState()) : -1);
+			}
+			if (Now() - g_standAt[id] >= 1.0f) {   // S582
+				g_standAt[id] = Now();
+				StandCheck(a);
+			}
+			if (Standing(id)) {
+				DownWatchLog(a, false, true);
+				continue;
 			}
 			// S363 M5: health (regeneration, heals, the 30% stand-up) is held every frame now (HoldDownedFrame).
 			// S363 M6 second net: the graph's own variable says whether they lie in bleedout.
@@ -7248,6 +7454,20 @@ namespace
 
 	bool IsVictor(std::uint32_t a_id) { return std::find(g_enc.victors.begin(), g_enc.victors.end(), a_id) != g_enc.victors.end(); }
 
+	// S579 (the user, on the S574 calm: a calmed creature must not be left open to a rescuer or to a party member who gets up):
+	// the creature victors (g_enc.beasts, S515) count with the people for the interruption - a blow on one (S391), a drawn
+	// weapon near one (S518), and the fight that follows. Before, only g_enc.victors did, and a creature-only encounter
+	// could not be interrupted at all.
+	bool IsBeast(std::uint32_t a_id) { return std::find(g_enc.beasts.begin(), g_enc.beasts.end(), a_id) != g_enc.beasts.end(); }
+	bool IsEncFighter(std::uint32_t a_id) { return IsVictor(a_id) || IsBeast(a_id); }
+	std::vector<std::uint32_t> EncFighters()
+	{
+		std::vector<std::uint32_t> out = g_enc.victors;
+		for (const auto b : g_enc.beasts)
+			if (std::find(out.begin(), out.end(), b) == out.end()) out.push_back(b);
+		return out;
+	}
+
 	// S391 (user: "She was not actually able to fight the bandits. I think that one of the victors taking combat damage would
 	// be a better encounter interrupt reason"): a third party is someone who has HIT a victor in the last 10 s and is
 	// fighting them - hostile to that victor, or with that victor as its combat target. Never: a captive or anyone
@@ -7269,10 +7489,10 @@ namespace
 		static float lastSkipLog = -100.0f;
 		std::lock_guard lk(g_hitMx);
 		for (const auto& [victim, hit] : g_lastHit) {
-			if (Now() - hit.at > 10.0f || !IsVictor(victim)) continue;
+			if (Now() - hit.at > 10.0f || !IsEncFighter(victim)) continue;   // S579: creature victors too
 			auto* v = RE::TESForm::LookupByID<RE::Actor>(victim);
 			auto* x = RE::TESForm::LookupByID<RE::Actor>(hit.by);
-			if (!v || !x || x == v || IsVictor(hit.by) || RoleOf(hit.by) == "party" || x->GetDistance(a_pc) > 4096.0f) continue;
+			if (!v || !x || x == v || IsEncFighter(hit.by) || RoleOf(hit.by) == "party" || x->GetDistance(a_pc) > 4096.0f) continue;
 			if (!CanFightNow(x)) {
 				if (Now() - lastSkipLog > 10.0f) {
 					lastSkipLog = Now();
@@ -7290,25 +7510,25 @@ namespace
 		// strong enough. Could the trigger be a drawn weapon from a nearby (not downed) hostile?"): someone who can fight, is
 		// not the party or a victor, has a weapon or spell drawn and is hostile to a victor (or has a victor as their combat
 		// target) within 1500 units of that victor counts at once - no blow needed. A rabbit draws nothing.
-		if (!g_enc.victors.empty()) {
+		if (const auto fighters = EncFighters(); !fighters.empty()) {   // S579: creature victors too
 			static std::unordered_map<std::uint32_t, float> drawnLog;
 			if (auto* pl = RE::ProcessLists::GetSingleton())
 				pl->ForEachHighActor([&](RE::Actor* x) {
-					if (!x || x == a_pc || IsVictor(x->GetFormID()) || RoleOf(x->GetFormID()) == "party" || !CanFightNow(x))
+					if (!x || x == a_pc || IsEncFighter(x->GetFormID()) || RoleOf(x->GetFormID()) == "party" || !CanFightNow(x))
 						return RE::BSContainer::ForEachResult::kContinue;
 					if (!x->AsActorState() || !x->AsActorState()->IsWeaponDrawn() || x->GetDistance(a_pc) > 4096.0f)
 						return RE::BSContainer::ForEachResult::kContinue;
 					if (std::find(out.begin(), out.end(), x) != out.end()) return RE::BSContainer::ForEachResult::kContinue;
 					const auto ct = x->IsInCombat() ? x->GetActorRuntimeData().currentCombatTarget.get() : RE::NiPointer<RE::Actor>();
-					for (const auto vid : g_enc.victors) {
+					for (const auto vid : fighters) {
 						auto* v = RE::TESForm::LookupByID<RE::Actor>(vid);
 						if (!v || v->IsDead() || v->GetDistance(x) > 1500.0f) continue;
 						if (!x->IsHostileToActor(v) && !(ct && ct.get() == v)) continue;
 						out.push_back(x);
 						if (Now() - drawnLog[x->GetFormID()] > 10.0f) {
 							drawnLog[x->GetFormID()] = Now();
-							SKSE::log::info("{} THIRD-PARTY {}: weapon drawn, hostile to {} ({:.0f} units) - counts without a blow (S518).",
-								kTag, Name(x), Name(v), v->GetDistance(x));
+							SKSE::log::info("{} THIRD-PARTY {}: weapon drawn, hostile to {} ({:.0f} units) - counts without a blow (S518){}.",
+								kTag, Name(x), Name(v), v->GetDistance(x), IsBeast(vid) ? ", a creature victor (S579)" : "");
 						}
 						break;
 					}
@@ -7411,6 +7631,8 @@ namespace
 		SKSE::log::info("{} INTERRUPT: the victors are gone - {} hostile winner(s) take over the encounter (AA6).", kTag, winners.size());
 		ClearInterrupt("the third party replaces the victors");
 		for (const auto v : g_enc.victors) SetRole(v, "");
+		for (const auto b : g_enc.beasts) SetRole(b, "");   // S579: none was near, none keeps a turn
+		g_enc.beasts.clear();
 		g_enc.victors = winners;
 		for (const auto v : winners) {
 			SetRole(v, "victor");
@@ -7468,12 +7690,17 @@ namespace
 				if (cur.action == "rob") ++g_enc.turn;
 				g_enc.running = false;
 			}
-			for (const auto v : g_enc.victors)
+			int beastsOn = 0;   // S579
+			for (const auto v : EncFighters())
 				if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v); va && !va->IsDead()) {
 					SandboxPackage(va, false);
 					va->StopCombat();
 					va->StartCombat(third.front());
+					if (IsBeast(v)) ++beastsOn;
 				}
+			if (!g_enc.beasts.empty())
+				SKSE::log::info("{} INTERRUPT: {} of {} creature victor(s) turn on {} too; Baka lets go of its calm (S579).", kTag, beastsOn,
+					g_enc.beasts.size(), Name(third.front()));
 			return true;
 		}
 		for (auto* a : ThirdPartyNow(a_pc))   // newcomers join the third party
@@ -7481,7 +7708,7 @@ namespace
 				g_int.third.push_back(a->GetFormID());
 				SetRole(a->GetFormID(), "third");
 			}
-		const bool victors = AnyNear(g_enc.victors, a_pc);
+		const bool victors = AnyNear(EncFighters(), a_pc);   // S579: creature victors too
 		const bool third = AnyNear(g_int.third, a_pc);
 		// S392 (user: "If the fight goes on for your whole natural downed timer, I think it's fair that the party gets up, but
 		// it needs to be a real fight with ongoing damage being taken by the victors ... constant damage from some source
@@ -7492,7 +7719,7 @@ namespace
 		static float hurtAt = 0.0f, hpSampleAt = 0.0f, realAt = 0.0f;
 		if (Now() - hpSampleAt >= 0.5f) {
 			hpSampleAt = Now();
-			for (const auto v : g_enc.victors)
+			for (const auto v : EncFighters())
 				if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v); va && !va->IsDead()) {
 					const float hp = va->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth);
 					if (const auto it = hpSeen.find(v); it != hpSeen.end() && hp < it->second - 0.5f) hurtAt = Now();
@@ -7505,7 +7732,7 @@ namespace
 		const bool realFight = Now() - realAt < 10.0f;
 		for (const auto id : g_int.third)
 			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && CanFightNow(a) && a->IsInCombat()) fighting = true;
-		for (const auto id : g_enc.victors)
+		for (const auto id : EncFighters())
 			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->IsInCombat()) fighting = true;
 		if (!victors && !third) {
 			PartyUpHurt(a_pc, "nobody of either side is left nearby");
@@ -7518,7 +7745,7 @@ namespace
 		if (!third) {
 			SKSE::log::info("{} INTERRUPT over: the third party is gone - the victors resume their turns (AA6).", kTag);
 			ClearInterrupt("the third party is gone");
-			for (const auto v : g_enc.victors)
+			for (const auto v : EncFighters())
 				if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v); va && !va->IsDead()) va->StopCombat();
 			return false;
 		}
@@ -7531,7 +7758,7 @@ namespace
 				SKSE::log::info("{} INTERRUPT over: nobody fought for 10 s and the victors are still here - they resume their turns, "
 								"the party stays down (S391).", kTag);
 				ClearInterrupt("nobody fought for 10 s");
-				for (const auto v : g_enc.victors)
+				for (const auto v : EncFighters())
 					if (auto* va = RE::TESForm::LookupByID<RE::Actor>(v); va && !va->IsDead()) va->StopCombat();
 				return false;
 			}
@@ -8247,6 +8474,7 @@ namespace
 			EndEncounter(player->IsDead() ? "the player died" : "the player is no longer down");
 			return;
 		}
+		if (g_esc.on) return;   // S583: you are breaking free - no new turn, no end
 		if (InterruptTick(player)) return;   // S374 AA6
 		if (g_enc.stage == Encounter::Stage::Deciding) {
 			std::size_t answered = 0;
@@ -8505,7 +8733,7 @@ namespace
 			const bool healing = HealingActive(a, given) || (landed != g_healLanded.end() && Now() - landed->second < 1.5f);   // S374: no windows
 			if (healing && !banked) {
 				base = cur;
-				if (!a->IsPlayerRef() && a->AsActorState() && !a->AsActorState()->IsBleedingOut() && !TurnAnimates(id) && !InScene(a) &&
+				if (!a->IsPlayerRef() && !Standing(id) && a->AsActorState() && !a->AsActorState()->IsBleedingOut() && !TurnAnimates(id) && !InScene(a) &&
 					cur < max * 0.30f) {
 					g_healBanked.insert(id);
 					g_healBank[id] = cur - floorHp;
@@ -8684,6 +8912,7 @@ namespace
 			SKSE::log::info("{} PLAYER-POSE resumed after the scene / turn (P3).", kTag);
 			return;
 		}
+		TieHoldControls("DOWN", "S582");   // Baka's clean-up after a companion's scene and Devious Devices turn them back on: Jump then jumped
 		if (!st->IsBleedingOut() && Setting("camera.free") < 0.5f) {   // S397: not with the free camera
 			static float lastLog = 0.0f;
 			st->actorState1.lifeState = RE::ACTOR_LIFE_STATE::kBleedout;
@@ -8759,11 +8988,9 @@ namespace
 
 	// ---- S397: an encounter ended outright - by the escape key or by Panic Reset. The party is stood up first (DeD's own
 	// stand-up, no re-down), then the encounter ends: with the player up there is no fade and no move.
-	void EncounterAbort(const char* a_why, float a_health)
+	std::vector<std::uint32_t> AbortParty(RE::PlayerCharacter* a_pc)   // S583: whom an abort stands up
 	{
-		auto* pc = RE::PlayerCharacter::GetSingleton();
-		if (!pc) return;
-		std::vector<std::uint32_t> party{ pc->GetFormID() };
+		std::vector<std::uint32_t> party{ a_pc->GetFormID() };
 		for (const auto id : g_enc.held) party.push_back(id);
 		{
 			std::lock_guard lk(g_mx);
@@ -8772,6 +8999,15 @@ namespace
 		}
 		std::sort(party.begin(), party.end());
 		party.erase(std::unique(party.begin(), party.end()), party.end());
+		return party;
+	}
+
+	void EncounterAbort(const char* a_why, float a_health, bool a_told = false)   // a_told: the running turn was already told to stop
+	{
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (!pc) return;
+		g_esc = EscapeWait{};   // S583
+		const auto party = AbortParty(pc);
 		g_ownRecover = true;
 		int n = 0;
 		for (const auto id : party) {
@@ -8793,6 +9029,13 @@ namespace
 		BystanderHoldClear(a_why);   // S523
 		FightHold(false, a_why);
 		const bool enc = g_enc.stage != Encounter::Stage::Idle;
+		if (!a_told && enc && g_enc.running && g_enc.turn < g_enc.turns.size()) {   // S582: the turn in progress stops too, a companion's as well
+			const auto& cur = g_enc.turns[g_enc.turn];
+			if (auto* tg = RE::TESForm::LookupByID<RE::Actor>(cur.target)) {
+				SendModEvent("DeD_EncounterInterrupted", tg, cur.action);
+				SKSE::log::info("{} ENCOUNTER-ABORT: the running turn ({} on {}) is told to stop (S582).", kTag, cur.action, Name(tg));
+			}
+		}
 		if (enc) EndEncounter(a_why);
 		ClearRoster();
 		ScheduleRestore(a_why);
@@ -8803,14 +9046,54 @@ namespace
 	// S397 (user: "Holding space for 10 seconds should get the player and their party up and give them back half health ...
 	// Any ongoing scene/encounter is interrupted by it ... on by default ... for downs through combat and pure baka ...
 	// must not be available within a SL/OStim scene"): Jump held 10 s while down
+	void EscapeDone(bool a_baka, bool a_told)
+	{
+		EncounterAbort(a_baka ? "the escape key (a Baka down)" : "the escape key", a_baka ? 0.0f : 0.5f, a_told);
+		PapyrusNotify("You break free and stagger to your feet.");   // draft (register 124)
+	}
+
+	// S583: the first of the party who is in a SexLab / OStim scene
+	RE::Actor* AbortPartyInScene(RE::PlayerCharacter* a_pc)
+	{
+		for (const auto id : AbortParty(a_pc))
+			if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && InScene(a)) return a;
+		return nullptr;
+	}
+
+	// S583: up 1 s after the scene has let go of everyone; 8 s at most
+	void EscapeWaitTick(RE::PlayerCharacter* a_pc)
+	{
+		const float dt = std::clamp(Now() - g_esc.last, 0.0f, 0.1f);   // a pause does not count
+		g_esc.last = Now();
+		g_esc.ran += dt;
+		auto* still = AbortPartyInScene(a_pc);
+		if (still) g_esc.clear = 0.0f;
+		else g_esc.clear += dt;
+		if (g_esc.clear < 1.0f && g_esc.ran < 8.0f) return;
+		SKSE::log::info("{} ESCAPE-WAIT over after {:.1f} s: {} - now the party stands up (S583).", kTag, g_esc.ran,
+			still ? Name(still) + " is STILL in the scene" : std::string("the scene has let everyone go"));
+		EscapeDone(g_esc.baka, true);
+	}
+
 	void EscapeTick()
 	{
 		static float heldSince = 0.0f, lastHint = -100.0f;
 		auto* pc = RE::PlayerCharacter::GetSingleton();
+		if (g_esc.on) {   // S583
+			heldSince = 0.0f;
+			if (pc) EscapeWaitTick(pc);
+			return;
+		}
 		const bool can = pc && !pc->IsDead() && Setting("escape.on") >= 0.5f && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed &&
-						 !AfterActive() && !InScene(pc) && !PlayerTurnAnimated() && !(g_enc.running && g_enc.curStruggle) &&
+						 !AfterActive() && !InScene(pc) && !PlayerTurnAnimated() &&   // S582: a companion's struggle no longer blocks it
 						 !(RE::PlayerCamera::GetSingleton() && RE::PlayerCamera::GetSingleton()->IsInFreeCameraMode());
 		if (!can || !g_in.jump) {
+			static float lastNo = -100.0f;
+			if (g_in.jump && !can && pc && g_api->GetPhase(0x14) == DeDDowned::Phase::Downed && Now() - lastNo > 5.0f) {   // S582
+				lastNo = Now();
+				SKSE::log::info("{} ESCAPE: Jump held, not possible now (switched on {}, your scene {}, your turn {}, the after {}) (S582).", kTag,
+					Setting("escape.on") >= 0.5f, InScene(pc), PlayerTurnAnimated(), AfterActive());
+			}
 			heldSince = 0.0f;
 			return;
 		}
@@ -8828,8 +9111,22 @@ namespace
 		SKSE::log::info("{} ESCAPE: held for 10 s - the party breaks free (S397).", kTag);
 		HistEnd("You fought your way back to your feet.");   // draft (register 124)
 		const bool baka = KindOf(0x14) == "baka";   // S398: a pure Baka down gets up with the health it has
-		EncounterAbort(baka ? "the escape key (a Baka down)" : "the escape key", baka ? 0.0f : 0.5f);
-		PapyrusNotify("You break free and stagger to your feet.");   // draft (register 124)
+		if (auto* in = AbortPartyInScene(pc)) {   // S583: the scene first
+			std::string act = "scene";
+			if (g_enc.stage != Encounter::Stage::Idle && g_enc.running && g_enc.turn < g_enc.turns.size()) {
+				const auto& cur = g_enc.turns[g_enc.turn];
+				act = cur.action;
+				if (auto* tg = RE::TESForm::LookupByID<RE::Actor>(cur.target)) in = tg;
+			}
+			g_esc = EscapeWait{};
+			g_esc.on = true;
+			g_esc.baka = baka;
+			g_esc.last = Now();
+			SendModEvent("DeD_EncounterInterrupted", in, act + "|escape");
+			SKSE::log::info("{} ESCAPE-WAIT: {} on {} is told to stop; the party stands up when it is over (S583).", kTag, act, Name(in));
+			return;
+		}
+		EscapeDone(baka, false);
 	}
 
 	// S538: is this button the one the player mapped to the control (on its own device)?
@@ -9482,6 +9779,7 @@ namespace
 	// S377 AC2: the waiting bleedout starts (c) and the anchored actors (b), every frame
 	void ReposeFrame()
 	{
+		StandFrame();   // S582
 		if (!g_posePending.empty()) {
 			const float now = Now();
 			for (auto it = g_posePending.begin(); it != g_posePending.end();) {
@@ -9509,7 +9807,7 @@ namespace
 		}
 		for (auto& [id, pos] : g_anchor) {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
-			if (!a || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed) continue;
+			if (!a || a->IsDead() || g_api->GetPhase(id) != DeDDowned::Phase::Downed || Standing(id)) continue;   // S582: StandFrame holds them
 			if (a->IsPlayerRef() && g_crawl.moving) {   // the crawl moves you on purpose: the hold follows
 				pos = a->GetPosition();
 				continue;
@@ -11124,6 +11422,7 @@ namespace
 		MarkUnseen(a_actor->GetFormID(), true);     // S363 L2
 		SKSE::log::info("{} UNSEEN {}: out of every combat group, undetected while down (L2).", kTag, Name(a_actor));
 		Stay(a_actor, true);                        // S363 L3 / M7 (companions only)
+		StandCheck(a_actor);                        // S582: already tied - they never lie down
 		{   // S377 AC2 (c): a down inside the get-up of the last stand-up waits with the bleedout start
 			float upAt = -1.0f;
 			{
@@ -11162,6 +11461,8 @@ namespace
 		}
 		SetNoRecovery(a_actor, false);   // S363 H1: DeD lets them up
 		Stay(a_actor, false);            // S363 L3
+		const bool stood = Standing(a_actor->GetFormID());   // S582
+		StandEnd(a_actor, a_pacified ? "their time is up" : "back to normal");
 		if (!a_pacified) MarkUnseen(a_actor->GetFormID(), false);   // S363 L2 (Recovering stays unseen until its refresh)
 		a_actor->RemoveAnimationGraphEventSink(&g_graphSink);   // S363 M6
 		CutRegen(a_actor, false);   // S374 AA8
@@ -11186,7 +11487,7 @@ namespace
 			ResetBleedoutCamera("stand-up");   // S363 T1
 			CleanPlayerGraphs("stand-up");     // S369 Y3
 		}
-		if (posed && !DomMarked(a_actor)) PlayBleedout(a_actor, false);   // S363 M4; S436: not for someone handed to DOM
+		if (posed && !stood && !DomMarked(a_actor)) PlayBleedout(a_actor, false);   // S363 M4; S436: not for someone handed to DOM
 		if (a_actor->IsPlayerRef()) PlayerControls(false, !a_pacified);
 		if (!a_actor->IsPlayerRef()) a_actor->EvaluatePackage();
 	}
@@ -11460,6 +11761,13 @@ namespace
 			}
 			if (name == "ded_restraintchanged") {   // S349: log only (Baka handles its own ties)
 				SKSE::log::info("{} RESTRAINT {} {}.", kTag, Name(actor), str);
+				if (_stricmp(str.c_str(), "on:baka_tie") == 0 && !actor->IsPlayerRef())   // S582: at once, before the next look at the downed
+					SKSE::GetTaskInterface()->AddTask([id = actor->GetFormID()]() {
+						auto* t = RE::TESForm::LookupByID<RE::Actor>(id);
+						if (!t) return;
+						g_ropeAt[id] = Now();
+						StandCheck(t);
+					});
 				return RE::BSEventNotifyControl::kContinue;
 			}
 			if (name == "ded_downed" && str.rfind("reset:", 0) == 0) {   // S349 (D-A53): back on the ground
@@ -12322,6 +12630,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 			g_watch.clear();              // S389: DeD_MCM releases the saved watchers at the load
 			g_tie = TieState{};           // S432: TieTick picks a saved bond up again
 			g_tieGiven.clear();
+			g_esc = EscapeWait{};         // S583
 			g_wakeGraceUntil = 0.0f;      // S392 (DeD_MCM still puts back any S391 calm a [REV-209] save holds)
 			if (CinemacamFound()) {       // S393: a borrow outlasts a load - give it back; the frame tick borrows again if down
 				g_cinema.release(kCinemaName);

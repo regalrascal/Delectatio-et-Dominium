@@ -27,11 +27,38 @@ parameterMapping:
     description: The character who lets it out (they hold it themselves).
   - type: dynamic
     name: asWhere
+    optional: true
+    default: ""
     description: "womb|bowels|stomach|all"
   - type: dynamic
     name: asMuch
+    optional: true
+    default: ""
     description: "a little|half|all"
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Intimate
+eligibilityRules:
+  - conditions:
+      - decoratorName: "is_in_combat"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: false
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "SexLabAnimatingFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "OStimActorCountFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true

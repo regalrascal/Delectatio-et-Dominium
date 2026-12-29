@@ -23,13 +23,16 @@ namespace DT
 		constexpr auto kModule = "dirtytalk";
 		const DeDUI::Api2* g_ui = nullptr;
 
-		enum class Step { List, Who, Role, ConfirmRemove, EditTag };   // EditTag: S479 (6.9), the tag's bio line
+		enum class Step { List, Who, Role, ConfirmRemove, EditTag, GameTie, HiddenList };   // EditTag: S479 (6.9), the tag's bio line; GameTie, HiddenList: S575
 		struct Flow
 		{
 			Step              step = Step::List;
 			std::uint32_t     holder = 0;
 			std::uint32_t     other = 0;   // the picked person (Role step) / the tie's other (ConfirmRemove)
 			Role              role = Role::Friend;
+			std::uint32_t     otherBase = 0;   // S575: the picked game tie (GameTie step)
+			std::string       tieName;         // S575: its other's name and its label
+			std::string       tieLabel;
 			std::vector<Tie>  ties;        // the list as last shown (tie:<n> ids index it)
 			std::vector<std::uint32_t> people;
 			std::string       status;      // one-line result shown under the name
@@ -137,7 +140,11 @@ namespace DT
 			g_flow.ties = TiesOf(a_holder);
 			int shown = 0;
 			auto& items = out["items"];
-			const bool grouped = g_flow.ties.size() > kGroupAbove;
+			const auto mine = std::count_if(g_flow.ties.begin(), g_flow.ties.end(), [](const Tie& t) { return t.byUser; });   // S575: hidden by the player
+			const auto hiddenRow = [&]() {   // draft text
+				if (mine) items.push_back({ { "id", "act:hidden" }, { "label", "Hidden by you" }, { "badge", std::to_string(mine) }, { "stay", true } });
+			};
+			const bool grouped = g_flow.ties.size() - static_cast<std::size_t>(mine) > kGroupAbove;
 			if (!grouped) g_flow.cat = -1;
 			if (grouped && g_flow.cat < 0) {   // S482: one row per type, with its count
 				items.push_back({ { "id", "act:add" }, { "label", "Add a relationship" }, { "stay", true } });
@@ -147,6 +154,7 @@ namespace DT
 					if (n) items.push_back({ { "id", std::format("cat:{}", c) }, { "label", CategoryName(static_cast<Category>(c)) }, { "badge", std::to_string(n) }, { "stay", true } });
 					shown += n;
 				}
+				hiddenRow();
 				out["tabs"] = Tabs(static_cast<std::size_t>(shown));
 				out["header"]["status"] = g_flow.status.empty() ? std::format("{} relationships, by type.", shown) : g_flow.status;
 				return out;
@@ -159,6 +167,7 @@ namespace DT
 			}
 			for (std::size_t i = 0; i < g_flow.ties.size(); ++i) {
 				const auto& t = g_flow.ties[i];
+				if (t.byUser) continue;   // S575: in its own list
 				if (grouped && static_cast<int>(CategoryOf(t.role)) != g_flow.cat) {
 					if (!t.hidden) ++shown;
 					continue;
@@ -172,11 +181,39 @@ namespace DT
 				}
 				items.push_back(std::move(it));
 			}
+			if (!grouped) hiddenRow();
 			out["tabs"] = Tabs(static_cast<std::size_t>(shown));
 			out["header"]["status"] = g_flow.status.empty() ?
 				std::format("{} relationship{}.", shown, shown == 1 ? "" : "s") : g_flow.status;
 			if (g_flow.ties.empty())
 				out["notice"] = { { "title", "No relationships yet" }, { "text", "Add one, or meet the people the game already ties to this person." } };
+			return out;
+		}
+
+		// S575 (draft text): a relationship from the game: a tag of your own over it, or hide it
+		json GameTieJson(RE::Actor* a_holder)
+		{
+			json out = Base(a_holder, "list");
+			out["tabs"] = Tabs(ShownTies(a_holder));
+			out["steps"] = json::array({ "Relationships", g_flow.tieLabel });
+			out["header"]["status"] = !g_flow.status.empty() ? g_flow.status : std::string("This one comes from the game or a mod.");
+			out["items"].push_back({ { "id", "act:own" }, { "label", "Set your own tag" }, { "stay", true } });
+			out["items"].push_back({ { "id", "act:hide" }, { "label", "Hide this relationship" }, { "stay", true } });
+			out["items"].push_back({ { "id", "__back" }, { "label", "Back" }, { "stay", true } });
+			return out;
+		}
+
+		json HiddenJson(RE::Actor* a_holder)   // S575 (draft text)
+		{
+			json out = Base(a_holder, "list");
+			g_flow.ties = TiesOf(a_holder);
+			out["tabs"] = Tabs(ShownTies(a_holder));
+			out["steps"] = json::array({ "Relationships", "Hidden by you" });
+			out["items"].push_back({ { "id", "__back" }, { "label", "Back" }, { "stay", true } });
+			for (std::size_t i = 0; i < g_flow.ties.size(); ++i)
+				if (const auto& t = g_flow.ties[i]; t.byUser)
+					out["items"].push_back({ { "id", std::format("show:{}", i) }, { "label", TieLabel(t) }, { "badge", "Show" }, { "stay", true } });
+			out["header"]["status"] = !g_flow.status.empty() ? g_flow.status : std::string("Pick one to show it again.");
 			return out;
 		}
 
@@ -651,6 +688,8 @@ namespace DT
 			case Step::Role: return RoleJson(holder).dump();
 			case Step::ConfirmRemove: return ConfirmJson(holder).dump();
 			case Step::EditTag: return EditJson(holder).dump();
+			case Step::GameTie: return GameTieJson(holder).dump();      // S575
+			case Step::HiddenList: return HiddenJson(holder).dump();
 			default: return ListJson(holder).dump();
 			}
 		}
@@ -1060,6 +1099,38 @@ namespace DT
 				}
 				return;
 			}
+			// S575: hide a relationship from the game, and show it again
+			if (a_pick == "act:hidden") {
+				g_flow.step = Step::HiddenList;
+				g_flow.status.clear();
+				return;
+			}
+			if (g_flow.step == Step::GameTie) {
+				if (a_pick == "act:own") {
+					if (RE::TESForm::LookupByID<RE::Actor>(g_flow.other)) {
+						g_flow.step = Step::Role;
+						g_flow.status.clear();
+					} else {
+						g_flow.status = std::format("{} is not near. Stand near them to set a tag that overrides this one.", g_flow.tieName);
+					}
+				} else if (a_pick == "act:hide") {
+					HidePair(BaseOf(hid), g_flow.otherBase, true);
+					SKSE::log::info("{} game relationship hidden: {}, {} (base {}) -- S575", kTag, NameOf(holder), g_flow.tieLabel, Hex(g_flow.otherBase));
+					g_flow.status = std::format("Hidden: {}.", g_flow.tieLabel);
+					g_flow.step = Step::List;
+				}
+				return;
+			}
+			if (a_pick.starts_with("show:")) {
+				const auto i = static_cast<std::size_t>(std::stoul(a_pick.substr(5)));
+				if (g_flow.step != Step::HiddenList || i >= g_flow.ties.size() || !g_flow.ties[i].byUser) return;
+				const auto t = g_flow.ties[i];
+				HidePair(BaseOf(hid), t.otherBase, false);
+				SKSE::log::info("{} game relationship shown again: {}, {} (base {}) -- S575", kTag, NameOf(holder), TieLabel(t), Hex(t.otherBase));
+				g_flow.status = std::format("Shown again: {}.", TieLabel(t));
+				if (HiddenJson(holder)["items"].size() < 2) g_flow.step = Step::List;   // that was the last one
+				return;
+			}
 			if (a_pick == "act:add") {
 				g_flow.step = Step::Who;
 				g_flow.status.clear();
@@ -1102,6 +1173,15 @@ namespace DT
 				const auto i = static_cast<std::size_t>(std::stoul(a_pick.substr(4)));
 				if (i >= g_flow.ties.size()) return;
 				const auto& t = g_flow.ties[i];
+				if ((t.source == Source::Game || t.source == Source::Bio) && t.otherBase) {   // S575: your own tag, or hide it
+					g_flow.other = t.otherRef;
+					g_flow.otherBase = t.otherBase;
+					g_flow.tieName = t.otherName;
+					g_flow.tieLabel = TieLabel(t);
+					g_flow.step = Step::GameTie;
+					g_flow.status.clear();
+					return;
+				}
 				// S540: a MARAS tie takes a tag of your own like the game's do (the player's tag wins for the card; MARAS itself is not changed)
 				if (t.source == Source::Maras || t.source == Source::Game || t.source == Source::Bio) {   // override: start the add flow with this person (when they are loaded)
 					if (RE::TESForm::LookupByID<RE::Actor>(t.otherRef)) {
@@ -1216,6 +1296,7 @@ namespace DT
 						OrientationAskSexLab(h);              // S494k
 					}
 				}
+				WorldForget();   // S575: a child may have come into the world since
 				g_flow.step = Step::List; g_flow.cat = -1;   // a fresh look at the section starts at the list
 				g_flow.status.clear();
 				g_ui->PanelPush(kModule, Current(a_target).c_str());

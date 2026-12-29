@@ -32,6 +32,7 @@ parameterMapping:
     description: The other side — the human victim, or the creature.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Creature
 eligibilityRules:

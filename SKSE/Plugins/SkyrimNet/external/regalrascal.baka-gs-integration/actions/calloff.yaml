@@ -39,9 +39,11 @@ parameterMapping:
     description: The NPC who started the animation and is now choosing to stop it.
   - type: dynamic
     name: akTarget
+    optional: true
     description: The target of the ongoing animation — used for event context.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Scene
 eligibilityRules:

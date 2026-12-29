@@ -218,6 +218,52 @@ namespace DT
 			return 0;
 		}
 
+		// S575: the bases someone in the world has, in any place and state (a child sent home by its mod is disabled, but
+		// there). Read once per load and per opened panel, and only when the player has family in the plugins.
+		std::mutex                        g_worldLock;
+		bool                              g_worldRead = false;
+		std::unordered_set<std::uint32_t> g_world;
+
+		bool InWorld(std::uint32_t a_base)
+		{
+			std::lock_guard lk(g_worldLock);
+			if (!g_worldRead) {
+				g_worldRead = true;
+				g_world.clear();
+				const auto t0 = std::chrono::steady_clock::now();
+				std::size_t people = 0;
+				{
+					const auto& [map, lock] = RE::TESForm::GetAllForms();
+					[[maybe_unused]] const RE::BSReadLockGuard guard{ lock };
+					if (map) {
+						for (auto& [id, form] : *map) {
+							if (!form || form->GetFormType() != RE::FormType::ActorCharacter || form->IsDeleted()) continue;
+							auto* a = static_cast<RE::Actor*>(form);
+							auto* b = a->GetActorBase();
+							if (!b) continue;
+							++people;
+							g_world.insert(b->GetFormID());
+							if ((b->GetFormID() >> 24) == 0xFF)   // made from a template: the base it was placed from
+								if (auto* x = a->extraList.GetByType<RE::ExtraLeveledCreature>(); x && x->originalBase) g_world.insert(x->originalBase->GetFormID());
+						}
+					}
+				}
+				SKSE::log::info("{} who is in the world: {} people read in {} ms -- S575", kTag, people,
+					std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+			}
+			return g_world.contains(a_base);
+		}
+
+		std::mutex              g_hiddenLock;
+		std::vector<HiddenPair> g_hidden;
+
+		bool IsHiddenPair(std::uint32_t a_base, std::uint32_t a_other)
+		{
+			std::lock_guard lk(g_hiddenLock);
+			return std::any_of(g_hidden.begin(), g_hidden.end(),
+				[&](const HiddenPair& p) { return (p.a == a_base && p.b == a_other) || (p.a == a_other && p.b == a_base); });
+		}
+
 		std::optional<Role> GameRole(RE::BGSRelationship* a_rel, RE::TESNPC* a_holderBase)
 		{
 			const bool holderIsFirst = a_rel->npc1 == a_holderBase;   // npc1 is the association's "parent" member
@@ -259,6 +305,36 @@ namespace DT
 		{
 			return (a_ref && a.otherRef == a_ref) || (a_base && a.otherBase == a_base);
 		}
+	}
+
+	void HidePair(std::uint32_t a_base, std::uint32_t a_other, bool a_hide)
+	{
+		if (!a_base || !a_other) return;
+		const bool was = IsHiddenPair(a_base, a_other);
+		std::lock_guard lk(g_hiddenLock);
+		if (a_hide && !was) g_hidden.push_back({ a_base, a_other });
+		else if (!a_hide) std::erase_if(g_hidden, [&](const HiddenPair& p) { return (p.a == a_base && p.b == a_other) || (p.a == a_other && p.b == a_base); });
+	}
+
+	std::vector<HiddenPair> HiddenPairs()
+	{
+		std::lock_guard lk(g_hiddenLock);
+		return g_hidden;
+	}
+
+	void HiddenLoad(std::vector<HiddenPair> a_pairs)
+	{
+		{
+			std::lock_guard lk(g_hiddenLock);
+			g_hidden = std::move(a_pairs);
+		}
+		WorldForget();
+	}
+
+	void WorldForget()
+	{
+		std::lock_guard lk(g_worldLock);
+		g_worldRead = false;
 	}
 
 	// S540 (the user: "the users manual settings should always win"): for the romance of a pair, in this order: the player's
@@ -331,6 +407,7 @@ namespace DT
 		// the game's relationships, live
 		auto* base = a_holder->GetActorBase();
 		if (Setting("rel.game") >= 0.5f && base && base->relationships) {
+			int notThere = 0;   // S575
 			for (auto* rel : *base->relationships) {
 				if (!rel || (rel->npc1 != base && rel->npc2 != base)) continue;
 				auto* other = rel->npc1 == base ? rel->npc2 : rel->npc1;
@@ -348,6 +425,12 @@ namespace DT
 				if (auto* oa = otherRef ? RE::TESForm::LookupByID<RE::Actor>(otherRef) : nullptr) {
 					if (!IsRelatable(oa)) continue;
 				} else if (!(other->race && other->race->HasKeywordString("ActorTypeNPC")) && !other->IsUnique()) {
+					continue;
+				}
+				// S575: a pregnancy mod's grown-up children are the player's family in the plugin from the start, one for each
+				// race and sex; only who has been born into the world counts
+				if (!otherRef && a_holder->IsPlayerRef() && CategoryOf(*role) == Category::Family && !InWorld(other->GetFormID())) {
+					++notThere;
 					continue;
 				}
 				Tie tie;
@@ -382,7 +465,15 @@ namespace DT
 					tie.role = tie.role == Role::Wife ? Role::ExWife : Role::ExHusband;
 					tie.source = Source::Bio;
 				}
+				if (IsHiddenPair(base->GetFormID(), tie.otherBase)) {   // S575: the player hid it
+					tie.hidden = true;
+					tie.byUser = true;
+				}
 				out.push_back(std::move(tie));
+			}
+			if (static int s_said = 0; a_holder->IsPlayerRef() && notThere != s_said) {
+				s_said = notThere;
+				SKSE::log::info("{} the player's family in the plugins: {} not in the world, left out -- S575", kTag, notThere);
 			}
 			// S540: a former spouse of the player whom the game no longer ties to the player at all
 			const auto playerEx = [&](std::uint32_t a_ref, std::uint32_t a_base) {
@@ -394,6 +485,7 @@ namespace DT
 				tie.otherName = KnownName(a_ref, a_base);
 				tie.role = base->GetSex() == RE::SEX::kFemale ? Role::ExWife : Role::ExHusband;
 				tie.source = Source::Game;
+				tie.hidden = tie.byUser = IsHiddenPair(base->GetFormID(), a_base);   // S575
 				out.push_back(std::move(tie));
 			};
 			if (a_holder->IsPlayerRef()) {

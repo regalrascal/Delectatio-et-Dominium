@@ -26,6 +26,7 @@ parameterMapping:
     description: The downed/defeated character being sold.
 
 enabled: true
+minConfidence: 0.5
 defaultPriority: 7
 customCategory: SNBaka_Downed
 eligibilityRules:

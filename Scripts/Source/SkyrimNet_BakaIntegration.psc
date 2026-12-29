@@ -4035,6 +4035,7 @@ Bool _encLockLoop = False
 
 Event OnDeDEncounterLock(String asEventName, String asStrArg, Float afNumArg, Form akSender)
     If asStrArg == "end"
+        _ddTurnEnds += 1   ; S582
         _DeDEncLockEnd("the encounter ended")
         Return
     EndIf
@@ -4062,6 +4063,7 @@ Event OnDeDEncounterLock(String asEventName, String asStrArg, Float afNumArg, Fo
 EndEvent
 
 Function _DeDEncLockEnd(String asWhy)
+    _DeDTurnRelease(asWhy)   ; S574: nobody stays calmed after an encounter
     Int n = StorageUtil.FormListCount(None, "DeD.SLHold.Enc")
     Int i = n - 1
     While i >= 0
@@ -8793,6 +8795,7 @@ Int Function _StartSexScene(Actor[] akActors, Actor akVictim, Actor akAggressor,
         If meta != ""
             OThreadBuilder.SetMetadataCSV(bid, meta)
         EndIf
+        Debug.Trace("[SNBaka] creature scene: combat at start: creature=" + (akAggressor && akAggressor.IsInCombat()) + " victim=" + (akVictim && akVictim.IsInCombat()) + " -- S574")
         tid = OThreadBuilder.Start(bid)
         If tid < 0
             OThreadBuilder.Cancel(bid)        ; start failed — free the builder id so it isn't leaked
@@ -11389,9 +11392,13 @@ Function CallOff_Execute(Actor akInitiator, Actor akTarget)
         Return
     EndIf
     RequestStop(akInitiator)
-    SkyrimNetApi.RegisterEvent("baka_calloff", \
-        akInitiator.GetDisplayName() + " calls off the interaction with " + akTarget.GetDisplayName() + ".", \
-        akInitiator, akTarget)
+    String sWith = " calls off the interaction."   ; S576: SkyrimNet 1.5 may name nobody
+    If akTarget
+        sWith = " calls off the interaction with " + akTarget.GetDisplayName() + "."
+    Else
+        Debug.Trace("[SNBaka] CallOff without a target: " + akInitiator.GetDisplayName() + " -- S576")
+    EndIf
+    SkyrimNetApi.RegisterEvent("baka_calloff", akInitiator.GetDisplayName() + sWith, akInitiator, akTarget)
 EndFunction
 
 ; --- Interact ---
@@ -18203,6 +18210,12 @@ Event OnDeDEncounterInterrupted(String asEventName, String asStrArg, Float afNum
         Return
     EndIf
     Debug.Trace("[SNBaka][DOWNED] encounter interrupted during " + asStrArg + " on " + target.GetDisplayName() + " - the scene stops -- S374 AA6")
+    _ddTurnEnds += 1   ; S582
+    If StringUtil.Find(asStrArg, "|escape") >= 0   ; S583
+        _DeDEscapeCalm(target)
+        Return
+    EndIf
+    _DeDTurnRelease("the encounter was interrupted")   ; S579: the calmed creatures fight at once, not after the scene watch notices
     _StopSexScene(target)
 EndEvent
 
@@ -18464,6 +18477,7 @@ Function _DeDCreatureTurn(Actor[] akActors, Actor akTarget, String asNames, Bool
         akTarget.SendModEvent("DeD_DownedCreatureTurn", "failed|" + why)
         Return
     EndIf
+    Int ends = _ddTurnEnds   ; S582
     If abStruggle
         String sKey = _CreatureAnimKey(cr)
         If sKey != "" && LockBoth(cr, akTarget)
@@ -18480,19 +18494,199 @@ Function _DeDCreatureTurn(Actor[] akActors, Actor akTarget, String asNames, Bool
             akTarget.SendModEvent("DeD_DownedStruggle", "direct")
         EndIf
     EndIf
+    If ends != _ddTurnEnds   ; S582
+        Debug.Trace("[SNBaka][DOWNED] creature turn: the encounter ended or was interrupted during the struggle - no scene on " + akTarget.GetDisplayName() + " -- S582")
+        Return
+    EndIf
     Actor[] who = akActors
     If _ResolveSexBackend(iCreatureBackend) == 2
         who = _CreatureGroup(akActors, akTarget, cr)   ; S534: the ones left out are not held for the scene
     EndIf
+    _DeDTurnCalm(who, akTarget)   ; S574
     Int tid = _StartSexScene(who, akTarget, cr, "", "aggressive", iCreatureBackend)
     Debug.Trace("[SNBaka][DOWNED] creature turn: " + asNames + " with " + akTarget.GetDisplayName() + " -> scene " + tid + " -- S515")
     If tid < 0
+        _DeDTurnRelease("no scene")
         akTarget.SendModEvent("DeD_DownedCreatureTurn", "failed|scene refused")
         Return
     EndIf
     _DeDSceneLock(who)   ; S517
+    If _ResolveSexBackend(iCreatureBackend) == 2 && !_DeDTurnSceneSeen(akTarget, tid)
+        _DeDTurnRelease("the scene closed at once")
+        _DeDSceneUnlock("the scene closed at once", True)
+        akTarget.SendModEvent("DeD_DownedCreatureTurn", "failed|scene closed at once")
+        Return
+    EndIf
     SkyrimNetApi.RegisterEvent("baka_sexlab_trigger", asNames + " takes the beaten " + akTarget.GetDisplayName() + " where they lie.", cr, akTarget)
-    _DeDPaceScene(who)   ; S395
+    If _ResolveSexBackend(iCreatureBackend) != 2   ; S582: the pace is SexLab's; waiting for it kept the calm watch from an OStim scene for 20 s
+        _DeDPaceScene(who)   ; S395
+    EndIf
+    _DeDTurnWatch(who, akTarget)   ; S574
+EndFunction
+
+; S574 (a tester's log: the creature won its struggle, its aggression came back with the pair cleanup, it took the downed
+; player as its target again, and OStim closed the scene the moment it had started: OStim ends a scene with anyone in
+; combat in it). As _DoCreatureEscalation does: whoever takes part is calmed right before the scene, creatures around that
+; are after the victim too, and the player stops being a target. Everyone calmed is on SNBaka.DDTurnCalm and let go when
+; the scene is over, when it could not start, and when the encounter ends. Each turn has its number: a turn that ends late
+; must not let go whom the next one has just calmed.
+Int _ddCalmTurn = 0
+Int _ddTurnEnds = 0   ; S582: counts ended and interrupted encounters; a struggle that ends after one starts no scene
+Function _DeDTurnCalm(Actor[] akWho, Actor akTarget)
+    _ddCalmTurn += 1
+    Int n = 0
+    Int w = 0
+    Int i = 0
+    While i < akWho.Length
+        If akWho[i] && akWho[i] != akTarget && akWho[i] != PlayerRef
+            _DeDTurnCalmOne(akWho[i])
+            n += 1
+        EndIf
+        i += 1
+    EndWhile
+    Actor[] loaded = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
+    i = 0
+    While i < loaded.Length
+        Actor a = loaded[i]
+        If a && a != akTarget && a != PlayerRef && akWho.Find(a) < 0 && !a.IsDead() && a.GetDistance(akTarget) <= 3000.0 && _IsTargetedThreat(a, akTarget) && _IsCreatureActor(a)
+            _DeDTurnCalmOne(a)
+            w += 1
+        EndIf
+        i += 1
+    EndWhile
+    If akTarget == PlayerRef
+        _ProtectVictimTargeting(akTarget)
+    Else
+        _ClearStaleCombatLocks(akTarget)
+    EndIf
+    Int tries = 0
+    While tries < 6 && _DeDTurnFighting(akWho) > 0
+        Utility.Wait(0.25)
+        tries += 1
+    EndWhile
+    Debug.Trace("[SNBaka][DOWNED] creature turn: calmed " + n + " in the scene and " + w + " waiting around " + akTarget.GetDisplayName() + "; still in combat: " + _DeDTurnFighting(akWho) + " after " + tries + " looks -- S574")
+EndFunction
+
+Function _DeDTurnCalmOne(Actor ak)
+    StorageUtil.FormListAdd(PlayerRef, "SNBaka.DDTurnCalm", ak, False)
+    _PacifyActor(ak, True)
+EndFunction
+
+Int Function _DeDTurnFighting(Actor[] akWho)
+    Int n = 0
+    Int i = 0
+    While i < akWho.Length
+        If akWho[i] && akWho[i].IsInCombat()
+            n += 1
+        EndIf
+        i += 1
+    EndWhile
+    Return n
+EndFunction
+
+; S583: the party breaks free with the escape key. The scene stops, DeD Defeat stands everyone up once it has let go, and whoever
+; was calmed for it stays calm until 5 s after that. Whatever else ends in the meantime lets nobody go (_DeDTurnRelease).
+Bool _ddEscapeCalm = False
+Function _DeDEscapeCalm(Actor akTarget)
+    _ddEscapeCalm = True
+    _StopSexScene(akTarget)
+    Int again = 0
+    Int waited = 0
+    Int up = 0
+    While waited < 30 && up < 5
+        Utility.Wait(1.0)
+        waited += 1
+        If up > 0 || DeDService.GetDownedPhase(PlayerRef) == 0
+            up += 1
+        EndIf
+        Int i = StorageUtil.FormListCount(PlayerRef, "SNBaka.DDTurnCalm") - 1
+        While i >= 0
+            Actor a = StorageUtil.FormListGet(PlayerRef, "SNBaka.DDTurnCalm", i) as Actor
+            If a && !a.IsDead() && a.IsInCombat()
+                _PacifyActor(a, True)
+                again += 1
+            EndIf
+            i -= 1
+        EndWhile
+    EndWhile
+    _ddEscapeCalm = False
+    Debug.Trace("[SNBaka][DOWNED] escape: calm for " + waited + " s, calmed again " + again + " time(s) -- S583")
+    _DeDTurnRelease("5 s after the party broke free")
+EndFunction
+
+Function _DeDTurnRelease(String asWhy)
+    Int n = StorageUtil.FormListCount(PlayerRef, "SNBaka.DDTurnCalm")
+    If n == 0
+        Return
+    EndIf
+    If _ddEscapeCalm   ; S583
+        Debug.Trace("[SNBaka][DOWNED] creature turn: " + n + " stay calm a little longer, you are breaking free (" + asWhy + ") -- S583")
+        Return
+    EndIf
+    Int i = n - 1
+    While i >= 0
+        Actor a = StorageUtil.FormListGet(PlayerRef, "SNBaka.DDTurnCalm", i) as Actor
+        If a
+            _PacifyActor(a, False)
+        EndIf
+        i -= 1
+    EndWhile
+    StorageUtil.FormListClear(PlayerRef, "SNBaka.DDTurnCalm")
+    Debug.Trace("[SNBaka][DOWNED] creature turn: " + n + " let go again (" + asWhy + ") -- S574")
+EndFunction
+
+; an OStim scene that has started puts its people in OStim's faction at once. Never seen there and not running any more: it
+; closed at once, and DeD Defeat would wait a minute and a half for it
+Bool Function _DeDTurnSceneSeen(Actor akTarget, Int aiTid)
+    Int looks = 0
+    While looks < 40
+        If IsInSexAnimation(akTarget)
+            Return True
+        EndIf
+        If looks > 8 && !OThread.IsRunning(aiTid)
+            Debug.Trace("[SNBaka][DOWNED] creature turn: OStim scene " + aiTid + " closed at once, in combat: " + akTarget.IsInCombat() + " -- S574")
+            Return False
+        EndIf
+        Utility.Wait(0.25)
+        looks += 1
+    EndWhile
+    Return True
+EndFunction
+
+; while the scene runs: whoever takes the victim as a target again is calmed again. A creature in a real fight with someone
+; else is left to it.
+Function _DeDTurnWatch(Actor[] akWho, Actor akTarget)
+    Int turn = _ddCalmTurn
+    Int waited = 0
+    While waited < 30 && turn == _ddCalmTurn && !IsInSexAnimation(akTarget) && StorageUtil.FormListCount(PlayerRef, "SNBaka.DDTurnCalm") > 0   ; SexLab takes a while
+        Utility.Wait(1.0)
+        waited += 1
+    EndWhile
+    Int again = 0
+    waited = 0
+    While waited < 900 && turn == _ddCalmTurn && IsInSexAnimation(akTarget) && StorageUtil.FormListCount(PlayerRef, "SNBaka.DDTurnCalm") > 0
+        Int i = 0
+        While i < akWho.Length
+            Actor a = akWho[i]
+            If a && a != akTarget && a != PlayerRef && a.IsInCombat()
+                Actor foe = a.GetCombatTarget()
+                If !foe || foe == akTarget
+                    _PacifyActor(a, True)
+                    again += 1
+                EndIf
+            EndIf
+            i += 1
+        EndWhile
+        If akTarget == PlayerRef && waited % 10 == 9
+            _ProtectVictimTargeting(akTarget)
+        EndIf
+        Utility.Wait(1.0)
+        waited += 1
+    EndWhile
+    Debug.Trace("[SNBaka][DOWNED] creature turn: the scene ran " + waited + " s, calmed again " + again + " time(s) -- S574")
+    If turn == _ddCalmTurn
+        _DeDTurnRelease("the scene is over")
+    EndIf
 EndFunction
 
 ; S515: the creature's struggle in a DeD Downed encounter - Baka's 2-stage creature pair. The player plays the struggle
@@ -18606,6 +18800,7 @@ EndFunction
 ; a player victim and runs _Recover (a get-up) first.
 Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames, Float afEscape = -1.0)
     Actor victor = akActors[1]
+    Int ends = _ddTurnEnds   ; S582
     Debug.Trace("[SNBaka][DOWNED] encounter struggle: " + victor.GetDisplayName() + " grapples " + akTarget.GetDisplayName() + " -- S363")
     Int ci = 0   ; S432: a child boundary refusal ends the turn here - it used to share the "no lock" way to the scene
     While ci < akActors.Length
@@ -18672,6 +18867,10 @@ Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames,
     EndIf
     If chokedInPair   ; S512 DEFEAT-ALIGN-1: "won" was sent and the chokedown played inside the pair setup
         UnlockBoth(victor, akTarget)
+        If ends != _ddTurnEnds   ; S582
+            Debug.Trace("[SNBaka][DOWNED] encounter struggle: the encounter ended or was interrupted during the struggle - no scene on " + akTarget.GetDisplayName() + " -- S582")
+            Return
+        EndIf
         Debug.Trace("[SNBaka][DOWNED] encounter struggle: chokedown done (inside the pair setup) - the scene -- S363 / S512 DEFEAT-ALIGN-1")
         _DeDEncounterScene(akActors, akTarget, asNames)
         Return
@@ -18703,6 +18902,10 @@ Function _DeDEncounterStruggle(Actor[] akActors, Actor akTarget, String asNames,
     Debug.SendAnimationEvent(akTarget, "IdleForceDefaultState")
     Utility.Wait(0.5)
     UnlockBoth(victor, akTarget)
+    If ends != _ddTurnEnds   ; S582
+        Debug.Trace("[SNBaka][DOWNED] encounter struggle: the encounter ended or was interrupted during the struggle - no scene on " + akTarget.GetDisplayName() + " -- S582")
+        Return
+    EndIf
     Debug.Trace("[SNBaka][DOWNED] encounter struggle: chokedown done - the scene -- S363")
     _DeDEncounterScene(akActors, akTarget, asNames)
 EndFunction

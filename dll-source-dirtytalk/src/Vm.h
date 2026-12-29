@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "VmGuard.h"   // S574
+
 #undef GetObject   // wingdi.h macro, hides BSScript::Variable::GetObject
 
 namespace DT
@@ -80,7 +82,7 @@ namespace DT
 	bool VmCall(const char* a_class, const char* a_fn, Done a_done, Args... a_args)
 	{
 		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-		if (!vm) return false;
+		if (!vm || DeDVm::StaticMissing(a_class, a_fn)) return false;   // S574
 		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb{ new VmCallback(std::move(a_done)) };
 		auto* args = RE::MakeFunctionArguments(std::move(a_args)...);
 		const bool ok = vm->DispatchStaticCall(a_class, a_fn, args, cb);
@@ -94,6 +96,7 @@ namespace DT
 	{
 		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 		if (!vm || !a_object) return false;
+		if (const auto* ti = a_object->GetTypeInfo(); ti && DeDVm::Missing(ti, ti->GetName(), a_fn, false)) return false;   // S574
 		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb{ new VmCallback(std::move(a_done)) };
 		auto* args = RE::MakeFunctionArguments(std::move(a_args)...);
 		const bool ok = vm->DispatchMethodCall1(a_object, a_fn, args, cb);
@@ -106,7 +109,7 @@ namespace DT
 	{
 		auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 		auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-		if (!policy || !a_form) return false;
+		if (!policy || !a_form || DeDVm::MethodMissing(a_script, a_fn)) return false;   // S574
 		const auto handle = policy->GetHandleForObject(static_cast<RE::VMTypeID>(a_form->GetFormType()), a_form);
 		RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb{ new VmCallback(std::move(a_done)) };
 		auto* args = RE::MakeFunctionArguments(std::move(a_args)...);

@@ -25,6 +25,7 @@ parameterMapping:
     description: "One of: happy, sad, angry, afraid, confused, surprised, pained"
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNBaka_Expression
 eligibilityRules:

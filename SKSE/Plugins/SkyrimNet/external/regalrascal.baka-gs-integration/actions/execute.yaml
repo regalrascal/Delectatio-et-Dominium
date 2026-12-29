@@ -46,6 +46,7 @@ parameterMapping:
 # EXPERIMENTAL (guarded both layers, community-honed, honestly labeled). Disable/incident
 # history lives in PROJECT_STATE sections 105-107.
 enabled: true
+minConfidence: 0.5
 # Same shape as Escalate/HelpUp (REV-90): scene-block eligibility only - no combat gate
 # (acting on a downed victim is exactly what happens in/right after a fight) and the
 # target-down check is enforced in Execute_Execute, not a decorator (helpup.yaml ruling).

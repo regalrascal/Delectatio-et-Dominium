@@ -24,6 +24,7 @@ parameterMapping:
     name: akInitiator
     description: YOU — the one striking the pose.
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNGS_Pose
 eligibilityRules:

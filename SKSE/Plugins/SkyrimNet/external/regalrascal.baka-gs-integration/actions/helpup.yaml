@@ -41,6 +41,7 @@ parameterMapping:
     description: The downed/defeated character being helped to their feet.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 10
 customCategory: SNBaka_Downed
 # No is_in_combat gate: helping a downed/bleeding-out character up is exactly something that happens

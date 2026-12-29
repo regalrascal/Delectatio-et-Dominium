@@ -21,6 +21,7 @@ parameterMapping:
     description: The character holding the stripped clothes, giving them back.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 5
 customCategory: SNBaka_Downed
 eligibilityRules:

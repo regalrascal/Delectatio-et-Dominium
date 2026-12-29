@@ -1,7 +1,7 @@
 name: PoseDanceSexy
 description: |
   YOU dance slow and provocative — hips leading, eyes holding the one you dance
-  for, a performance with a single intended victim. The register runs from
+  for, a dance meant for one person. The register runs from
   sensual and semi-shy to a lewd, slutty show — the pool holds both ends.
   Twerking IS this action: told to twerk, dance on someone, shake your hips or
   your backside at them, grind or put on a lewd show — call PoseDanceSexy and
@@ -32,6 +32,7 @@ parameterMapping:
     name: akInitiator
     description: YOU — the one striking the pose.
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNGS_Pose
 eligibilityRules:

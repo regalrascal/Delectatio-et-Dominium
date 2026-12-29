@@ -19,6 +19,7 @@ parameterMapping:
     description: YOU — the one drinking.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNGS_Pose
 eligibilityRules:

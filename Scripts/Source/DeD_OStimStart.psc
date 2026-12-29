@@ -77,6 +77,15 @@ Int Function Start(Actor[] akActors, Actor akVictim, Actor akActing, String asPo
         EndIf
         token = OStimNet.ClaimThread(asClaim, True, akDom, akSubs)
     EndIf
+    Int fighting = 0   ; S574: OStim ends a scene with anyone in combat in it - the log says whether that was so
+    Int fi = 0
+    While fi < ranked.Length
+        If ranked[fi] && ranked[fi].IsInCombat()
+            fighting += 1
+        EndIf
+        fi += 1
+    EndWhile
+    Debug.Trace("[SNBaka] OStim start: combat at start: " + fighting + " of " + ranked.Length + " -- S574")
     Int tid = OThreadBuilder.Start(bid)
     If asClaim != ""
         OStimNet.ConfirmThread(token, tid)

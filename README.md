@@ -19,15 +19,24 @@ Delectatio et Dominium
 **Upgrading from 0.4.x?** 0.6.0 retires the Acheron Bridge — **DeD Defeat** replaces Acheron. Install into a
 new mod folder, untick `SkyrimNet_AcheronIntegration.esp`, and read [Upgrading](#upgrading-from-04x) first.
 
-Contents: [What's new](#whats-new-in-072) · [Overview](#overview) · [Features](#features) ·
+Contents: [What's new](#whats-new-in-075) · [Overview](#overview) · [Features](#features) ·
 [Installer options](#installer-options) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Incompatible](#incompatible) ·
 [Installing](#installing-and-upgrading) · [Settings](#settings) · [Troubleshooting](#support-and-troubleshooting) ·
 [Credits](#credits) · [Disclaimer](#disclaimer)
 
 * * *
 
-What's new in 0.7.2
+What's new in 0.7.5
 -------------------
+
+**0.7.5** - fixes a crash in 0.7.2 when a scene starts, so please update. Run the installer again and choose Replace.
+- **Older OStimNet versions work again** (2.3 and later), and SexLab P+ 2.18, 2.19 and the 2.19.1 development builds are supported.
+- **DeD Defeat:** creature scenes no longer end the moment they begin, holding Jump also breaks you free during a follower's
+  turn, others can step in when only creatures have beaten you, and someone tied up stays tied.
+- **Relationships:** family members who do not exist are no longer listed, and you can hide a relationship.
+- **Sheogorath Mode** plays the pose the AI chose.
+- **SkyrimNet:** made for 1.4.2. On the 1.5.1 test version characters rarely choose DeD's actions by themselves; a full update
+  for it is planned.
 
 **0.7.2** - fixes a crash in 0.7.1's paired animations, so please update. Run the installer again and choose Replace.
 - **Who with whom:** choose once with whom men may, and with whom women may, and apply it to every module. Each module can
@@ -353,7 +362,7 @@ Whatever modules you pick, DeD needs all of these.
 | Skyrim SE 1.5.97 or AE 1.6.x | See *Game versions* below |
 | [SKSE64](https://skse.silverlock.org/) | Runs DeD's DLLs and scripts |
 | [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) | Every DeD DLL |
-| [SkyrimNet](https://github.com/MinLL/SkyrimNet-GamePlugin) 0.25 or later | The AI behind every character |
+| [SkyrimNet](https://github.com/MinLL/SkyrimNet-GamePlugin) 0.25 or later | The AI behind every character. Made for 1.4.2; not converted to 1.5.1 yet |
 | [Magelight UI](https://www.nexusmods.com/skyrimspecialedition/mods/193303) 1.9.0 or later | The DeD menu |
 | [SkyUI](https://www.nexusmods.com/skyrimspecialedition/mods/12604) | The MCM |
 | [PapyrusUtil](https://www.nexusmods.com/skyrimspecialedition/mods/13048) | Settings and saved state |
@@ -467,7 +476,9 @@ Support and troubleshooting
 - **Panic Reset** (MCM → Settings) clears every stuck hold and restores your controls. Always safe to press.
 - **Stuck in black after a defeat:** the screen lifts by itself after a minute and a half.
 
-**A crash during a grab, struggle or defeat on 0.7.1:** update to 0.7.2.
+**A crash when a scene starts on 0.7.2:** update to 0.7.5.
+
+**A crash during a grab, struggle or defeat on 0.7.1:** update to 0.7.5.
 
 **The menu doesn't open:** check Magelight UI 1.9.0+ is installed and active, and that the DeD Interact power is in
 your powers list.

@@ -67,6 +67,7 @@ parameterMapping:
       at furniture, they are also a valid target.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 7
 customCategory: SNBaka_Spank
 eligibilityRules:

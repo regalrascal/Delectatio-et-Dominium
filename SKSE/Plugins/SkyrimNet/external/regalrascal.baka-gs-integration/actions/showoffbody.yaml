@@ -42,6 +42,7 @@ parameterMapping:
     description: The other character, who poses ostentatiously for you (automatically) — and delivers the closing slap. Do not voice them here.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 4
 customCategory: SNBaka_Display
 eligibilityRules:

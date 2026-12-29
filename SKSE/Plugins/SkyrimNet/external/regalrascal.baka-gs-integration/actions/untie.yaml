@@ -24,6 +24,7 @@ parameterMapping:
     description: The TIED character being cut loose.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 5
 customCategory: SNBaka_Downed
 eligibilityRules:

@@ -28,14 +28,29 @@ parameterMapping:
     description: The NPC applying the mark to the player.
   - type: dynamic
     name: asSection
+    optional: true
+    default: ""
     description: Suggested tattoo pack section (non-binding hint to the scene director).
   - type: dynamic
     name: asName
+    optional: true
+    default: ""
     description: Suggested tattoo name within that section (non-binding hint).
   - type: dynamic
     name: asColor
+    optional: true
+    default: ""
     description: "Ignored on this path - the mark is always inked black."
 
 enabled: true
+minConfidence: 0.5
 defaultPriority: 2
 customCategory: SNBaka_Display
+eligibilityRules:
+  - conditions:
+      - decoratorName: "is_in_combat"
+        arguments: ["currentActor"]
+        comparisonOperator: "=="
+        expectedValue: false
+    logicalOperator: "AND"
+    required: true

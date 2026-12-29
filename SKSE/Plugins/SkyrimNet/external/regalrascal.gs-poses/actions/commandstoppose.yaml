@@ -13,4 +13,5 @@ parameterMapping:
     name: akTarget
     description: The posing character you are telling to stop.
 enabled: true
+minConfidence: 0
 defaultPriority: 2

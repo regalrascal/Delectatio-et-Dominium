@@ -27,6 +27,7 @@ parameterMapping:
     description: The DOWNED character being tied. Never the player.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 6
 customCategory: SNBaka_Downed
 eligibilityRules:

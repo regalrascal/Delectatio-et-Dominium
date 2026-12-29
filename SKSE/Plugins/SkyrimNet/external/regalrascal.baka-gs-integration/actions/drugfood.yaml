@@ -51,6 +51,7 @@ parameterMapping:
     description: The person consuming the food — feels dizzy and confused, does not know why
 
 enabled: true
+minConfidence: 0
 defaultPriority: 3
 customCategory: SNBaka_Grab
 eligibilityRules:
@@ -64,6 +65,20 @@ eligibilityRules:
   - conditions:
       - decoratorName: "get_faction_rank"
         arguments: ["currentActor", "OStimExcitementFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "SexLabAnimatingFaction"]
+        comparisonOperator: "<"
+        expectedValue: 0
+    logicalOperator: "AND"
+    required: true
+  - conditions:
+      - decoratorName: "get_faction_rank"
+        arguments: ["currentActor", "OStimActorCountFaction"]
         comparisonOperator: "<"
         expectedValue: 0
     logicalOperator: "AND"

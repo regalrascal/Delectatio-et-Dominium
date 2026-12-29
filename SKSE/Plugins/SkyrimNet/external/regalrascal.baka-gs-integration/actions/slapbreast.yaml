@@ -30,6 +30,7 @@ parameterMapping:
     description: The woman being slapped — player or nearby female NPC.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 3
 customCategory: SNBaka_Spank
 eligibilityRules:

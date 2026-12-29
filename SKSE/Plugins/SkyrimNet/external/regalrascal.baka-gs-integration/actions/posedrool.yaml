@@ -18,6 +18,7 @@ parameterMapping:
     description: YOU — the one dazed and staring.
 
 enabled: true
+minConfidence: 0
 defaultPriority: 2
 customCategory: SNGS_Pose
 eligibilityRules:
